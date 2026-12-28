@@ -97,6 +97,8 @@ export async function recordFixture(c,fixture){
     await click(ui,'后退');await address('/second');await click(ui,'前进');await address('/second#route');
     await c.live.goto(fixture.url);await address('/');await c.live.waitForSelector('#amount');report.addressSync=true;
     await ui.waitForFunction(()=>!document.querySelector('.statusbar').textContent.includes('正在处理'));await click(ui,'开始录制');await hasText(ui,'录制讲解');await ui.waitForFunction(()=>/离线转写文件已就绪|可先录音，稍后补转/.test(document.body.innerText));
+    await click(ui,'暂停录制');await hasText(ui,'实时 · 录制已暂停');
+    await click(ui,'恢复录制');await hasText(ui,'实时 · 录制中');report.capturePauseResume=true;
     const workspace=await readJson(c.launch.dataRoot+'/workspace.json');assert.equal(workspace.projects.length,1);assert.equal(workspace.profiles.length,1);c.projectId=workspace.projects[0].id;c.profileId=workspace.profiles[0].id;report.profile=workspace.profiles[0];
   }else{
     assert.equal(c.ownerState.projects.length,0);await disclose(ui,'新建项目');await fill(ui,'项目名称','B4 同输入双宿主验收');await fill(ui,'项目说明','精确历史金额与运行时采样分离');await click(ui,'创建项目');await observedState(c,s=>s.projects.length===1);c.projectId=c.ownerState.projects[0].id;

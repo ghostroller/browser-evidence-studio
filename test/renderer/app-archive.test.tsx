@@ -392,3 +392,40 @@ test('initial material bootstrap visibly disables section navigation until the a
  await waitFor(()=>expect((screen.getByRole('tab',{name:'存档'}) as HTMLButtonElement).disabled).toBe(true));expect(screen.getByText('正在处理资料，请稍候…')).toBeTruthy();
  await act(async()=>gate.resolve(emptyWorkspace('workingMaterialDraft')));await waitFor(()=>expect((screen.getByRole('tab',{name:'存档'}) as HTMLButtonElement).disabled).toBe(false));
 });
+
+test('live environment actions and capture label follow the open session', async () => {
+  stubLayout();
+  const active = { id: runA, projectId: 'project-1', profileId: 'profile-1', execution: 'ready', controller: 'human', leaseEpoch: 1, pages: [], capture: 'recording' };
+  const current = { ...structuredClone(state), active };
+  Object.assign(current.profiles[0], { loginStatus: 'verified' });
+  current.profiles.push({ ...current.profiles[0], id: 'other', name: 'Other' });
+  Object.assign(current.profiles[1], { loginStatus: 'expired' });
+  const call = vi.fn(async (method: string, body?: { paused?: boolean }) => {
+    if (method === 'state') return structuredClone(current);
+    if (method === 'history') return { checkpoints: { items: [] } };
+    if (method === 'pauseCapture') current.active.capture = body?.paused ? 'paused' : 'recording';
+    if (method === 'presentation' || method === 'pauseCapture') return undefined;
+    return emptyWorkspace(method);
+  });
+  setTestWorkbenchClient({ call, bounds: vi.fn() });
+  render(<ThemeProvider initial={{ theme: 'light', layout: {} }}><App /></ThemeProvider>);
+  const environment = await screen.findByLabelText('登录环境');
+  await waitFor(() => expect((environment as HTMLSelectElement).value).toBe('profile-1'));
+  const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
+  await waitFor(() => expect(button('保存修改').disabled).toBe(false));
+  const tab = screen.getByRole('tab', { name: '实现与结果' }) as HTMLButtonElement;
+  await waitFor(() => expect(tab.disabled).toBe(false));
+  fireEvent.mouseDown(tab, { button: 0, ctrlKey: false });
+  await screen.findByRole('button', { name: '运行脚本' });
+  fireEvent.change(environment, { target: { value: 'other' } });
+  for (const name of ['检查登录状态', '保留环境', '保存当前登录环境', '运行脚本']) expect(button(name).disabled).toBe(true);
+  expect(screen.getByText(/当前打开：Test profile · 登录已验证/)).toBeTruthy();
+  fireEvent.change(environment, { target: { value: 'profile-1' } });
+  expect(button('检查登录状态').disabled).toBe(false);
+  fireEvent.click(button('暂停录制'));
+  await screen.findByText(/实时 · 录制已暂停/);
+  await waitFor(() => expect(button('恢复录制').disabled).toBe(false));
+  fireEvent.click(button('恢复录制'));
+  await screen.findByText(/实时 · 录制中/);
+  await waitFor(() => expect(button('暂停录制').disabled).toBe(false));
+});
