@@ -32,6 +32,7 @@
     "test:example": "node --import tsx --test test/release/orders-standalone.test.mjs",
     "test:release-assets": "node test/release/package-assets.mjs",
     "example:jd-account": "node examples/jd-account-export/standalone.mjs",
+    "example:pdd-recent": "node examples/pdd-recent/standalone.mjs",
     "package": "node scripts/toolchain.mjs package",
     "make": "node scripts/toolchain.mjs make",
     "demo:product": "node --import tsx scripts/product-demo.ts",
