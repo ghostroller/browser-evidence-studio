@@ -29,6 +29,7 @@
     "test:desktop": "pnpm run test:integration",
     "test:startup": "node scripts/toolchain.mjs startup-dev",
     "test:soak": "pnpm run build && node scripts/toolchain.mjs desktop --soak=30",
+    "test:orders": "node --test examples/bes-eval/oracle.test.mts && node examples/bes-eval/run.mts",
     "test:example": "node --import tsx --test test/release/orders-standalone.test.mjs",
     "test:release-assets": "node test/release/package-assets.mjs",
     "example:jd-account": "node examples/jd-account-export/standalone.mjs",
