@@ -16,12 +16,10 @@ function inspect(mode, n, id) {
   const ignored = [];
   const login = /请先登录|请登录|扫码登录|账号登录|登录已失效|登录已过期|重新登录/g;
   const loginTexts = body.match(login) ?? [];
-  const header = all('#ttbar-login a').find((el) => /^(?:你好[，,！!]?)?请登录$/.test(compact(el)));
-  const pendingHeader =
-    header &&
-    loginTexts.length === 1 &&
-    loginTexts[0] === '请登录' &&
-    !!all('#addressList .items,.user-set .form,.order-info-mod').length;
+  const header = all('#ttbar-login a,#shortcut a,.shortcut_btn a').find((el) =>
+    /^(?:你好[，,！!]?)?请登录$/.test(compact(el)),
+  );
+  const pendingHeader = header && loginTexts.length === 1 && loginTexts[0] === '请登录';
   if (loginTexts.length && !pendingHeader) return { blocked: 'login-text' };
   if (
     /安全验证|完成验证|滑动验证|访问受限|拖动滑块|输入验证码|风险验证|操作频繁|访问异常|访问过于频繁/.test(
@@ -85,7 +83,9 @@ function inspect(mode, n, id) {
   if (mode === 'profile') {
     const items = [];
     for (const row of all('.user-set .form > .item,#user-info .form > .item')) {
-      const label = compact(all('.label', row)[0]).replace(/[:：]$/, '');
+      const label = compact(all('.label', row)[0])
+        .replace(/^[*＊]+/, '')
+        .replace(/[:：]$/, '');
       if (
         !/^(昵称|用户名|登录名|性别|生日|出生日期|真实姓名|姓名|邮箱|所在地|兴趣爱好|婚姻状况|职业|教育程度|手机号|会员等级)$/.test(
           label,
@@ -157,10 +157,11 @@ function inspect(mode, n, id) {
   const cards = els('orderCard');
   const readId = (e) =>
     els('orderMetas', e)
-      .map((m) => compact(m).match(/订单号[：:]?(\d+)/)?.[1])
+      .map((m) => compact(m).match(/^(?:订单号|子单号)[：:]?(\d+)/)?.[1])
       .find(Boolean) || null;
   const rows = cards.map((e) => ({
     id: readId(e),
+    isSuborder: els('orderMetas', e).some((m) => compact(m).startsWith('子单号')),
     text: txt(e),
     time: txt(els('orderTime', e)[0]),
     status: txt(els('statusText', e)[0]),
@@ -184,11 +185,20 @@ function inspect(mode, n, id) {
   if (mode === 'list') return state;
   if (year !== '今年内订单' || current !== n) return {};
   if (mode === 'next') return choose(next);
-  if (mode === 'open') {
+  if (mode === 'open' || mode === 'hover' || mode === 'tooltip') {
     const matches = cards.filter((e) => readId(e) === id);
     if (matches.length !== 1) return {};
     const links = els('detailLink', matches[0]).filter((e) => compact(e) === '订单详情');
-    if (links.length === 1) return choose(links[0]);
+    if (links.length !== 1) return {};
+    const link = links[0];
+    const mobile = els('tooltipContent').some((t) => compact(t).includes('请在手机APP端查看详情'));
+    if (mode === 'hover') {
+      link.scrollIntoView({ block: 'center', behavior: 'instant' });
+      const rect = link.getBoundingClientRect();
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, mobile };
+    }
+    if (mode === 'tooltip') return { mobile };
+    if (!mobile) return choose(link);
   }
   return {};
 }
@@ -393,6 +403,17 @@ export async function collect(page) {
       if (signature(s) !== signature({ rows: part.orders })) stop('page-changed');
       for (const row of part.orders) {
         if (row.detail.status === 'app-only') continue;
+        await page.mouse.move(1, 1);
+        await delay(250);
+        const pos = await read(page, stage, 'hover', n, row.id);
+        if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || pos.mobile)
+          stop('ambiguous-hover');
+        await page.mouse.move(pos.x, pos.y);
+        await delay(650);
+        if ((await read(page, stage, 'tooltip', n, row.id)).mobile) {
+          row.detail = { status: 'app-only' };
+          continue;
+        }
         const popup = new Promise((resolve) => page.once('popup', resolve));
         await action('open', n, row.id);
         const p = await Promise.race([popup, delay(8000).then(() => null)]);

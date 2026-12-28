@@ -39,6 +39,8 @@ function fixture(ids, blocked = false, extra = '') {
           },
         ];
       };
+      w.HTMLElement.prototype.scrollIntoView = () => {};
+      w.HTMLElement.prototype.getBoundingClientRect = () => ({ x: 2, y: 2, width: 20, height: 20 });
       Object.defineProperty(w.document, 'scrollingElement', { value: w.document.documentElement });
     }
     async goto(url) {
@@ -59,9 +61,14 @@ function fixture(ids, blocked = false, extra = '') {
         );
       else if (url.includes('/user/info'))
         this.html(
-          '<div class="user-set"><div class="form"><div class="item"><span class="label">昵称：</span><input type="text" value="合成"></div></div></div>',
+          '<div class="user-set"><div class="form"><div class="item"><span class="label">*昵称：</span><input type="text" value="合成"></div></div></div>',
         );
-      else this.orders(0, false);
+      else {
+        this.orders(0, false);
+        const doc = this.dom.window.document;
+        doc.body.insertAdjacentHTML('afterbegin', '<div id="shortcut"><a>你好，请登录</a></div>');
+        setTimeout(() => doc.querySelector('#shortcut').remove(), 500);
+      }
       return { status: () => 200 };
     }
     orders(i, year) {
@@ -71,15 +78,25 @@ function fixture(ids, blocked = false, extra = '') {
           (year ? '今年内订单' : '近3个月订单') +
           '</div></div></div><div class="activePage-x">' +
           (i + 1) +
-          '</div><div class="orderCard-x"><div class="orderMetas-x">订单号 ' +
+          '</div><div class="orderCard-x"><div class="orderMetas-x">' +
+          (i === 2 ? '子单号：' : '订单号：') +
           ids[i] +
           '</div><div class="detailLink-x">订单详情</div>' +
-          (i === 1 ? '请在手机京东查看' : '') +
           '</div><button type="button" class="nextBtn-x" ' +
           (last ? 'disabled' : '') +
           '>下一页</button>',
       );
       const doc = this.dom.window.document;
+      this.mouse = {
+        move: async (x) => {
+          doc.querySelector('.tooltipContent-x')?.remove();
+          if (i === 1 && x !== 1)
+            doc.body.insertAdjacentHTML(
+              'beforeend',
+              '<div class="tooltipContent-x">请在手机APP端查看详情</div>',
+            );
+        },
+      };
       doc.querySelector('.select-x').onclick = () => {
         const menu = doc.createElement('div');
         menu.className = 'selectList-x';
@@ -134,6 +151,7 @@ test.each([
       'shot',
     ]);
     expect(out.years[0].pages.map((p) => p.orders[0].id)).toEqual([a, b, c]);
+    expect(out.years[0].pages[2].orders[0].isSuborder).toBe(true);
     writeFileSync(path.join(dir, 'result.data'), JSON.stringify(out));
     expect(archive(dir)).toMatchObject({
       addresses: 1,
