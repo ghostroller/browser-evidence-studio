@@ -24,7 +24,7 @@ interface Props {
   onRefresh(): Promise<unknown>; onPrepareArchive(): Promise<unknown>;
   onViewRevision(item: Extract<RevisionSummary, { status: 'available' }>): Promise<unknown>; onClearRevision(): void;
   onReturnToWorkspace(): void; onCreateDraft(base?: string): Promise<unknown>; onCopyDraft(id: string): Promise<unknown>; onSwitchDraft(id: string): void;
-  onManage(kind: 'drafts' | 'revisions', id: string, patch: { name?: string; note?: string; hidden?: boolean }): Promise<unknown>;
+  onManage(kind: 'drafts' | 'revisions', id: string, patch: { name?: string; note?: string; hidden?: boolean }, expectedRevision: number): Promise<unknown>;
   onMore(kind: 'drafts' | 'revisions', cursor: string): Promise<unknown>;
   onMoreRevision(collection: Collection, cursor: string): Promise<unknown>;
   onCompareDraft(id: string): Promise<any[]>; onCompareRevision(from: string, to: string): Promise<any[]>;
@@ -38,7 +38,7 @@ export function MaterialArchivePanel(props: Props) {
   const [selectedDraft, setSelectedDraft] = useState('');
   const initialDraftSelected = useRef(false);
   const [name, setName] = useState(''), [note, setNote] = useState('');
-  const [baseline, setBaseline] = useState({ name: '', note: '' });
+  const [baseline, setBaseline] = useState({ name: '', note: '', revision: 0 });
   const [compareFrom, setCompareFrom] = useState(''), [differences, setDifferences] = useState<any[] | null>(null);
   const [busy, setBusy] = useState(''), [error, setError] = useState('');
   const busyRef = useRef(false), alive = useRef(true), detail = useRef<HTMLDivElement>(null);
@@ -57,12 +57,12 @@ export function MaterialArchivePanel(props: Props) {
   // Hydrate the selected metadata before a newly visible form accepts input.
   useLayoutEffect(() => {
     if (lastContext.current !== context || !dirty) {
-      const next = { name: entry?.name || '', note: entry?.note || '' };
+      const next = { name: entry?.name || '', note: entry?.note || '', revision: catalog?.catalogRevision ?? 0 };
       setName(next.name); setNote(next.note); setBaseline(next);
     }
     if (lastContext.current !== context) { setDifferences(null); setCompareFrom(''); detail.current?.scrollTo?.(0, 0); }
     lastContext.current = context;
-  }, [context, entry?.name, entry?.note]);
+  }, [context, entry?.name, entry?.note, catalog?.catalogRevision]);
   useEffect(() => {
     if (!initialDraftSelected.current && catalog?.workingDraftId) { initialDraftSelected.current = true; setSelectedDraft(catalog.workingDraftId); }
   }, [selectedDraft, catalog?.workingDraftId]);
@@ -85,15 +85,31 @@ export function MaterialArchivePanel(props: Props) {
   const visibleRevisions = revisions.items.filter(item => (showRemoved || !catalog?.revisions?.[item.revisionId]?.hidden) && matching(item.revisionId, `V${item.status === 'available' ? item.displayNumber ?? '' : ''} ${catalog?.revisions?.[item.revisionId]?.name || ''}`));
   const visibleDrafts = drafts.items.filter(item => (showRemoved || !catalog?.drafts?.[item.draftId]?.hidden) && matching(item.draftId, catalog?.drafts?.[item.draftId]?.name || '工作副本'));
   const draft = drafts.items.find(item => item.draftId === selectedDraft);
-  const metadata = <form className="archive-metadata-form" onSubmit={event => { event.preventDefault(); if (!dirty) return; const next = { name: name.trim(), note }; void perform('保存目录信息', async () => { await props.onManage(entryKind, entryId, next); if (alive.current) { setName(next.name); setBaseline(next); } }); }}>
+  const metadata = <form className="archive-metadata-form" onSubmit={event => {
+    event.preventDefault();
+    if (!dirty || !catalog) return;
+    const next = { name: name.trim(), note };
+    const patch = {
+      ...(next.name !== baseline.name ? { name: next.name } : {}),
+      ...(next.note !== baseline.note ? { note: next.note } : {}),
+    };
+    void perform('保存目录信息', async () => {
+      const saved = Object.keys(patch).length ? await props.onManage(entryKind, entryId, patch, baseline.revision) : undefined;
+      if (!alive.current) return;
+      const revision = typeof saved === 'number' ? saved : baseline.revision;
+      setName(next.name);
+      setBaseline({ ...next, revision });
+    });
+  }}>
     <h4>目录信息</h4><p className="hint">标签和备注不修改{tab === 'revisions' ? '固定内容或版本 hash' : '副本里的资料内容'}。输入后明确保存。</p>
     <Label>{tab === 'drafts' ? '副本名称' : '版本标签'}<Input maxLength={200} value={name} onChange={event => setName(event.target.value)} disabled={disabled} /></Label>
     <Label>{tab === 'drafts' ? '副本备注' : '版本备注'}<Textarea maxLength={4000} value={note} onChange={event => setNote(event.target.value)} disabled={disabled} rows={2} /></Label>
-    <div className="button-row"><Button type="submit" variant="default" disabled={disabled || !dirty}>保存目录信息</Button><Button type="button" disabled={disabled || !dirty} onClick={() => { setName(baseline.name); setNote(baseline.note); setError(''); }}>取消目录修改</Button>{dirty && <small>未保存</small>}</div>
+    <div className="button-row"><Button type="submit" variant="default" disabled={disabled || !dirty}>保存目录信息</Button><Button type="button" disabled={disabled || !dirty} onClick={() => { const current = { name: entry?.name ?? '', note: entry?.note ?? '', revision: catalog?.catalogRevision ?? 0 }; setName(current.name); setNote(current.note); setBaseline(current); setError(''); }}>取消目录修改</Button>{dirty && <small>未保存</small>}</div>
   </form>;
   const diffResult = differences && <section className="archive-differences" aria-label="版本差异"><h4>比较结果</h4>{differences.length ? differences.map((item, index) => <p key={index}>{names[item.collection as Collection] || item.collection} · {item.id} · {item.change} · {item.changedFields.join('、')}</p>) : <p>没有内容差异</p>}</section>;
   return <section className="archive-center" aria-label="存档中心" aria-busy={disabled}>
     <span ref={contextAnchor} data-archive-context-anchor aria-hidden="true" className="archive-context-anchor"/><nav className="archive-tabs-nav" aria-label="存档分类">{([['revisions', '资料版本', Archive], ['recordings', '原始录制', FolderOpen], ['drafts', '工作副本', FileText]] as const).map(([id, label, Icon]) => <Button key={id} variant="ghost" aria-pressed={tab === id} disabled={disabled} onClick={() => { if (id !== tab) choose(() => { setTab(id); setSearch(''); }); }}><Icon aria-hidden="true"/>{label}</Button>)}</nav>
+    <div className="archive-content">
     <p className="archive-explainer">{tab === 'revisions' ? '固定的任务资料。查看内容、比较版本，或派生新的可编辑副本。' : tab === 'drafts' ? '尚可编辑的任务资料。只有一份当前工作副本，切换后在保存点工作区编辑。' : '网页示范的连续来源。回放、查找引用，或管理目录标签。'}</p>
     {(error || busy || props.pending) && <p className={error ? 'error-inline' : 'archive-feedback'} role={error ? 'alert' : 'status'}>{error || busy || props.pending}</p>}
     {tab === 'recordings' ? props.recordingArchive : <>
@@ -124,14 +140,15 @@ export function MaterialArchivePanel(props: Props) {
             <h4>任务目标</h4><p>{viewedRevision.taskBrief?.objective || '此版本未填写任务目标'}</p>{viewedRevision.taskBrief?.scope && <p>{viewedRevision.taskBrief.scope}</p>}
             {COLLECTIONS.map(collection => <details className="archive-content-group" key={collection} open={collection === 'checkpoints'}><summary>{names[collection]} · {viewedPages[collection].items.length}{viewedPages[collection].nextCursor ? '+' : ''}</summary>{viewedPages[collection].items.length ? viewedPages[collection].items.map((item: any, index: number) => <div className="archive-content-row" key={item.id ?? index}><p>{collection === 'recordingRefs' ? item : item.description || item.title || item.name || item.text || item.id}</p>{collection === 'checkpoints' && <Button disabled={disabled} onClick={() => props.onOpenReplay(item.anchor)}>查看来源</Button>}</div>) : <p className="hint">此版本没有{names[collection]}</p>}{viewedPages[collection].nextCursor && <Button disabled={disabled} onClick={() => void perform('读取版本内容', () => props.onMoreRevision(collection, viewedPages[collection].nextCursor!))}>更多{names[collection]}</Button>}</details>)}
             <section className="archive-compare"><h4>版本比较</h4><Label>比较起始版本<NativeSelect value={compareFrom} disabled={disabled} onChange={event => { setCompareFrom(event.target.value); setDifferences(null); }}><option value="">选择另一版本</option>{revisions.items.filter(item => item.status === 'available' && item.revisionId !== viewedRevision.revisionId).map(item => <option key={item.revisionId} value={item.revisionId}>V{item.status === 'available' ? item.displayNumber : ''} {catalog.revisions?.[item.revisionId]?.name}</option>)}</NativeSelect></Label><Button disabled={disabled || !compareFrom} onClick={() => void perform('比较版本', async () => { const result = await props.onCompareRevision(compareFrom, viewedRevision.revisionId); if (alive.current) setDifferences(result); })}>比较版本</Button>{diffResult}</section>
-            {metadata}<details className="archive-identity"><summary>版本标识与目录管理</summary><p>版本 ID：{viewedRevision.revisionId}</p><p>hash：{viewedRevision.contentHash}</p><Button disabled={disabled} onClick={() => choose(() => { void perform('更新版本目录', () => props.onManage('revisions', viewedRevision.revisionId, { hidden: !entry?.hidden })); })}>{entry?.hidden ? '恢复版本' : '隐藏版本'}</Button><p className="hint">隐藏可恢复，不改变原内容或历史引用</p></details>
+            {metadata}<details className="archive-identity"><summary>版本标识与目录管理</summary><p>版本 ID：{viewedRevision.revisionId}</p><p>hash：{viewedRevision.contentHash}</p><Button disabled={disabled} onClick={() => choose(() => { void perform('更新版本目录', () => props.onManage('revisions', viewedRevision.revisionId, { hidden: !entry?.hidden }, catalog.catalogRevision)); })}>{entry?.hidden ? '恢复版本' : '隐藏版本'}</Button><p className="hint">隐藏可恢复，不改变原内容或历史引用</p></details>
           </section> : <div className="catalog-empty"><Archive aria-hidden="true"/><h3>选择一个版本</h3><p>查看固定资料、来源录制和版本差异</p></div> : draft ? <section aria-label="工作副本详情">
             <div className="archive-detail-heading"><IconButton icon={ArrowLeft} label="返回副本列表" disabled={disabled} onClick={() => choose(() => setSelectedDraft(''))}/><h3>{catalog.drafts?.[draft.draftId]?.name || '工作副本'}</h3></div><p>{catalog.workingDraftId === draft.draftId ? '这是当前工作副本' : '此副本尚未设为当前'}{entry?.hidden ? ' · 已移除' : ''}</p>
-            {draft.status === 'available' ? <><p>来源：{draft.baseRevisionId ? `存档 V${catalog.revisions?.[draft.baseRevisionId]?.displayNumber ?? '—'}` : '从空白开始'} · 副本修订 {draft.draftRevision}</p><div className="button-row"><Button variant="default" disabled={disabled || !!entry?.hidden} onClick={() => choose(() => props.onSwitchDraft(draft.draftId))}>设为当前并编辑</Button><Button disabled={disabled} onClick={() => choose(() => { void perform('复制工作副本', async () => { const copied = await props.onCopyDraft(draft.draftId); if (alive.current && typeof copied === 'string') setSelectedDraft(copied); }); })}><Copy aria-hidden="true"/>复制工作副本</Button></div><Button disabled={disabled} onClick={() => choose(() => { void perform('读取副本差异', async () => { const result = await props.onCompareDraft(draft.draftId); if (alive.current) setDifferences(result); }); })}>查看副本差异</Button>{diffResult}</> : <p role="alert">副本读取失败：{draft.reason}。不能视为空白副本。</p>}
-            {metadata}<details className="archive-identity"><summary>副本标识与移除</summary><p>{draft.draftId}</p><p className="hint">移除可恢复。当前副本需先切换至另一份，才能移除。</p><Button disabled={disabled || catalog.workingDraftId === draft.draftId} onClick={() => choose(() => { void perform('更新副本目录', () => props.onManage('drafts', draft.draftId, { hidden: !entry?.hidden })); })}>{entry?.hidden ? '恢复副本' : '移除副本'}</Button></details>
+            {draft.status === 'available' ? <><p>来源：{draft.baseRevisionId ? `存档 V${catalog.revisions?.[draft.baseRevisionId]?.displayNumber ?? '—'}` : '从空白开始'} · 副本修订 {draft.draftRevision}</p><div className="button-row"><Button variant="default" disabled={disabled || !!entry?.hidden} onClick={() => choose(() => props.onSwitchDraft(draft.draftId))}>设为当前并编辑</Button><Button disabled={disabled} onClick={() => choose(() => { void perform('复制工作副本', async () => { const copied = await props.onCopyDraft(draft.draftId); if (alive.current && typeof copied === 'string') setSelectedDraft(copied); }); })}><Copy aria-hidden="true"/>复制工作副本</Button><Button disabled={disabled} onClick={() => choose(() => { void perform('读取副本差异', async () => { const result = await props.onCompareDraft(draft.draftId); if (alive.current) setDifferences(result); }); })}>查看副本差异</Button></div>{diffResult}</> : <p role="alert">副本读取失败：{draft.reason}。不能视为空白副本。</p>}
+            {metadata}<details className="archive-identity"><summary>副本标识与移除</summary><p>{draft.draftId}</p><p className="hint">移除可恢复。当前副本需先切换至另一份，才能移除。</p><Button disabled={disabled || catalog.workingDraftId === draft.draftId} onClick={() => choose(() => { void perform('更新副本目录', () => props.onManage('drafts', draft.draftId, { hidden: !entry?.hidden }, catalog.catalogRevision)); })}>{entry?.hidden ? '恢复副本' : '移除副本'}</Button></details>
           </section> : <div className="catalog-empty"><FileText aria-hidden="true"/><p>选择要管理的工作副本</p></div>}
         </div>
       </div>}
     </>}
+    </div>
   </section>;
 }

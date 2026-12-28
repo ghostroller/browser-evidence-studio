@@ -29,14 +29,14 @@ function fixture() {
 test('a saved-report switch cannot strand assessment busy state or admit a duplicate write', async () => {
   const f = fixture(), pending = deferred<any>(); f.holdAssessment(pending.promise);
   await f.open('report-a'); fireEvent.click(screen.getAllByRole('button', { name: '用于验收' })[0]);
-  fireEvent.click(screen.getByRole('button', { name: '按所选 attempt 验收' }));
+  fireEvent.click(screen.getByRole('button', { name: '核验所选数据' }));
   await waitFor(() => expect(f.call.mock.calls.filter(([method]) => method === 'assessExecution')).toHaveLength(1));
   await f.open('report-b');
   expect((screen.getByRole('button', { name: '固定资料验收' }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getAllByRole('button', { name: '用于验收' })[1]);
   expect((screen.getByRole('button', { name: '固定资料验收' }) as HTMLButtonElement).disabled).toBe(true);
   await act(async () => pending.resolve({ reportId: 'report-new' }));
-  expect((await screen.findByRole('button', { name: '按所选 attempt 验收' }) as HTMLButtonElement).disabled).toBe(false);
+  expect((await screen.findByRole('button', { name: '核验所选数据' }) as HTMLButtonElement).disabled).toBe(false);
   expect(screen.queryByText('report-new')).toBeNull();
   expect(f.call.mock.calls.filter(([method]) => method === 'assessExecution')).toHaveLength(1);
 });
@@ -85,7 +85,9 @@ test('the owning review form is disabled while its exact submitted draft is bein
 
 test('an assessment from a previous visit to the same execution cannot refresh the new visit', async () => {
   const f = fixture(), pending = deferred<any>(); f.holdAssessment(pending.promise);
-  await f.open('report-a'); fireEvent.click(screen.getByRole('button', { name: '按所选 attempt 验收' }));
+  await f.open('report-a'); fireEvent.click(screen.getAllByRole('button', { name: '用于验收' })[0]);
+  fireEvent.click(screen.getByRole('button', { name: '核验所选数据' }));
+  expect(f.call.mock.calls.filter(([method]) => method === 'assessExecution')).toHaveLength(1);
   f.view.rerender(<ResultCenter projectId="project" executionId="another"/>);
   await waitFor(() => expect(f.call).toHaveBeenCalledWith('execution', expect.objectContaining({ executionId: 'another' })));
   f.view.rerender(<ResultCenter projectId="project" executionId="execution"/>);

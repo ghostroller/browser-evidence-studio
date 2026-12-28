@@ -53,7 +53,7 @@ export function SharedWebReplay({ client, projectId, instanceId, origin, positio
         const generation = state.generation, command = state.command, abort = new AbortController(); reads.current.add(abort);
         void client.call('webReplaySelection', { projectId, replayId: replayId.current, generation, position: pending.anchor, nodeId: data.nodeId }, abort.signal).then(result => {
           if (!active.current.alive || active.current.generation !== generation || active.current.command !== command || result.replayId !== replayId.current || result.generation !== generation || result.projectId !== projectId || !sameReplayPosition(result.position, pending.anchor) || !sameReplayPosition(result.target.position, pending.anchor) || result.target.nodeId !== data.nodeId) return;
-          callbacks.current.onSelection({ request: pending, target: result.target, replayId: result.replayId, generation });
+          callbacks.current.onSelection({ request: pending, target: result.target, replayId: result.replayId, generation, ...(result.preview?{preview:result.preview}:{}) });
           send('cancel-selection'); setStatus(`已核验源节点 ${result.target.nodeId}；请在资料编辑器保存字段`);
         }).catch(() => { if (active.current.alive && active.current.generation === generation && active.current.command === command) { send('cancel-selection'); setStatus('源节点核验失败；未绑定字段，请重新选择'); } }).finally(() => reads.current.delete(abort));
       }

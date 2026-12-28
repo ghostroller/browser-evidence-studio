@@ -1,6 +1,6 @@
 # B4 real-UI dual-host compatibility
 
-Run on a Linux desktop with the repository's matching Node runtime and installed
+Run on a desktop with the repository's matching Node runtime and installed
 Chromium. Build both entries first, then stop changing source/build files until
 this acceptance finishes:
 
@@ -9,6 +9,19 @@ npm run build
 npm run build:node
 npm run test:dual-host -- --chromium=/absolute/path/to/chromium
 ```
+
+On Windows, use PowerShell with access to the owned process tree through
+`Get-CimInstance Win32_Process`. For example, after building both targets, run
+
+```powershell
+npm.cmd run test:dual-host -- "--chromium=C:\Program Files\Google\Chrome\Application\chrome.exe"
+```
+
+The runner checks the dedicated Chromium profile path against the registered
+synthetic profile. It requests exit through the owner UI or by closing the
+Electron window. After shutdown the launch manifest must identify the same
+invocation and report `closed`. When attachment fails, the launcher also
+accepts `exit` on its supervised input stream.
 
 `--host=electron`, `--host=node`, and `--output=/absolute/new/directory` are optional.
 `BES_TEST_CHROMIUM` is an alternative to the Chromium flag. Output defaults to a
@@ -40,7 +53,11 @@ must remain unchanged. Owned launchers must drain and provider processes exit.
 This is bounded compatibility acceptance, not a full platform matrix. Electron
 recording starts after initial page load; Node captures before navigation. Initial
 network coverage is therefore not asserted equal. Conservative CSS background
-resource gaps remain visible and are reported separately. No physical input
+resource gaps remain visible and are reported separately. The fixture gives
+the inline image and CSS background distinct URLs. Chromium can otherwise
+merge them or issue two requests within one observed event interval. The
+recorder regression suite separately checks that ambiguous versions are rejected.
+No physical input
 exclusivity, universal interference detection, headless execution, or human
 handoff is claimed for Node. Known old Electron native alert/confirm failures are
 not fixed or relabeled. Legacy archive/profile tests are separate evidence and

@@ -14,7 +14,7 @@ export const target={kind:'dom-node' as const,position,frameId:'top',mirrorScope
 export function deferred<T>(){let resolve!:(value:T)=>void;const promise=new Promise<T>(done=>resolve=done);return {promise,resolve};}
 export async function fixture(options:{cards?:number;empty?:boolean}={}) {
   await mkdir('output/workspace-components',{recursive:true});const root=await mkdtemp(path.resolve('output/workspace-components/case-'));
-  await mkdir(path.join(root,'runs','recording'),{recursive:true});await writeFile(path.join(root,'runs','recording','manifest.json'),JSON.stringify({schemaVersion:2,id:'recording',projectId:'project',status:'sealed'}));
+  await mkdir(path.join(root,'runs','recording'),{recursive:true});await writeFile(path.join(root,'runs','recording','manifest.json'),JSON.stringify({schemaVersion:2,id:'recording',projectId:'project',status:'sealed',sealedAt:'2026-09-26T12:00:00.000Z'}));
   await writeFile(path.join(root,'workspace.json'),JSON.stringify({schemaVersion:1,projects:[{id:'project',objective:'Displayed amounts'},{id:'other-project'}]}));
   const materials=new ProjectMaterials(root);Object.defineProperty(materials,'service',{value:new FileMaterialService(root,{position:async()=> 'reliable',target:async()=>true})});
   let draft=await materials.service.workingDraft('project');

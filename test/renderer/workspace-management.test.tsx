@@ -8,6 +8,7 @@ import path from 'node:path';
 import { atomicJson } from '@/evidence/files';
 import { WorkspaceManagement, type WorkspaceManagementHost } from '@/main/services/workspace-management';
 import { WorkspaceManagementPanel } from '@/renderer/components/workspace-management';
+import { changeInputDuringCommit } from './committed-input';
 import { FileMaterialService } from '@/materials/service';
 
 afterEach(() => { cleanup(); clearTestWorkbenchClient(); });
@@ -209,7 +210,7 @@ test('management exit guard blocks busy or dirty close and continues only after 
   fireEvent.click(screen.getByRole('button', { name: 'Invoices' }));
   fireEvent.click(screen.getByRole('button', { name: '继续编辑' }));
   const { act } = await import('@testing-library/react');
-  act(() => guard.current?.(leave));
+  await act(async () => { guard.current?.(leave); });
   expect(leave).not.toHaveBeenCalled();
   expect((screen.getByLabelText('项目名称') as HTMLInputElement).value).toBe('Keep my input');
   fireEvent.click(screen.getByRole('button', { name: '放弃输入并继续' }));
@@ -241,15 +242,15 @@ test('a management input at the first committed form boundary survives projectio
     useLayoutEffect(() => {
       const input = screen.getByLabelText('项目名称') as HTMLInputElement;
       expect(input.disabled).toBe(false);
-      fireEvent.change(input, { target: { value: 'First committed input' } });
+      changeInputDuringCommit(input, 'First committed input');
     }, []);
     return <f.Harness/>;
   }
-  render(<FirstInput/>);
-  await act(async () => {});
+  await act(async () => { render(<FirstInput/>); });
   expect((screen.getByLabelText('项目名称') as HTMLInputElement).value).toBe('First committed input');
-  fireEvent.click(screen.getByRole('button', { name: '保存项目修改' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '保存项目修改' })); });
   expect(f.call).toHaveBeenCalledWith('updateProject', expect.objectContaining({ projectId: f.a.id, expectedRevision: 1, name: 'First committed input' }));
-  await waitFor(() => expect(f.host.projects.find(item => item.id === f.a.id)?.name).toBe('First committed input'));
+  await screen.findByText('项目名称和简介已保存。');
+  expect(f.host.projects.find(item => item.id === f.a.id)?.name).toBe('First committed input');
   expect(JSON.parse(await readFile(path.join(f.root, 'workspace.json'), 'utf8')).projects.find((item: any) => item.id === f.a.id).name).toBe('First committed input');
 });

@@ -258,12 +258,12 @@ export async function runProductJourney(studio:Studio,reopen=false){
     const results=[],implementationHash=createHash('sha256').update(await readFile(path.join(implementation,'run.mjs'))).digest('hex');
     for(const variant of numeric?['good','wrong','unverified','missing','duplicate']:['good','wrong','unverified']){
       await fill('输入 JSON',JSON.stringify({variant}));const before=studio.state().validations.length;
-      await click('运行脚本并验收');
+      await click('运行脚本');
       await wait(async()=>studio.state().validations.length,n=>n===before+1,'new UI execution');
       const execution=studio.state().validations[0];
       await wait(async()=>studio.state().validations.find(item=>item.id===execution.id)?.status,value=>value==='completed','execution completion');
       await click('用于验收');await click('查看数据');await clickExpression("document.querySelector('.result-data button')");
-      await click('按所选 attempt 验收');
+      await click('核验所选数据');
       await wait(()=>read<string>("document.querySelector('.result-center')?.innerText||''"),value=>value.includes('独立')||value.includes('source:'),'saved visible report');
       const reports=await studio.executions.reports(studio.projects[0].id,execution.id,{limit:10,maxBytes:24576});
       const saved=reports.items[0] as any;assert(saved);
@@ -279,7 +279,8 @@ export async function runProductJourney(studio:Studio,reopen=false){
         const req=details.items[0],diagnostic=req.fieldDiagnostics.find((item:any)=>item.code==='value-mismatch');assert(diagnostic);assert.equal(diagnostic.interpretation,'plain-decimal-v1');
         await clickExpression("[...document.querySelectorAll('.result-center button')].find(el=>el.textContent.startsWith('需求示例：'))");
         await wait(()=>read<string>("document.querySelector('.result-source-location')?.textContent||''"),value=>value.includes('需求示例'),'requirement example navigation');
-        await click('返回执行结果');await clickExpression(`[...document.querySelectorAll('.result-center button')].find(el=>el.textContent.startsWith(${JSON.stringify(saved.reportId.slice(0,16))}))`);
+        await click('返回执行结果');
+        await wait(()=>read<string>("document.querySelector('[aria-label=人工判定目标]')?.textContent||''"),value=>value.includes(saved.reportId),'return to the same report without reselecting');
         await click('本次验证来源');
         await wait(()=>read<string>("document.querySelector('.result-source-location')?.textContent||''"),value=>value.includes('本次验证来源'),'actual source navigation');
         await wait(async()=>(studio.replayHost as any).active?.state?.position,value=>value?.recordingId===execution.runId&&value?.eventSeq===diagnostic.target.position.eventSeq,'actual source exact boundary');
@@ -290,7 +291,7 @@ export async function runProductJourney(studio:Studio,reopen=false){
       if(numeric&&variant==='wrong')await click('返回实时页面');
     }
     if(numeric){
-      await fill('输入 JSON',JSON.stringify({variant:'wait'}));await click('运行脚本并验收');
+      await fill('输入 JSON',JSON.stringify({variant:'wait'}));await click('运行脚本');
       await wait(async()=>studio.active?.execution,value=>value==='running','actual worker running before modal stop');
       const stoppingRun=studio.active!.id,stoppingValidation=studio.state().validations[0].id;
       await click('返回工作台');await click('项目与环境管理');

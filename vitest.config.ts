@@ -5,6 +5,7 @@ export default defineConfig({
   test: {
     include: ['test/unit/**/*.test.ts', 'test/fixtures/site/site.test.ts', 'test/renderer/**/*.test.tsx'],
     environment: 'node',
+    setupFiles: ['test/renderer/react-synchronization-setup.ts'],
     fileParallelism: false,
     testTimeout: 30_000,
     hookTimeout: 30_000,

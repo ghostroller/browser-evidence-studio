@@ -93,7 +93,7 @@ test('field on the second page keeps its exact identity and owner after saving',
 
 test('filtering a second recording is only a projection and the fixed version retains both sources',async()=>{
  const f=await fixture(),current=await f.get();current.content.recordingRefs.push('recording-two');current.content.checkpoints[1].anchor={...current.content.checkpoints[1].anchor,recordingId:'recording-two'};
- await mkdir(path.join(f.root,'runs','recording-two'),{recursive:true});await writeFile(path.join(f.root,'runs','recording-two','manifest.json'),JSON.stringify({schemaVersion:2,id:'recording-two',projectId:'project',status:'sealed'}));
+ await mkdir(path.join(f.root,'runs','recording-two'),{recursive:true});await writeFile(path.join(f.root,'runs','recording-two','manifest.json'),JSON.stringify({schemaVersion:2,id:'recording-two',projectId:'project',status:'sealed',sealedAt:'2026-09-26T12:00:00.000Z'}));
  await f.materials.service.updateDraft('project',current.draftId,current.draftRevision,current.content,'human');
  render(<Harness/>);await screen.findByRole('option',{name:'recording-two'});await screen.findByRole('button',{name:/^Example 2/});fireEvent.change(screen.getByLabelText('来源录制筛选'),{target:{value:'recording-two'}});
  expect(screen.queryByRole('button',{name:/^Example 1/})).toBeNull();expect(screen.getByRole('button',{name:/^Example 2/})).toBeTruthy();

@@ -42,13 +42,13 @@ export async function runResultRecoveryJourney(studio: Studio) {
   async function hit(element: ElementHandle<Element>, clickCount = 1) { await page!.bringToFront(); window.focus(); await element.evaluate(e => e.scrollIntoView({ block: 'center', inline: 'nearest' })); assert(await element.evaluate(e => { const r = e.getBoundingClientRect(), p = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !!p && (p === e || e.contains(p)); }), 'Actual visible control receives input'); await element.click({ count: clickCount }); }
   async function click(name: string) { await hit(await control('button', name)); await delay(100); }
   async function fill(name: string, value: string) { const element = await control('input', name); await hit(element); await page!.keyboard.down('Control'); await page!.keyboard.press('a'); await page!.keyboard.up('Control'); await page!.keyboard.press('Backspace'); if (value) await element.type(value); assert.equal(await element.evaluate(e => (e as HTMLInputElement).value), value); }
-  async function select(name: string, value: string) { const element = await control('input', name); await (element as ElementHandle<HTMLSelectElement>).select(value); assert.equal(await element.evaluate(e => (e as HTMLSelectElement).value), value); }
+  async function select(name: string, value: string) { const element = await control('input', name); await until(()=>element.evaluate((e,v)=>Array.from((e as HTMLSelectElement).options).some(o=>o.value===v&&!o.disabled),value),Boolean,'selectable '+name); await (element as ElementHandle<HTMLSelectElement>).select(value); assert.equal(await element.evaluate(e => (e as HTMLSelectElement).value), value); }
   async function disclose(name: string) { const element = await control('summary', name); if (!await element.evaluate(e => (e.parentElement as HTMLDetailsElement).open)) await hit(element); }
   async function hasText(text: string) { await page!.waitForFunction(text => document.body.innerText.includes(text), { timeout: 25000 }, text); }
   async function idle() { await page!.waitForFunction(() => !document.querySelector('.statusbar')?.textContent?.includes('正在处理') && !document.querySelector('.panel-busy')); }
   async function mark(name: string) { report.steps.push({ name, at: new Date().toISOString() }); await save(); console.log('RESULT-RECOVERY ' + name); }
   async function screenshot(name: string) { await page!.screenshot({ path: path.join(proof, name + '.renderer.png') }); }
-  async function treeHashes(root: string) { const values: Record<string, string> = {}; async function walk(relative: string) { for (const entry of await readdir(path.join(root, relative), { withFileTypes: true })) { const item = path.join(relative, entry.name); if (entry.isDirectory()) await walk(item); else values[item] = hash(await readFile(path.join(root, item))); } } await walk(''); return values; }
+  async function treeHashes(root: string) { const values: Record<string, string> = {}; async function walk(relative: string) { for (const entry of await readdir(path.join(root, relative), { withFileTypes: true })) { const item = path.join(relative, entry.name); if (entry.isDirectory()) await walk(item); else values[item.split(path.sep).join("/")] = hash(await readFile(path.join(root, item))); } } await walk(''); return values; }
   try {
     window.setSize(1450, 935); await page.waitForSelector('.evidence-strip'); await idle();
     await click('新建项目'); await fill('项目名称', '结果上下文与失败恢复'); await fill('目录简介', '报告必须绑定实际选择，失败不能堵住返回'); await click('创建项目'); await idle();
@@ -56,13 +56,26 @@ export async function runResultRecoveryJourney(studio: Studio) {
     const live = await browser.waitForTarget(t => t.url().startsWith(origin)).then(t => t.page()); assert(live); await live.waitForSelector('[data-amount]');
     const projectId = studio.projects[0].id, profileId = studio.profiles[0].id;
     await click('开始录制'); await until(() => studio.active?.capture, value => value === 'recording', 'real recording ready'); await idle();
-    await click('新增保存点'); await page.waitForSelector('.material-card-list button'); if (!await page.$('[aria-label="编辑保存点"]')) await click('编辑保存点');
-    await fill('标题', '结果核验的合成例证'); await click('完成保存点编辑'); await idle();
-    await click('添加字段'); await fill('字段名', '当前金额'); await fill('明确含义', '合成页面显示的金额文本，用于结果范围与人工判定恢复'); await select('值类型', 'string'); await disclose('高级实现信息'); await fill('数据集', 'orders'); await fill('输出 JSON Pointer', '/amount'); await click('保存字段'); await idle();
+    await click('标为字段');
+    await until(()=>studio.current().capture?.inspecting,Boolean,'first selection started');
+    await page.keyboard.press('Escape');
+    await until(()=>studio.current().capture?.inspecting,x=>x===false,'cancelled without capture');
+    await idle();
+    await click('标为字段');await until(()=>studio.current().capture?.inspecting,Boolean,'second selection started');
+    await live.click('[data-amount]');
+    await page.waitForFunction(()=>document.querySelector('.field-sample strong')?.textContent==='12.00');
+    await idle();
+    await screenshot('marked-field');
+    await fill('字段名', '当前金额'); await fill('明确含义', '合成页面显示的金额文本，用于结果范围与人工判定恢复'); await select('值类型', 'string'); await disclose('高级实现信息'); await fill('数据集', 'orders'); await fill('输出 JSON Pointer', '/amount'); await click('保存字段'); await idle();
+    await click('编辑保存点'); await fill('标题', '结果核验的合成例证'); await click('完成保存点编辑'); await idle();
     await click('结束并封存'); await until(() => studio.active, value => !value, 'sealed real recording'); await idle();
     const recordingId = studio.runs[0].id, materialRoot = path.join(studio.root, 'projects', projectId, 'materials');
     const catalog = JSON.parse(await readFile(path.join(materialRoot, 'catalog.json'), 'utf8'));
     const draft = await studio.materials.service.getDraft(projectId, catalog.workingDraftId); assert.equal(draft.content.requirements.length, 1); assert.equal(draft.content.requirements[0].dataset, 'orders'); const requirement = draft.content.requirements[0];
+    assert.equal(draft.content.checkpoints.length,1);assert.equal(draft.content.fields.length,1);
+    const target=draft.content.fields[0].target;assert(target&&target.kind==='dom-node');
+    assert.equal(target.position.recordingId,recordingId);assert.deepEqual(target.position,draft.content.checkpoints[0].anchor);
+    await mark('cancel-then-mark-live-field-with-one-durable-source');
     const originals = async () => Object.fromEntries(Object.entries(await treeHashes(path.join(studio.root, 'runs', recordingId))).filter(([name]) => !name.startsWith('replay-index/') && !name.startsWith('index/')));
     const originalHashes = await originals();
     await click('存档'); await click('保存存档版本'); await fill('版本名称', '结果恢复固定版'); await click('确认保存存档版本'); await hasText('已保存存档版本'); await idle();
@@ -89,21 +102,22 @@ export async function runResultRecoveryJourney(studio: Studio) {
     await writeFile(path.join(workflow, 'run.mjs'), `export async function run({page,reporter,steps}) { return steps.run({stepId:'orders',run:async ctx=>{const amount=await page.$eval('[data-amount]',e=>e.textContent);const receipt=await reporter.checkpoint('orders',{requirementIds:[${JSON.stringify(requirement.id)}],stepAttemptId:ctx.identity.attemptId});return{records:[{amount}],sourceRefs:receipt.sourceRefs}},commit:async(value,ctx)=>{const identity={executionId:ctx.identity.executionId,attemptId:ctx.identity.attemptId,datasetId:'orders'};await reporter.beginDataset(identity);await reporter.appendBatch({...identity,batchId:'actual-amount',records:value.records,provenance:{origin:'browser',sourceRefs:value.sourceRefs}});await reporter.finishDataset({...identity,status:'complete',committedBatches:1,committedRecords:1})}}) }`);
     const ordinaryWidth = await page.$eval('.workspace-panel', e => e.getBoundingClientRect().width); const mountedEditor = await page.$('.material-workbench'); assert(mountedEditor);
     await click('实现与结果');
-    await until(() => page.$eval('.workspace-panel', e => e.getBoundingClientRect().width), width => width > ordinaryWidth + 100, 'implementation gains focused reading width');
-    assert(await mountedEditor.evaluate(e => e.isConnected && e === document.querySelector('.material-workbench')), 'Focused implementation preserves the exact editor');
+    await until(() => page.$eval('.workspace-panel', e => e.getBoundingClientRect().width), width => Math.abs(width - ordinaryWidth) < 2, 'implementation retains shared workspace width');
+    assert(await mountedEditor.evaluate(e => e.isConnected && e === document.querySelector('.material-workbench')), 'Implementation preserves the exact editor');
     const preferencesFile = path.join(studio.root, 'ui-preferences.json');
     const preferences = async (): Promise<{ layout: Record<string, number[]> }> => { try { return JSON.parse(await readFile(preferencesFile, 'utf8')); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { layout: {} }; throw error; } };
     const beforeDrag = await preferences(); const separator = await page.$('[role="separator"][aria-label="调整工作台与浏览器宽度"]'); assert(separator);
     const point = await separator.evaluate(e => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
     await page.mouse.move(point.x, point.y); await page.mouse.down(); await page.mouse.move(point.x - 35, point.y, { steps: 8 }); await page.mouse.up();
-    const afterDrag = await until(preferences, value => !!value.layout['workspace-implementation'], 'user implementation ratio persisted');
-    assert.deepEqual(afterDrag.layout.workspace, beforeDrag.layout.workspace); assert.deepEqual(afterDrag.layout['workspace-archive'], beforeDrag.layout['workspace-archive']);
-    report.implementationDragPreferences = { before: beforeDrag, after: afterDrag }; await screenshot('implementation-focused-width'); await fill('脚本目录', workflow); await click('登记脚本目录'); await idle(); await select('运行方式', 'current-page-test'); await select('固定任务资料版本', fixed.revisionId); await fill('输入 JSON', '{}');
-    await click('运行脚本并验收'); await hasText('执行结果中心');
+    const afterDrag = await until(preferences, value => !!value.layout.workspace && JSON.stringify(value.layout.workspace) !== JSON.stringify(beforeDrag.layout.workspace), 'shared workspace ratio persisted from implementation');
+    assert.deepEqual(afterDrag.layout['workspace-implementation'], beforeDrag.layout['workspace-implementation']); assert.deepEqual(afterDrag.layout['workspace-archive'], beforeDrag.layout['workspace-archive']);
+    const draggedWidth = await page.$eval('.workspace-panel', e => e.getBoundingClientRect().width); assert(draggedWidth < ordinaryWidth - 20);
+    report.implementationDragPreferences = { before: beforeDrag, after: afterDrag }; await screenshot('implementation-shared-width'); await fill('脚本目录', workflow); await click('登记脚本目录'); await idle(); await select('运行方式', 'current-page-test'); await select('固定任务资料版本', fixed.revisionId); await fill('输入 JSON', '{}');
+    await click('运行脚本'); await hasText('执行结果中心');
     const executionId = await until(() => studio.state().validations[0]?.id, Boolean, 'actual execution identity');
     await until(async () => (await studio.executions.summary(projectId, executionId)).status, value => value === 'completed', 'actual worker complete', 60000);
     await click('用于验收'); const storedReports = async () => (await studio.executions.reports(projectId, executionId, { limit: 20, maxBytes: 24576 })).items;
-    const assess = async () => { const prior = new Set((await storedReports()).map(item => item.reportId)); await click('按所选 attempt 验收'); const created = await until(async () => (await storedReports()).find(item => !prior.has(item.reportId)), Boolean, 'durable UI report'); await control('button', '按所选 attempt 验收'); await page.waitForSelector('.human-review'); return created!; };
+    const assess = async () => { const prior = new Set((await storedReports()).map(item => item.reportId)); await click('核验所选数据'); const created = await until(async () => (await storedReports()).find(item => !prior.has(item.reportId)), Boolean, 'durable UI report'); await control('button', '核验所选数据'); await page.waitForSelector('.human-review'); return created!; };
     const first = await assess(), second = await assess();
     assert(await page.$eval('.human-review select', (e, expected) => [...(e as HTMLSelectElement).options].some(option => option.value === expected.id && option.title === expected.id && option.textContent === expected.description), requirement), 'Human review displays the fixed requirement description while retaining its exact ID');
     const openReport = async (id: string) => { const button = await page.waitForFunction(id => [...document.querySelectorAll('.result-center button')].find(e => e.textContent?.startsWith(id.slice(0, 16)) && e.getClientRects().length), {}, id); await hit(button.asElement() as ElementHandle<Element>); await page.waitForFunction(id => document.querySelector('[aria-label="人工判定目标"]')?.textContent?.includes(id), {}, id); };
@@ -118,9 +132,9 @@ export async function runResultRecoveryJourney(studio: Studio) {
 
     let assessments = 0; const gate = new Promise<void>(resolve => { releaseFault = resolve; });
     studio.executions.assess = async (...args) => { if (args[1] === executionId) { assessments++; await gate; } return originalAssess.apply(studio.executions, args); };
-    await hit(await control('button', '按所选 attempt 验收'), 2); await until(() => assessments, value => value === 1, 'one actual pending assessment'); await openReport(first.reportId); await screenshot('assessment-pending-other-report');
+    await hit(await control('button', '核验所选数据'), 2); await until(() => assessments, value => value === 1, 'one actual pending assessment'); await openReport(first.reportId); await screenshot('assessment-pending-other-report');
     assert(await page.$$eval('.result-center button', es => es.some(e => e.textContent === '固定资料验收' && (e as HTMLButtonElement).disabled))); releaseFault!(); releaseFault = undefined;
-    await control('button', '按所选 attempt 验收'); studio.executions.assess = originalAssess; assert.equal(assessments, 1); assert.equal((await storedReports()).length, 3); assert((await page.$eval('[aria-label="人工判定目标"]', e => e.textContent))!.includes(first.reportId));
+    await control('button', '核验所选数据'); studio.executions.assess = originalAssess; assert.equal(assessments, 1); assert.equal((await storedReports()).length, 3); assert((await page.$eval('[aria-label="人工判定目标"]', e => e.textContent))!.includes(first.reportId));
     report.faults.push({ method: 'executions.assess', type: 'one bounded pre-commit delay', calls: assessments, reportsCreated: 1, selectedReportPreserved: first.reportId }); await mark('assessment-repeat-blocked-and-report-switch-releases-busy');
 
     let reviews = 0; const heldReview = new Promise<void>(resolve => { releaseFault = resolve; });
@@ -148,16 +162,17 @@ export async function runResultRecoveryJourney(studio: Studio) {
     assert.equal(hash(await readFile(fixedFile)), hash(fixedBytes)); assert.deepEqual(await originals(), originalHashes);
     for (const [id, expected] of Object.entries(reportHashes)) assert.equal(hash(await readFile(path.join(studio.root, 'executions', executionId, `report-${id}.json`))), expected);
     assert.deepEqual(report.pageErrors, []); assert.deepEqual(report.dialogs, []); report.immutableOriginalFixedAndReportsUnchanged = true; await mark('renderer-reload-authoritative-readback-and-immutable-evidence');
+    const sharedWidth = await page.$eval('.workspace-panel', e => e.getBoundingClientRect().width);
     await click('返回工作台'); await click('打开历史回放');
     await until(() => (studio.replayHost as any).active?.state?.status, value => value === 'ready', 'explicit source opens actual current execution history');
     const sourceWidth = await page.$eval('.workspace-panel', e => e.getBoundingClientRect().width);
-    assert(Math.abs(sourceWidth - ordinaryWidth) < 3, 'Explicit source navigation restores ordinary pane ratio');
+    assert(Math.abs(sourceWidth - sharedWidth) < 2, 'Explicit source navigation retains shared pane ratio');
     await click('实现与结果'); // Already selected: no artificial panel state change.
     await click('返回实时页面');
-    await until(() => page.$eval('.workspace-panel', e => e.getBoundingClientRect().width), width => width > ordinaryWidth + 100, 'return from source restores implementation focus');
-    await click('保存点工作区'); await until(() => page.$eval('.workspace-panel', e => e.getBoundingClientRect().width), width => Math.abs(width - ordinaryWidth) < 3, 'ordinary workspace ratio retained');
+    await until(() => page.$eval('.workspace-panel', e => e.getBoundingClientRect().width), width => Math.abs(width - sharedWidth) < 2, 'return from source retains shared pane width');
+    await click('保存点工作区'); await until(() => page.$eval('.workspace-panel', e => e.getBoundingClientRect().width), width => Math.abs(width - sharedWidth) < 2, 'checkpoint workspace retains shared width');
     await click('实现与结果'); await click('查看需求、数据与验收'); await openReport(second.reportId);
-    report.implementationFocus = { ordinaryWidth, sourceWidth, editorPreserved: true }; await mark('implementation-source-workspace-widths-and-context-restored');
+    report.sharedWorkspaceLayout = { ordinaryWidth, draggedWidth, sharedWidth, sourceWidth, editorPreserved: true }; await mark('implementation-source-workspace-widths-and-context-restored');
     if (process.env.BES_TEST_VISUAL_HOLD) {
       const hold = path.resolve(process.env.BES_TEST_VISUAL_HOLD); await mkdir(hold, { recursive: true });
       await page.$eval('.result-center', e => e.scrollIntoView({ block: 'start' }));

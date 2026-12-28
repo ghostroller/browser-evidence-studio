@@ -128,11 +128,12 @@ test('quick project creation retries the same operation after a lost response',a
 test('first management project stays unused across modal close; explicit selection prepares one real workspace',async()=>{
   stubLayout();await mkdir('output/app-management',{recursive:true});const root=await mkdtemp(path.resolve('output/app-management/case-'));
   const host={root,projects:[] as any[],profiles:[] as any[],state:()=>({})},management=new WorkspaceManagement(host),materials=new FileMaterialService(root);
+  const materialBootstraps=new Map<string,ReturnType<FileMaterialService['workingDraft']>>();
   const call=vi.fn(async(method:string,body:any={})=>{
     if(method==='state')return {projects:host.projects,profiles:host.profiles,runs:[]};
     if(method==='presentation')return undefined;
     if(['createProject','updateProject','managementDependencies','manageProject'].includes(method))return (management as any)[method](body);
-    if(method==='workingMaterialDraft')return materials.workingDraft(body.projectId);
+    if(method==='workingMaterialDraft'){const result=materials.workingDraft(body.projectId);materialBootstraps.set(body.projectId,result);return result;}
     if(method==='materialDraft')return materials.getDraft(body.projectId,body.draftId);
     if(method==='materialDrafts')return materials.listDrafts(body.projectId,body);
     if(method==='materialRevisions')return materials.listRevisions(body.projectId,body);
@@ -156,7 +157,14 @@ test('first management project stays unused across modal close; explicit selecti
   fireEvent.click(reopened.getByRole('button',{name:'创建项目'}));await reopened.findByText('项目已创建，可继续修改资料或设为当前浏览项目。');
   fireEvent.click(reopened.getByRole('button',{name:'设为当前浏览项目'}));
   await waitFor(()=>expect(call.mock.calls.some(([method,body])=>method==='workingMaterialDraft'&&body.projectId===host.projects[0].id)).toBe(true));
-  await waitFor(async()=>expect((await materials.listDrafts(host.projects[0].id,{limit:50,maxBytes:24576})).items).toHaveLength(1));
+  // A transport invocation does not mean the real Windows writer has published.
+  // Await that actual operation and the UI's authoritative ready state before disk assertions.
+  const bootstrap=materialBootstraps.get(host.projects[0].id);expect(bootstrap).toBeDefined();
+  await act(async()=>{await bootstrap;});
+  fireEvent.click(reopened.getByRole('button',{name:'返回工作台'}));
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+  await waitFor(()=>expect((screen.getByRole('button',{name:'保存修改'}) as HTMLButtonElement).disabled).toBe(false));
+  expect((await materials.listDrafts(host.projects[0].id,{limit:50,maxBytes:24576})).items).toHaveLength(1);
   expect((await management.managementDependencies({projectId:host.projects[0].id})).canDelete).toBe(false);
 });
 
@@ -357,7 +365,7 @@ test.each([false, true])('injected client refreshes and unsubscribes without a p
   await waitFor(() => expect(call.mock.calls.filter(([method]) => method === 'state')).toHaveLength(mounts));
   expect(onChanged).toHaveBeenCalledTimes(mounts);
   expect(unsubscribe).toHaveBeenCalledTimes(mounts - 1);
-  act(() => { changed(); changed(); });
+  await act(async () => { changed(); changed(); });
   await waitFor(() => expect(call.mock.calls.filter(([method]) => method === 'state')).toHaveLength(mounts + 1));
   view.unmount();
   expect(unsubscribe).toHaveBeenCalledTimes(mounts);

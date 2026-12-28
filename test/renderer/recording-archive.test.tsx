@@ -36,7 +36,7 @@ test('recording metadata only writes on explicit save and never leaks to another
  fireEvent.change(screen.getByLabelText('录制名称'),{target:{value:'Local first label'}});fireEvent.blur(screen.getByLabelText('录制名称'));
  expect(f.call.mock.calls.some(([method])=>method==='manageMaterialCatalog')).toBe(false);
  await select('Second recording');expect((screen.getByLabelText('录制名称') as HTMLInputElement).value).toBe('Local first label');
- let allowed=true;act(()=>{allowed=f.guard.current!();});expect(allowed).toBe(false);
+ let allowed=true;await act(async()=>{allowed=f.guard.current!();});expect(allowed).toBe(false);
  fireEvent.click(screen.getByRole('button',{name:'保存录制目录'}));await screen.findByText('录制目录已保存；原始录制保持不变。');
  expect(f.catalog.recordings['first-run'].name).toBe('Local first label');expect(f.catalog.recordings['second-run'].name).toBe('Second recording');
  await select('Second recording');expect((screen.getByLabelText('录制名称') as HTMLInputElement).value).toBe('Second recording');

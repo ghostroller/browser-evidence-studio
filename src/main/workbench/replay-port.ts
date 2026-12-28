@@ -45,8 +45,15 @@ export function createBrowserReplayPort(root: string, materials: ProjectMaterial
         const model = new SourceModel(window.records), node = model.nodes.get(body.nodeId!);
         if (!node?.metadata) throw new WorkbenchError('not_found');
         const target = { kind: 'dom-node' as const, position: body.position, nodeId: node.id, frameId: node.metadata.frameId, mirrorScopeId: node.metadata.mirrorScopeId };
-        if (!model.node(target).metadataComplete || window.gaps.some(gap => gap.category === 'structure' || gap.category === 'metadata')) throw new WorkbenchError('conflict');
-        check(); return { ...identity, target };
+        const source = model.node(target);
+        if (!source.metadataComplete || window.gaps.some(gap => gap.category === 'structure' || gap.category === 'metadata')) throw new WorkbenchError('conflict');
+        // No input values, attributes, markup, descendants or replay-frame messages.
+        const preview = source.text.status==='redacted' ? {status:'redacted' as const}
+          : source.text.status==='present' && /^(span|p|div|td|th|b|strong|em|li|a|h[1-6]|small|label|output)$/i.test(source.tagName)
+            && node.children.every(id=>model.nodes.get(id)?.type===3)
+            ? {status:'present' as const,text:source.text.value.slice(0,120),truncated:source.text.value.length>120}
+            : {status:'missing' as const};
+        check(); return { ...identity, target, preview };
       }
       if (Buffer.byteLength(JSON.stringify(window.records)) > WEB_REPLAY_BUDGET.eventBytes) throw new WorkbenchError('unavailable');
       const archive = new ResourceArchive(path.join(root, 'runs', body.position.recordingId)), offline = new OfflineResourceService(archive);

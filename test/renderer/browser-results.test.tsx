@@ -43,7 +43,7 @@ test.each(['project-metadata', 'project-materials'])('%s never exposes results o
 });
 test('combined scope selects the actual paged execution, reads records and saved reports with no native or mutation calls', async () => {
   const f = fixture(); await f.connect(); fireEvent.change(screen.getByLabelText('项目名称'), { target: { value: 'Unsaved project edit' } }); await f.open();
-  expect(screen.queryByRole('button', { name: '用于验收' })).toBeNull(); expect(screen.queryByRole('button', { name: '按所选 attempt 验收' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '用于验收' })).toBeNull(); expect(screen.queryByRole('button', { name: '核验所选数据' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '查看数据' })); fireEvent.click(await screen.findByRole('button', { name: /batch · 1 条/ }));
   await screen.findByText('missingFields'); fireEvent.click(screen.getByRole('button', { name: '查看完整 JSON' })); expect(document.body.textContent).toContain('"amount": null'); expect(document.body.textContent).toContain('"absent"');
   fireEvent.click(screen.getByRole('button', { name: 'saved-report · fail' })); await screen.findByText('实际到账金额');

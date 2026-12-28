@@ -80,14 +80,15 @@ test('assesses an explicitly selected dataset attempt and keeps machine and huma
   render(<ResultCenter projectId="project-one" executionId="execution-one" />);
   await waitFor(() => expect(screen.getByText('one entity failed')).toBeTruthy());
   fireEvent.click(screen.getAllByRole('button', { name: '用于验收' })[1]);
-  fireEvent.click(screen.getByRole('button', { name: '按所选 attempt 验收' }));
+  fireEvent.click(screen.getByRole('button', { name: '核验所选数据' }));
   await waitFor(() => expect(call).toHaveBeenCalledWith('assessExecution', { projectId: 'project-one', executionId: 'execution-one', datasetIdentities: [{ executionId: 'execution-one', attemptId: 'second-attempt', datasetId: 'orders' }] }));
   await waitFor(() => expect(screen.getByText('Source content unverified')).toBeTruthy());
   expect(screen.getByText('候选资料版本不表示人已批准。', { exact: false })).toBeTruthy();
   fireEvent.change(screen.getByLabelText('需求'), { target: { value: 'orders' } });
   fireEvent.change(screen.getByLabelText('理由'), { target: { value: 'Reviewed a partial range only' } });
   fireEvent.click(screen.getByRole('button', { name: '保存人工判定' }));
-  await waitFor(() => expect(call).toHaveBeenCalledWith('reviewExecution', expect.objectContaining({ projectId: 'project-one', executionId: 'execution-one', reportId: 'report-one', requirementId: 'orders', decision: 'accept', reason: 'Reviewed a partial range only' })));
+  await screen.findByText(/人工判定已追加保存/);
+  expect(call).toHaveBeenCalledWith('reviewExecution', expect.objectContaining({ projectId: 'project-one', executionId: 'execution-one', reportId: 'report-one', requirementId: 'orders', decision: 'accept', reason: 'Reviewed a partial range only' }));
   expect(screen.getByText(/机器总评/)).toBeTruthy();
 });
 
@@ -142,7 +143,7 @@ test('reopens a saved fixed report and ignores a late report from a different se
   await waitFor(() => expect(screen.getByRole('button', { name: /saved-report/ })).toBeTruthy());
   fireEvent.click(screen.getByRole('button', { name: /saved-report/ }));
   fireEvent.click(screen.getAllByRole('button', { name: '用于验收' })[1]);
-  fireEvent.click(screen.getByRole('button', { name: '按所选 attempt 验收' }));
+  fireEvent.click(screen.getByRole('button', { name: '核验所选数据' }));
   await waitFor(() => expect(screen.getByText('new-report-reason')).toBeTruthy());
   await act(async () => oldReport.resolve({ reportId: 'saved-report', overall: 'fail', coverage: 'none', reasons: ['old-report-reason'] }));
   expect(screen.queryByText('old-report-reason')).toBeNull();

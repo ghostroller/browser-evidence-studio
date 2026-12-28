@@ -58,15 +58,35 @@ async function fixture(empty=false,grant='project-materials') {
     return json(result);
   });
   const client=new BrowserWorkbenchClient({instanceId:'instance',fetch:fetcher as typeof fetch,retryDelaysMs:[]});clients.push(client);
+  const completeMaterialAction=async(action:()=>Promise<void>)=>{
+    // A file write and its collection/entity readback precede the summary UI.
+    // Await the actual client promises; the UI query keeps its normal timeout.
+    const requests=vi.spyOn(client.materials,'call');
+    try{
+      await action();
+      let completed=0;
+      do{
+        await act(async()=>{
+          const batch=requests.mock.results.slice(completed);completed=requests.mock.results.length;
+          await Promise.all(batch.map(result=>{
+            if(result.type!=='return')throw new Error('Material request did not return a completion promise.');
+            return result.value;
+          }));
+        });
+      }while(completed<requests.mock.results.length);
+    }finally{requests.mockRestore();}
+  };
   const rendered=render(<SessionThemeProvider><App host="browser" client={client}/></SessionThemeProvider>);
   const connect=async()=>{
     fireEvent.change(screen.getByLabelText('一次性配对票据'),{target:{value:ticket}});
     await clickButton('连接合成项目');
-    await clickButton('打开项目资料工作区');
+    // Wait for the editor's disk-backed bootstrap. The source picker uses
+    // client.materialCall directly, so its independent directory gate stays closed.
+    await completeMaterialAction(()=>clickButton('打开项目资料工作区'));
     await waitFor(()=>expect((screen.getByRole('button',{name:'保存修改'}) as HTMLButtonElement).disabled).toBe(false));
     await waitFor(()=>expect(screen.queryByText('读取工作副本')).toBeNull());
   };
-  return {...domain,client,fetcher,rendered,connect,delayRecordings:(value?:()=>Promise<void>)=>{recordingsDelay=value;},delayMetadata:(value?:()=>Promise<void>)=>{metadataDelay=value;},domainEvents:()=>{domain.materials.service.onChanged=invalidate;},offline:()=>event.error(new Error('offline')),delayCollections:(value?:()=>Promise<void>)=>{collectionDelay=value;},loseEdit:()=>{loseEdit=true;},losePublish:()=>{losePublish=true;},readFailure:(value:boolean)=>{readFailure=value;},
+  return {...domain,client,fetcher,rendered,connect,completeMaterialAction,delayRecordings:(value?:()=>Promise<void>)=>{recordingsDelay=value;},delayMetadata:(value?:()=>Promise<void>)=>{metadataDelay=value;},domainEvents:()=>{domain.materials.service.onChanged=invalidate;},offline:()=>event.error(new Error('offline')),delayCollections:(value?:()=>Promise<void>)=>{collectionDelay=value;},loseEdit:()=>{loseEdit=true;},losePublish:()=>{losePublish=true;},readFailure:(value:boolean)=>{readFailure=value;},
     invalidate,
     rpc:()=>fetcher.mock.calls.map(([,init])=>JSON.parse(String(init?.body))).filter(value=>value.method)};
 }
@@ -90,12 +110,12 @@ test('shared browser editor uses real selected source, edits fields and plain no
   await clickButton('添加字段');
   fireEvent.change(await screen.findByLabelText('字段名'),{target:{value:'Amount'}});
   fireEvent.change(screen.getByLabelText('明确含义'),{target:{value:'Displayed amount'}});
-  await clickButton('保存字段');
+  await f.completeMaterialAction(()=>clickButton('保存字段'));
   await screen.findByRole('button',{name:'编辑保存点'});
   await clickButton('添加注释');
   fireEvent.change(await screen.findByLabelText('注释'),{target:{value:'Plain browser note'}});
   expect((screen.getByRole('button',{name:'选择历史元素（可选） · 需回放授权'}) as HTMLButtonElement).disabled).toBe(true);
-  await clickButton('保存注释');
+  await f.completeMaterialAction(()=>clickButton('保存注释'));
   await screen.findByRole('button',{name:'编辑保存点'});
   saved=await f.get();expect(saved.content.fields[0].name).toBe('Amount');expect(saved.content.annotations[0]).toMatchObject({text:'Plain browser note',bindingStatus:'none'});expect(saved.content.annotations[0].target).toBeUndefined();
   await copyCard();await waitFor(async()=>expect((await f.get()).content.checkpoints).toHaveLength(2));
