@@ -7,6 +7,7 @@ import { BrowserWorkbenchClient } from './lib/browser-workbench-client';
 import { BrowserWorkbench } from './components/browser-workbench';
 import { BrowserPairingButton, BrowserPairingPanel } from './components/browser-pairing';
 import { WorkbenchShell, WorkbenchHeader } from './components/workbench-shell';
+import {inputObject} from '@/shared/input-json';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Moon, Sun, PanelLeft, Plus, Settings, X } from 'lucide-react';
 import { IconButton } from './components/ui/icon-button';
@@ -117,6 +118,15 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
   const [checkpointKey, setCheckpointKey] = useState('');
   const [requirementIds, setRequirementIds] = useState('');
   const [scriptDirectory, setScriptDirectory] = useState('');
+  const [scriptFingerprint,setScriptFingerprint]=useState<string>();
+  const inputProtocol=useRef<number|undefined>(undefined);
+  const previousInputs=useRef<string>('');
+  const acceptInputs=useCallback((identity:string,fingerprint?:string,protocol?:number)=>{
+    inputProtocol.current=protocol;
+    if(identity&&previousInputs.current&&previousInputs.current!==identity)setInputJson('{}');
+    if(identity)previousInputs.current=identity;
+    setScriptFingerprint(fingerprint);
+  },[]);
   const [inputJson, setInputJson] = useState('{}');
   const [validation, setValidation] = useState<ValidationState | null>(null);
   const [fixedExecutionId, setFixedExecutionId] = useState('');
@@ -179,6 +189,7 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
       ? '请等待当前执行、人工交接或报告保存结束；需要中止时使用“停止并接管”。'
       : !active && !compatibleProfile ? '请选择当前宿主支持且未停用的登录环境。'
       : materialRevisionId && !selectedMaterialRevision ? '所选固定资料版本未在当前列表，请刷新版本后再运行。'
+      : project?.scriptDirectory&&!scriptFingerprint ? '请刷新并确认脚本参数。'
       : scriptDirectory.trim()!==(project?.scriptDirectory||'') ? '请先登记修改后的脚本目录，避免运行旧代码。'
       : executionMode==='current-page-test' && !inspectPage ? '当前页面试跑需要先打开目标页。'
       : busy ? '请等待当前操作完成。' : '';
@@ -394,14 +405,14 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
         <Label>脚本目录<Input value={scriptDirectory} onChange={event => setScriptDirectory(event.target.value)} placeholder="含 collect.mjs 或 workflow.json 的绝对目录" /></Label><Button className="full" disabled={!projectId || !scriptDirectory.trim() || !!busy} onClick={() => perform(() => call('updateProject', { projectId, scriptDirectory, expectedRevision:project?.revision??0 }, '已登记此项目的脚本目录，仅运行你信任的本地脚本。'))}>登记脚本目录</Button>
         <Label>运行方式<NativeSelect aria-label="运行方式" value={executionMode} onChange={event => setExecutionMode(event.target.value as typeof executionMode)}><option value="from-start-validation">从起点验证（新页面）</option><option value="current-page-test">当前页面试跑（保留现场）</option></NativeSelect></Label>
         <Label>固定任务资料<NativeSelect aria-label="固定任务资料版本" value={materialRevisionId} onChange={event => setMaterialRevisionId(event.target.value)}><option value="">开发试跑（无固定资料）</option>{items(revisionPage).filter((entry) => entry.status === 'available').map((entry) => <option key={entry.revisionId} value={entry.revisionId}>{entry.displayNumber ? 'V'+entry.displayNumber+' · ' : ''}{entry.name || entry.revisionId.slice(0,16)} · {entry.contentHash.slice(0,8)}</option>)}</NativeSelect></Label>{revisionPage.nextCursor && <Button onClick={() => perform(async () => { const page = await client.call('materialRevisions', { projectId, cursor: revisionPage.nextCursor, limit: 50, maxBytes: 24576 }); setRevisionPage((current) => ({ ...page, items: [...items(current), ...items(page)] })); })}>更多资料版本</Button>}
-        <WorkflowInputs projectId={projectId} directory={project?.scriptDirectory} value={inputJson} onChange={setInputJson}/>
+        <WorkflowInputs ready={acceptInputs} projectId={projectId} directory={project?.scriptDirectory} value={inputJson} onChange={setInputJson}/>
         <div className="trial-summary">
           <strong>{executionMode==='current-page-test'?'在当前页面运行':'从新页面开始'}</strong>
           <span>{executionMode==='current-page-test'?inspectPage?.url||'尚未打开页面':url}</span>
           <span>{selectedMaterialRevision?'执行完成后，确认本次数据再核验。':'未选择固定资料，本次仅试跑。'}</span>
           {active?.capture==='recording'&&<span>继续运行将封存当前录制。</span>}
         </div>
-        <Button variant="default" className="primary full" disabled={!!validationDisabledReason} title={validationDisabledReason || undefined} onClick={() => perform(async () => { const input = JSON.parse(inputJson); const result = await call('validate', { projectId: validationProjectId, profileId: validationProfileId, input, executionMode, startUrl: executionMode==='from-start-validation'?url:undefined, pageId: selectedPage?.pageId, generation: selectedPage?.generation, ...(selectedMaterialRevision ? { materialRevisionId: selectedMaterialRevision.revisionId, materialContentHash: selectedMaterialRevision.contentHash } : {}) }, '已提交受控执行，执行结果与验收分开记录。'); setValidation(result); if (selectedMaterialRevision) openFixedResults(result.executionId || result.id); })}>运行脚本</Button>
+        <Button variant="default" className="primary full" disabled={!!validationDisabledReason} title={validationDisabledReason || undefined} onClick={() => perform(async () => { const input = inputProtocol.current?inputObject(inputJson):JSON.parse(inputJson); const result = await call('validate', { scriptFingerprint, projectId: validationProjectId, profileId: validationProfileId, input, executionMode, startUrl: executionMode==='from-start-validation'?url:undefined, pageId: selectedPage?.pageId, generation: selectedPage?.generation, ...(selectedMaterialRevision ? { materialRevisionId: selectedMaterialRevision.revisionId, materialContentHash: selectedMaterialRevision.contentHash } : {}) }, '已提交受控执行，执行结果与验收分开记录。'); setValidation(result); if (selectedMaterialRevision) openFixedResults(result.executionId || result.id); })}>运行脚本</Button>
 {validationDisabledReason && <p className="hint">{validationDisabledReason}</p>}</div><div className="form-stack"><div className="execution-actions"><Badge value={active?.execution || 'ready'} /><Button disabled={stopping || (!active && !state.validationStarting)} className="danger-quiet" onClick={() => perform(stopExecution)}>停止并接管</Button></div><Button className="full" disabled={!active || !!busy || environmentMismatch} onClick={() => perform(() => call('saveProfile', {}, '已刷新可持久化浏览器数据并登记登录环境；未承诺完整状态快照。'))}>保存当前登录环境</Button>{activeValidation && <div className="validation-result"><div className="section-label">本次执行</div><div className="execution-actions"><Badge value={activeValidation.status} /><Badge value={activeValidation.validation?.overall || 'not-run'} /></div><Button className="full" onClick={() => perform(() => openValidation(activeValidation.id))}>查看需求、数据与验收</Button></div>}<p className="hint">未覆盖、证据不足、机器失败与人工判定分别保存。修改脚本后须重新运行。</p></div></div>}
 
       </div></Tabs>

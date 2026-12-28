@@ -316,3 +316,20 @@ test('late worker errors during termination cannot replace cancellation or the f
     assert.equal(result.errorSource,'transport');assert.match(result.error??'',/code=1006/);
   });
 });
+
+test('header input is enforced before worker launch and reported as passed to worker',async()=>{
+ await withWorker(`import {workerData,parentPort} from 'node:worker_threads';
+ parentPort.postMessage({type:'started',nodeVersion:process.versions.node});
+ parentPort.postMessage({type:'complete',nodeVersion:process.versions.node,output:workerData.input});`,async(directory,workerPath,transport)=>{
+ await writeFile(path.join(directory,'run.mjs'),'// ==BES==\n// @version 1\n// @param year {"type":"integer","required":true,"enum":[2024,2025]}\n// @param flag {"type":"boolean","default":false}\n// ==/BES==');
+ const options={directory,workerPath,transport,targetId:'explicit-target',hooks};
+ await assert.rejects(startWorkflow({...options,input:{}}),/year/);
+ await assert.rejects(startWorkflow({...options,input:{year:'2024'}}),/integer/);
+ await assert.rejects(startWorkflow({...options,input:{year:2025},expectedFingerprint:'stale'}),/刷新/);
+ const result=await(await startWorkflow({...options,input:{year:2025}})).done;
+ assert.deepEqual(result.output,{flag:false,year:2025});
+ assert.deepEqual(result.parameters?.input,result.output);
+ assert.deepEqual(result.parameters?.defaulted,['flag']);
+ assert.equal(result.inputSha256,result.parameters?.inputSha256);
+ });
+});

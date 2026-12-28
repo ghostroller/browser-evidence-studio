@@ -74,3 +74,12 @@ test('business modules cannot import mutable files outside the frozen project', 
   assert.match((await execute(snapshot, output)).error ?? '', /outside the frozen execution snapshot/);
   assert.equal(await readFile(outside, 'utf8'), `export const value='mutable';`);
 }));
+
+test('year header drift invalidates the submitted snapshot',()=>fixture(async(source,output)=>{
+ const file=path.join(source,'collect.mjs');
+ const entry='// ==BES==\n// @version 1\n// @param year {"type":"integer","enum":[2024]}\n// ==/BES==';
+ await writeFile(file,entry);
+ const before=await fingerprintWorkflow(source);
+ await writeFile(file,entry.replace('2024','2025'));
+ await assert.rejects(prepareExecutionSnapshot(source,before,output));
+}));

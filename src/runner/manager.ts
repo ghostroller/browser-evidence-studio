@@ -1,3 +1,4 @@
+import {readHeader,resolveInputs} from './script-inputs';
 import { Worker } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -23,6 +24,7 @@ export type RunnerHooks = Omit<WorkflowReporter, 'signal' | 'requestHuman' | 'ch
 export interface StartWorkflowOptions {
   directory: string;
   manifest?: string;
+  expectedFingerprint?:string;
   input: unknown;
   targetId: string;
   directPopups?:boolean;
@@ -58,6 +60,7 @@ export interface WorkflowPrepared {
 }
 
 export interface WorkflowRunResult {
+  parameters?:ReturnType<typeof resolveInputs>;
   status: 'completed' | 'failed' | 'cancelled' | 'interrupted';
   startedAt: string;
   finishedAt: string;
@@ -124,10 +127,15 @@ export async function startWorkflow(options: StartWorkflowOptions): Promise<Work
   const validateOutput = manifest.outputSchema ? await loadSchema(manifest.outputSchema) : undefined;
   const fingerprintBefore = await fingerprintWorkflow(options.directory, options.dependencyLockPath);
   if (loaded.standalone !== fingerprintBefore.standalone) throw new Error('Workflow mode changed before snapshot');
+  if(options.expectedFingerprint && options.expectedFingerprint!==fingerprintBefore.sha256)throw Error('脚本已变化，请刷新参数');
+  const header=await readHeader(sourceEntryPath,manifest.inputSchema);
+  const parameters=header?resolveInputs(header,options.input,'BES'):undefined;
+  if(parameters)options={...options,input:parameters.input};
   const inputSha256 = fingerprintInput(options.input);
   options.startupSignal?.throwIfAborted();
   const snapshot = await prepareExecutionSnapshot(options.directory, fingerprintBefore, options.snapshotDirectory, options.startupSignal);
   const entryPath = path.join(snapshot.directory, path.relative(await realpath(options.directory), sourceEntryPath));
+  if(JSON.stringify(await readHeader(entryPath,manifest.inputSchema))!==JSON.stringify(header))throw Error('脚本快照参数不一致');
   if (options.execution && (options.execution.binding.codeFingerprint !== fingerprintBefore.sha256 || options.execution.binding.inputFingerprint !== inputSha256)) throw new Error('Execution binding does not match the actual code and input fingerprints');
   const executionBinding = options.execution ? structuredClone(options.execution.binding) : undefined;
   const workflowAttemptId = randomUUID();
@@ -453,7 +461,7 @@ export async function startWorkflow(options: StartWorkflowOptions): Promise<Work
       }
       const validation = validateExecution({ manifest, execution: status, checkpoints, datasets, assertions, fingerprintBefore, fingerprintAfter, knownSourceRefs: [...sources] });
       if (executionBinding) validation.warnings.push('Dataset summaries require fixed-material evaluation; script completion does not verify user requirements or pagination');
-      settle({ status, startedAt, finishedAt: new Date().toISOString(), durationMs: Date.now() - startedMs, manifest, entryPath, inputSha256, runtimeNodeVersion, fingerprintBefore, fingerprintAfter, checkpoints, datasets, assertions, humanAttempts, output, error, errorSource, errorStack, originalError: firstError, snapshot, selection, ...(executionBinding ? { executionBinding, workflowAttemptId, datasetSummaries: [...datasetSummaries.values()], steps } : {}), evidenceErrors, operationTransportClose: options.transport.closeDiagnostic, validation });
+      settle({ ...(parameters?{parameters}:{}),status, startedAt, finishedAt: new Date().toISOString(), durationMs: Date.now() - startedMs, manifest, entryPath, inputSha256, runtimeNodeVersion, fingerprintBefore, fingerprintAfter, checkpoints, datasets, assertions, humanAttempts, output, error, errorSource, errorStack, originalError: firstError, snapshot, selection, ...(executionBinding ? { executionBinding, workflowAttemptId, datasetSummaries: [...datasetSummaries.values()], steps } : {}), evidenceErrors, operationTransportClose: options.transport.closeDiagnostic, validation });
     })();
   });
   return { done, cancel: reason => stop('cancelled', reason ?? 'Cancelled by user') };

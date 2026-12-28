@@ -1,3 +1,4 @@
+import {readHeader,resolveInputs} from '@/runner/script-inputs';
 import { mkdir, readFile, readdir, stat, open } from 'node:fs/promises';
 import path from 'node:path';
 import { sameReplayPosition } from '@/contracts/recording';
@@ -124,7 +125,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     if(!this.closing&&this.executingAuthorizationId&&this.tasks.get(this.executingAuthorizationId).status!=='active')void this.stopRunner().catch(error=>console.error('Task revocation could not complete worker shutdown',error));
     this.onChanged();
   }
-  protected async sessionAudit(type:string,data:unknown,sessionId=this.browserSessionId){
+  protected async sessionAudit(type:string,data:unknown,sessionId:string|undefined=this.browserSessionId){
     const directory=path.join(this.root,'session-audit');await mkdir(directory,{recursive:true});
     const file=await open(path.join(directory,sessionId+'.jsonl'),'a',0o600);
     try{await file.writeFile(JSON.stringify({at:now(),sessionId,type,data})+'\n');await file.sync();}finally{await file.close();}
@@ -772,12 +773,19 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     const r=this.required();ensure(body.runId===r.id,'Run is not active',409);
     return {grant:r.controller==='human'&&!r.locked&&!r.stopping&&!r.ending&&!this.validationLaunch?this.validationGrants.available(this.grantScope()):null};
   }
+  async scriptInputs(directory:string){
+    const fingerprint=await fingerprintWorkflow(directory,this.dependencyLockPath);
+    const loaded=await loadWorkflow(directory);
+    const header=await readHeader(loaded.entryPath,loaded.manifest.inputSchema);
+    ensure((await fingerprintWorkflow(directory,this.dependencyLockPath)).sha256===fingerprint.sha256,'脚本已变化，请刷新参数',409);
+    return {loaded,header,scriptFingerprint:fingerprint.sha256};
+  }
   protected async grantBinding(r:ActiveRun<I,V,S>,input:unknown):Promise<ValidationStartBinding>{
     const scope=this.grantScope();ensure(scope?.runId===r.id&&scope.directory,'Register the workflow directory in the project first',409);
     const directory=scope.directory;
-    const [loaded,fingerprint]=await Promise.all([loadWorkflow(directory),fingerprintWorkflow(directory,this.dependencyLockPath)]);
+    const {loaded,header,scriptFingerprint}=await this.scriptInputs(directory);if(header)input=resolveInputs(header,input,'grant').input;
     ensure(this.active===r&&JSON.stringify(this.grantScope())===JSON.stringify(scope),'Browser identity or workflow registration changed during authorization',409);
-    return {...scope,directory,workflowId:loaded.manifest.workflowId,workflowSha256:fingerprint.sha256,inputSha256:fingerprintInput(canonicalValidationInput(input))};
+    return {...scope,directory,workflowId:loaded.manifest.workflowId,workflowSha256:scriptFingerprint,inputSha256:fingerprintInput(canonicalValidationInput(input))};
   }
   async authorizeValidationStart(body:any){
     this.assertValidationIdle();const r=this.required();ensure(r.controller==='human','Only the human controller can authorize validation startup',409);
@@ -820,7 +828,14 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     const abort=()=>{launch.abort.abort(options.signal?.reason??new Error('Validation startup cancelled'));void launch.handle?.cancel('Validation startup cancelled');};
     options.signal?.addEventListener('abort',abort,{once:true});if(options.signal?.aborted)abort();
     try{
-      const input=structuredClone(options.requireGrant?canonicalValidationInput(body.input??{}):body.input??{});body={...body,input};
+      const directory=options.localTrial?.directory??this.projects.find(p=>p.id===(original?.projectId??body.projectId))?.scriptDirectory;
+      ensure(directory,'Register the workflow directory in the project first');
+      const {header,scriptFingerprint}=await this.scriptInputs(directory);
+      ensure(this.active===original,'Validation context changed',409);
+      if(body.scriptFingerprint!==undefined||(header&&!options.requireGrant&&!options.localTrial&&!body.authorizationId))ensure(body.scriptFingerprint===scriptFingerprint,'脚本已变化，请刷新参数并重新确认',409);
+      const raw=structuredClone(body.input===undefined?{}:body.input);
+      const input=header?resolveInputs(header,raw,'BES').input:options.requireGrant?canonicalValidationInput(raw??{}):raw??{};
+      body={...body,input,submittedInput:header?raw:input,scriptFingerprint,registeredDirectory:directory};
       if(options.requireGrant){
         const r=this.required();ensure(r.controller==='human'&&!r.locked,'Validation grant requires idle human control',409);
         ensure(body.runId===r.id&&body.projectId===r.projectId&&body.profileId===r.profileId&&body.leaseEpoch===r.leaseEpoch,'Validation authorization identity or lease is stale',409);
@@ -834,8 +849,9 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
       launch.abort.signal.throwIfAborted();return await this.launchValidation(body,launch);
     }catch(error){
       const r=this.active;
+      if(!r&&!launch.claimed)await this.sessionAudit('validation-start-rejected',{stage:'preflight',validationId:launch.validationId,projectId:body.projectId,error:String(error).slice(0,512)},launch.validationId).catch(()=>console.warn('Validation rejection audit failed'));
       if(r&&(!original||r===original||r.id===launch.validationRunId)){
-        await r.store!.appendEvent({type:launch.grant?'validation-start-failed':'validation-start-rejected',source:'studio',data:{grantId:launch.grant?.grantId,validationId:launch.validationId,validationRunId:launch.validationRunId,cancelled:launch.abort.signal.aborted,error:String(error).slice(0,512)}}).then(()=>r.store.flush()).catch(()=>console.warn('Validation startup failure evidence could not be published',JSON.stringify({runId:r.id,validationId:launch.validationId})));
+        await r.store!.appendEvent({type:launch.grant?'validation-start-failed':'validation-start-rejected',source:'studio',data:{stage:launch.claimed?'startup':'preflight',grantId:launch.grant?.grantId,validationId:launch.validationId,validationRunId:launch.validationRunId,cancelled:launch.abort.signal.aborted,error:String(error).slice(0,512)}}).then(()=>r.store.flush()).catch(()=>console.warn('Validation startup failure evidence could not be published',JSON.stringify({runId:r.id,validationId:launch.validationId})));
         if(launch.claimed&&(r.locked||r.controller!=='human')&&!r.stopping&&!r.ending&&!this.closing){r.controller='human';r.locked=false;r.leaseEpoch++;r.execution=launch.abort.signal.aborted?'cancelled':'failed';this.window.lock(false);}
       }
       if(!r&&launch.claimed&&this.browser&&!this.closing){
@@ -856,6 +872,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     ensure(this.profiles.some(profile=>profile.id===profileId&&profile.projectId===project.id),'Select a profile belonging to the validation project',409);
     // Only trusted owner startup or UI registration supplies the directory. Never accept a request path.
     const directory=launch.localTrial?.directory??project.scriptDirectory;ensure(directory,'Register the workflow directory in the project first');
+    ensure(directory===body.registeredDirectory,'脚本目录已变化',409);
     if(body.materialRevisionId)await this.materials.service.revision(project.id,body.materialRevisionId,body.materialContentHash);
     {
       const live=this.browser?.runtime,selected=old?.pages.get(old.selectedPageId)??live?.pages.get(live.selectedPageId),url=selected?this.pageContents(selected)?.getURL():'about:blank';
@@ -877,7 +894,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     let fixed:ManagedExecution|undefined;
     if(body.materialRevisionId)fixed=await this.executions.begin({executionId:id,projectId:r.projectId,materialRevisionId:body.materialRevisionId,materialContentHash:body.materialContentHash,directory,dependencyLockPath:this.dependencyLockPath,input:body.input??{},mode:body.executionMode,runId:r.id,pageId:p.pageId,environmentRef:`${this.instanceId}/${this.browserSessionId}/${r.profileId}`});
     let finishStartup!:()=>void;const startup={abort:launch.abort,gate:undefined as GateTransport|undefined,done:new Promise<void>(resolve=>{finishStartup=resolve;}),finish:()=>finishStartup()};this.workflowStarting=startup;
-    try{const gate=new GateTransport(await SocketTransport.connect(this.endpoint,startup.abort.signal),{onCommand:command=>this.gateCommand(p,command),onConflict:conflict=>{void r.store!.appendEvent({type:'control-conflict',source:'runner',data:{validationId:id,pageId:p.pageId,...conflict}}).catch(error=>console.error('Could not persist runner control conflict',error));},onClosed:details=>{void r.store!.appendEvent({type:'operation-transport-closed',source:'runner',data:{validationId:id,pageId:p.pageId,...details}}).catch(error=>console.error('Could not persist runner transport closure',error));}});startup.gate=gate;startup.abort.signal.throwIfAborted();ensure(this.active===r&&r.controller==='agent'&&!r.locked,'Workflow startup lost control',409);this.workflow=await startWorkflow({directPopups:launch.localTrial?.directPopups,workerEnvironment:this.workerEnvironment(),directory,input:body.input??{},targetId:p.targetId,transport:gate,dependencyLockPath:this.dependencyLockPath,startupSignal:startup.abort.signal,
+    try{const gate=new GateTransport(await SocketTransport.connect(this.endpoint,startup.abort.signal),{onCommand:command=>this.gateCommand(p,command),onConflict:conflict=>{void r.store!.appendEvent({type:'control-conflict',source:'runner',data:{validationId:id,pageId:p.pageId,...conflict}}).catch(error=>console.error('Could not persist runner control conflict',error));},onClosed:details=>{void r.store!.appendEvent({type:'operation-transport-closed',source:'runner',data:{validationId:id,pageId:p.pageId,...details}}).catch(error=>console.error('Could not persist runner transport closure',error));}});startup.gate=gate;startup.abort.signal.throwIfAborted();ensure(this.active===r&&r.controller==='agent'&&!r.locked,'Workflow startup lost control',409);this.workflow=await startWorkflow({directPopups:launch.localTrial?.directPopups,workerEnvironment:this.workerEnvironment(),directory,input:body.submittedInput,expectedFingerprint:body.scriptFingerprint,targetId:p.targetId,transport:gate,dependencyLockPath:this.dependencyLockPath,startupSignal:startup.abort.signal,
       ...(fixed?{execution:{binding:fixed.binding,datasets:fixed.datasets,saveStep:(event:Parameters<ManagedExecution['saveStep']>[0])=>fixed!.saveStep(event)},snapshotDirectory:fixed.snapshotDirectory}:{}),selection:body.selection,
       beforeWorker:async prepared=>{verifyTarget();if(launch.localTrial)ensure(fileDigest(prepared.fingerprintBefore.files)===launch.localTrial.hash,'Local trial snapshot changed',409);await fixed?.prepared(prepared);if(launch.grant){ensure(prepared.manifest.workflowId===launch.grant.workflowId&&prepared.fingerprintBefore.sha256===launch.grant.workflowSha256&&prepared.inputSha256===launch.grant.inputSha256,'Workflow or input changed after authorization',409);await r.store!.appendEvent({type:'validation-start-grant-applied',source:'runner',data:{grantId:launch.grant.grantId,authorizationRunId:launch.grant.runId,validationRunId:r.id,validationId:id}});}Object.assign(record,await registerValidation(r.store,record,prepared));this.onChanged();await this.observeValidation('registered-before-worker',context,startup.abort.signal);verifyTarget();},
       onStarted:async(nodeVersion,signal)=>{await r.store!.appendEvent({type:'validation-running',source:'runner',data:{id,runId:r.id,startEventId:record.recovery?.startEventId,nodeVersion}});await this.observeValidation('running',context,signal);},hooks:{

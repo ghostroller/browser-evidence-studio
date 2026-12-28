@@ -38,6 +38,7 @@
     "package": "node scripts/toolchain.mjs package",
     "make": "node scripts/toolchain.mjs make",
     "demo:product": "node --import tsx scripts/product-demo.ts",
+    "test:script-inputs": "node scripts/toolchain.mjs script-inputs",
     "build:node": "node scripts/toolchain.mjs build-node",
     "start:node": "node scripts/toolchain.mjs start-node",
     "test:hmr": "node --import tsx scripts/check-hmr.ts",
