@@ -1,3 +1,4 @@
+import { DailyHistory } from './components/daily-history';
 import { Microphone, Tutorial } from './components/tutorial';
 import { createPortal } from 'react-dom';
 import { profileCanOpen, profileProviderLabel } from '@/contracts/host-capabilities';
@@ -308,6 +309,7 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
     if (active) return;
     if (record.projectId && projects.some(project => project.id === record.projectId)) setProjectId(record.projectId);
     if (record.profileId && items(state.profiles).some(profile => profile.id === record.profileId && profile.projectId === record.projectId)) setProfileId(record.profileId);
+    setExecutionMode('from-start-validation');
     closeOverlay(); setPanel('validation'); setNotice('已打开执行面板。核对登录环境、脚本和输入后新建验收运行；旧控制权与执行栈不恢复。');
   };
   const queryEvents = async (cursor?: string) => {
@@ -402,7 +404,7 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
           {active?.capture==='recording'&&<span>继续运行将封存当前录制。</span>}
         </div>
         <Button variant="default" className="primary full" disabled={!!validationDisabledReason} title={validationDisabledReason || undefined} onClick={() => perform(async () => { const input = JSON.parse(inputJson); const result = await call('validate', { projectId: validationProjectId, profileId: validationProfileId, input, executionMode, startUrl: executionMode==='from-start-validation'?url:undefined, pageId: selectedPage?.pageId, generation: selectedPage?.generation, ...(selectedMaterialRevision ? { materialRevisionId: selectedMaterialRevision.revisionId, materialContentHash: selectedMaterialRevision.contentHash } : {}) }, '已提交受控执行，执行结果与验收分开记录。'); setValidation(result); if (selectedMaterialRevision) openFixedResults(result.executionId || result.id); })}>运行脚本</Button>
-{validationDisabledReason && <p className="hint">{validationDisabledReason}</p>}</div><div className="form-stack"><div className="execution-actions"><Badge value={active?.execution || 'ready'} /><Button disabled={stopping || (!active && !state.validationStarting)} className="danger-quiet" onClick={() => perform(stopExecution)}>停止并接管</Button></div><Button className="full" disabled={!active || !!busy || environmentMismatch} onClick={() => perform(() => call('saveProfile', {}, '已刷新可持久化浏览器数据并登记登录环境；未承诺完整状态快照。'))}>保存当前登录环境</Button>{activeValidation && <div className="validation-result"><div className="section-label">本次执行</div><div className="execution-actions"><Badge value={activeValidation.status} /><Badge value={activeValidation.validation?.overall || 'not-run'} /></div><Button className="full" onClick={() => perform(() => openValidation(activeValidation.id))}>查看需求、数据与验收</Button></div>}<p className="hint">未覆盖、证据不足、机器失败与人工判定分别保存。修改脚本后须重新运行。</p></div></div>}
+{validationDisabledReason && <p className="hint">{validationDisabledReason}</p>}</div><div className="form-stack"><div className="execution-actions"><Badge value={active?.execution || 'ready'} /><Button disabled={stopping || (!active && !state.validationStarting)} className="danger-quiet" onClick={() => perform(stopExecution)}>停止并接管</Button></div><Button className="full" disabled={!active || !!busy || environmentMismatch} onClick={() => perform(() => call('saveProfile', {}, '已刷新可持久化浏览器数据并登记登录环境；未承诺完整状态快照。'))}>保存当前登录环境</Button>{activeValidation && <div className="validation-result"><div className="section-label">本次执行</div><div className="execution-actions"><Badge value={activeValidation.status} /><Badge value={activeValidation.validation?.overall || 'not-run'} /></div><Button className="full" onClick={() => perform(() => openValidation(activeValidation.id))}>查看需求、数据与验收</Button></div>}<DailyHistory key={projectId} history={items(state.validations).filter(v=>v.projectId===projectId)} disabled={!!busy||!!active} open={id=>void perform(()=>openValidation(id))} retry={item=>{if(item.directory!==project?.scriptDirectory||!profiles.some(p=>p.id===item.profileId&&profileCanOpen(p,client.host.provider))){setError('原脚本目录或环境不可用，请重新选择并核对。');return;}prepareRetry(item);}}/><p className="hint">未覆盖、证据不足、机器失败与人工判定分别保存。修改脚本后须重新运行。</p></div></div>}
 
       </div></Tabs>
       <div className="evidence-strip">
