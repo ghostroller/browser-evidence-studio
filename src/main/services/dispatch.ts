@@ -54,7 +54,7 @@ export function makeDispatch(studio:Studio){
       studio.window.setPresentation(body.reason,body.hidden);return {};
     }
     const execute=async()=>{
-    if(['checkpoint','startValidation'].includes(method))context.signal?.throwIfAborted();
+    if(['checkpoint','startValidation','requestHuman'].includes(method))context.signal?.throwIfAborted();
     const runMethods=new Set(['checkpoint','control','pauseOperations','pauseCapture','seal','inspect','selectPage','requestHuman','cancelHandoff','startValidation','stopRunner','saveProfile']);
     if(source==='api'&&method==='startValidation'&&!studio.active){ensure(body.runId===undefined,'A stopped recording cannot be an execution target; use POST /v1/validations',409);const session=studio.state().session;ensure(session&&body.sessionId===session.sessionId&&body.profileId===session.profileId&&body.leaseEpoch===session.leaseEpoch&&session.controller==='agent','Session lease is stale or not agent-owned',409);}
     if(source==='api'&&runMethods.has(method)&&!(method==='startValidation'&&!studio.active)){
@@ -125,12 +125,13 @@ export function makeDispatch(studio:Studio){
       case 'validationStartGrant':return studio.validationStartGrant(body);
       case 'validate':case 'startValidation':return studio.validate(body,{signal:context.signal});case 'validation':return studio.validation(source==='api'?body.validationId:body.id||body.validationId);case 'validations':return {items:studio.state().validations.filter(v=>!body.runId||v.runId===body.runId)};case 'review':ensure(source==='ui','Human reviews must be submitted in the trusted client',403);return studio.review(body);
       case 'reviews':return studio.reviews(source==='api'?body.validationId:body.id||body.validationId,body);
-      case 'requestHuman':return studio.startHandoff(body);case 'replyHuman':case 'releaseHuman':ensure(source==='ui','Only the trusted client can return human control',403);return studio.releaseHuman(body.handoffId||body.id);case 'cancelHandoff':return studio.cancelHandoff(body.handoffId||body.id);case 'handoffs':{const active=studio.active;return {items:active&&active.id===body.runId&&active.handoff?[active.handoff]:[]};}
-      case 'stopRunner':if(source==='ui'){const state=studio.state();if(body.sessionId)ensure(state.session?.sessionId===body.sessionId,'Stop session target is stale',409);if(body.validationId)ensure(state.validationStarting?.validationId===body.validationId||state.validations.some(record=>record.id===body.validationId&&record.runId===studio.active?.id),'Validation stop target is stale',409);else if(body.runId)ensure(studio.active?.id===body.runId,'Stop target is stale',409);}return studio.stopRunner();case 'cancelJob':ensure(['startValidation','requestHuman','action'].includes(body.operation),'This short atomic operation cannot be cancelled after commit',409);return studio.stopRunner();
+      case 'requestHuman':return studio.startHandoff(body,context.signal);case 'replyHuman':case 'releaseHuman':ensure(source==='ui','Only the trusted client can return human control',403);return studio.releaseHuman(body.handoffId||body.id);case 'cancelHandoff':return studio.cancelHandoff(body.handoffId||body.id);case 'handoffs':{const active=studio.active;return {items:active&&active.id===body.runId&&active.handoff?[active.handoff]:[]};}
+      case 'stopRunner':if(source==='ui'){const state=studio.state();if(body.sessionId)ensure(state.session?.sessionId===body.sessionId,'Stop session target is stale',409);if(body.validationId)ensure(state.validationStarting?.validationId===body.validationId||state.validations.some(record=>record.id===body.validationId&&record.runId===studio.active?.id),'Validation stop target is stale',409);else if(body.runId)ensure(studio.active?.id===body.runId,'Stop target is stale',409);}return studio.stopRunner();
+      case 'cancelJob':ensure(false,'This short atomic operation cannot be cancelled after commit',409);
       default:ensure(false,'Unknown operation: '+method,404);
     }};
     // Read-only state and handoff replies must remain responsive during long operations.
-    const invoke=()=>method==='browserCommand'&&['stop','dialog','download-cancel'].includes(body.command)||READ.has(method)||['replyHuman','releaseHuman','stopRunner','cancelJob','cancelHandoff','cancelCheckpoint','inspectRunRecovery','revokeValidationStart'].includes(method)?execute():studio.serialized(execute,method==='action'?context.signal:undefined);
+    const invoke=()=>method==='browserCommand'&&['stop','dialog','download-cancel'].includes(body.command)||READ.has(method)||['replyHuman','releaseHuman','stopRunner','cancelJob','cancelHandoff','cancelCheckpoint','inspectRunRecovery','revokeValidationStart'].includes(method)?execute():studio.serialized(execute,['action','requestHuman'].includes(method)?context.signal:undefined);
     if(source==='api'&&['state','projects','project','profiles','workflows','runs','handoffs'].includes(method)){
       const grant=studio.tasks.get(body.authorizationId);
       const capability=method==='workflows'?'execute':method==='runs'?'history-read':method==='handoffs'?'page-read':grant.capabilities[0];
@@ -180,6 +181,7 @@ export function makeDispatch(studio:Studio){
       const runId=body.runId??studio.state().validations.find(item=>item.id===body.validationId)?.runId;
       const run=studio.runs.find(item=>item.id===runId);ensure(run,'An exact recording identity is required',404);
       if(body.projectId!==undefined)ensure(body.projectId===run.projectId,'Recording belongs to another project',403);
+      ensure(typeof run.projectId==='string','Recording has no valid project identity',422);
       return studio.tasks.run(body.authorizationId,['validations','validation','reviews'].includes(method)?'results-read':'history-read',{projectId:run.projectId},async()=>invoke(),context.signal);
     }
     return invoke();

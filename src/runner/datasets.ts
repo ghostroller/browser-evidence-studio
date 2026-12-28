@@ -182,8 +182,8 @@ export class PersistentDatasetService implements DatasetService {
         this.indexes.delete(canonicalJson(index.identity));
         throw error;
       }
-      // Cancellation cannot undo durable data. The caller can replay the same batch ID to recover its receipt.
-      signal?.throwIfAborted();
+      // The publication above is irreversible. Even a stopping manager must
+      // count this receipt before it freezes the execution summary.
       return structuredClone(receipt);
     }, Buffer.byteLength(serialized));
   }

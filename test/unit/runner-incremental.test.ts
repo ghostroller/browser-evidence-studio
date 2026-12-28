@@ -10,6 +10,7 @@ import { PersistentDatasetService } from '@/runner/datasets';
 import { fingerprintInput, fingerprintWorkflow } from '@/runner/fingerprint';
 import type { DatasetIdentity, ExecutionBinding } from '@/contracts/execution';
 import { assertWorkflowOutputBudget } from '@/runner/context';
+import { StudioCore } from '@/main/services/studio-core';
 
 const hooks: RunnerHooks = { checkpoint: async key => ({ id: key }), emitData: async () => {}, attachArtifact: async name => ({ id: name }), assertion: async () => {}, requestHuman: async () => {}, progress: async () => {} };
 const preamble = `import { parentPort,workerData } from 'node:worker_threads';
@@ -105,6 +106,14 @@ test('binding mismatch prevents worker startup and late changes to source do not
   assert.equal(result.output, 'frozen-v1');
   assert.equal(result.validation.versionVerdict, 'fail');
   assert.ok(result.snapshot?.contentHash);
+  const record = { id: 'test', projectId: 'project', directory: options.directory, result };
+  const studio = Object.assign(Object.create(StudioCore.prototype), {
+    applicationPath: options.directory, projects: [{ id: 'project', scriptDirectory: options.directory }], validations: [record],
+  }) as Pick<StudioCore<never, never, never>, 'validation'>;
+  assert.equal((await studio.validation(record.id)).currentVersion, 'needs-revalidation');
+  await writeFile(path.join(options.directory, 'run.mjs'), "export async function run(){return 'frozen-v1';}");
+  assert.equal((await studio.validation(record.id)).currentVersion, 'matched');
+  assert.equal(result.validation.versionVerdict, 'fail');
 }));
 
 test('oversized entry output is refused before worker message serialization and defensively at the host without discarding durable data', async () => {

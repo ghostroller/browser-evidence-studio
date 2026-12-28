@@ -87,9 +87,12 @@ export class TaskAuthorizations {
     try { controller.signal.throwIfAborted(); const result=await operation(controller.signal);
       // A checkpoint can commit partial evidence after its HTTP cancellation.
       // Keep that durable receipt while the task itself remains authorized.
-      const receipt=result as {id?:unknown;metadata?:{captureOutcome?:unknown}}|null;
+      const receipt=result as {id?:unknown;metadata?:{captureOutcome?:unknown};accepted?:unknown;handoffId?:unknown;owner?:unknown}|null;
       const committedCheckpoint=external?.aborted&&grant.status==='active'&&typeof receipt?.id==='string'&&['completed','timed-out','cancelled'].includes(String(receipt.metadata?.captureOutcome));
-      if(!committedCheckpoint)controller.signal.throwIfAborted();
+      // Once human control is established a late cancellation of the startup
+      // job must not conceal the handoff ID or cancel the human's session.
+      const handedOff=external?.aborted&&grant.status==='active'&&capability==='page-act'&&receipt?.accepted===true&&receipt.owner==='agent'&&typeof receipt.handoffId==='string';
+      if(!committedCheckpoint&&!handedOff)controller.signal.throwIfAborted();
       return result; }
     finally { external?.removeEventListener('abort', abort); group.delete(controller); if (!group.size) this.active.delete(id); }
   }

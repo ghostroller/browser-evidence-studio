@@ -9,6 +9,26 @@ export interface CapturedSourceLocation {
   /** Supplied by a host-owned persisted execution/attempt -> recording mapping. */
   scope: SourceScope;
 }
+
+/** Compare valid JSON numbers as decimal significands and exponents. Avoid
+ * expanding an exponent supplied by the page, even for an underflow to zero. */
+function decimalKey(literal: string): string {
+  const [mantissa, exponent = '0'] = literal.toLowerCase().split('e');
+  const negative = mantissa.startsWith('-');
+  const [whole, fraction = ''] = (negative ? mantissa.slice(1) : mantissa).split('.');
+  const digits = (whole + fraction).replace(/^0+/, '');
+  if (!digits) return '0';
+  let end = digits.length;
+  while (digits[end - 1] === '0') end--;
+  return (negative ? '-' : '') + digits.slice(0, end) + 'e' + (Number(exponent) - fraction.length + digits.length - end);
+}
+
+function preservesNumber(value: number, source?: string): boolean {
+  if (!source || !Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value))) return false;
+  const serialized = String(value);
+  return source === serialized || decimalKey(source) === decimalKey(serialized);
+}
+
 /** Adapts the production evidence reader; raw artifacts stay immutable and integrity-checked. */
 export class CapturedJsonSourceReader implements SourceReader {
   constructor(private readonly locate: (sourceRef: string) => Promise<CapturedSourceLocation | undefined>) {}
@@ -37,9 +57,17 @@ export class CapturedJsonSourceReader implements SourceReader {
       cursor = page.nextCursor as string | undefined;
     } while (cursor);
     if (bytes !== metadata.capturedBytes) return { ...base, requestUrl: source.url, content: { status: 'missing', reason: 'Original response byte count is incomplete' } };
-    let value: JsonValue;
-    try { value = JSON.parse(body) as JsonValue; }
+    let value: JsonValue, lostPrecision = false;
+    try {
+      // Numeric conversion happens before the reviver. Compare with the actual
+      // token, including fractions and exponents, before indexing any entity.
+      value = JSON.parse(body, (_key: string, item: unknown, context?: { source?: string }) => {
+        if (typeof item === 'number' && !preservesNumber(item, context?.source)) lostPrecision = true;
+        return item;
+      }) as JsonValue;
+    }
     catch { return { ...base, requestUrl: source.url, content: { status: 'missing', reason: 'Original complete body is not valid JSON' } }; }
+    if (lostPrecision) return { ...base, requestUrl: source.url, content: { status: 'unsupported', reason: 'Original JSON number exceeds safe integer range or its decimal precision cannot be verified' } };
     const result: SourceDocument = { ...base, requestUrl: source.url, content: { status: 'present', value } };
     if (Buffer.byteLength(JSON.stringify(result)) > budget.maxBytes) throw new ValidatorError('SOURCE_LIMIT', 'Source response envelope exceeds budget', 413);
     return result;

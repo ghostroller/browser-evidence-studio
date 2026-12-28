@@ -23,7 +23,7 @@ beforeEach(async () => {
   root = await fs.mkdtemp(path.join(parent, 'handoff-unit-'));
   await fs.writeFile(path.join(root, 'workspace.json'), JSON.stringify({ schemaVersion: 1, projects: [{ id: projectId }] }));
   await fs.mkdir(path.join(root, 'runs', 'recording-1'), { recursive: true });
-  await fs.writeFile(path.join(root, 'runs', 'recording-1', 'manifest.json'), JSON.stringify({ schemaVersion: 1, id: 'recording-1', projectId }));
+  await fs.writeFile(path.join(root, 'runs', 'recording-1', 'manifest.json'), JSON.stringify({ schemaVersion: 1, id: 'recording-1', projectId, status: 'sealed', sealedAt: '2026-09-26T12:00:00.000Z' }));
   materials = new FileMaterialService(root, { position: async () => 'reliable', target: async () => true });
   tasks = new TaskAuthorizations();
 });

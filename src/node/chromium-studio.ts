@@ -305,13 +305,22 @@ export class ChromiumStudio extends StudioCore<ChromiumPageIdentity,ChromiumView
   override async close(){if(this.closingTask)return this.closingTask;this.lifecycleAbort.abort(new Error('Node application closing'));this.launchAbort?.abort();
     const forcedBefore=this.forcedTerminations;
     for(const page of this.browser?.runtime.pages.values()??[])this.stopPage(page);
-    this.closingTask=(async()=>{try{
+    this.closingTask=(async()=>{const failures:unknown[]=[];try{
       if(this.pendingOwned){await closeOwnedChromium(this.pendingOwned.browser,this.pendingOwned.abort);this.pendingOwned=undefined;}
       // Dead-renderer CDP work cannot be drained by waiting on the renderer.
       // Tear down the exact owned process first; pending capture calls reject.
       if(this.provider&&(!this.provider.browser.connected||this.provider.failedTargets.size)){await this.terminateProviderProcess(this.provider);for(const page of this.browser?.runtime.pages.values()??[])page.capture?.documentDestroyed();}
-      await this.recoveryTask?.promise;await super.close();
-    }finally{if(this.provider)await this.releaseProviderSession(this.provider);}
-    ensure(this.forcedTerminations===forcedBefore,'Chromium required forced termination during shutdown; profile storage flush is unconfirmed',409);
+      // A failed interrupted-recovery write may retain an active evidence store.
+      // Keep its error first, then let shared close release all owned resources.
+      try{await this.recoveryTask?.promise;}catch(error){failures.push(error);}
+      await super.close();
+    }catch(error){failures.push(error);}finally{
+      // Provider release remains mandatory, and its failure must not replace the
+      // original worker/capture/storage error from the shared close path.
+      try{if(this.provider)await this.releaseProviderSession(this.provider);}catch(error){failures.push(error);}
+    }
+    try{ensure(this.forcedTerminations===forcedBefore,'Chromium required forced termination during shutdown; profile storage flush is unconfirmed',409);}catch(error){failures.push(error);}
+    if(failures.length===1)throw failures[0];
+    if(failures.length>1)throw new AggregateError(failures,'Node Studio shutdown failed during cleanup',{cause:failures[0]});
     })();return this.closingTask;}
 }

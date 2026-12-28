@@ -82,6 +82,7 @@ export class ValidatorService {
         evidence.push(source.assessment);
         if (source.document) documents.set(ref, source.document);
       }
+      const missingSourceDocument = documents.size !== evidence.length;
       if (dataset) for (const batchId of dataset.reused) {
         const refs = dataset.refs.get(batchId) ?? [];
         sourceChecks.push(check('reuse-source-availability', refs.length > 0 && refs.every(ref => documents.has(ref)) ? 'pass' : 'inconclusive',
@@ -94,6 +95,9 @@ export class ValidatorService {
         if (!dataset.complete) checks.push(check('dataset-coverage', 'inconclusive', dataset.reasons.join('; ') || `Dataset status is ${dataset.status}`));
         for (const rule of requirement.rules) {
           if (rule.type !== 'pagination-complete') checks.push(ruleCheck(rule, dataset.rows.map(r => r.value), dataset.complete, schemaData));
+          else if (rule.proof && dataset.complete && missingSourceDocument) {
+            checks.push(check('pagination-complete', 'inconclusive', 'Incomplete original sources cannot prove the page sequence'));
+          }
           else if (rule.proof && dataset.complete) {
             const proof = paginationProof(rule, dataset.rows.map(r => r.value), [...documents.values()]);
             checks.push(proof);
@@ -216,6 +220,7 @@ export class ValidatorService {
       if (!doc) return answer('missing', 'Source reference was not found');
       if (doc.sourceRef !== ref || doc.scope.executionId !== identity.executionId || doc.scope.attemptId !== identity.attemptId) return answer('unrelated', 'Source belongs to a different execution or attempt');
       if (!doc.scope.recordingId || !Number.isFinite(Date.parse(doc.capturedAt))) return answer('inconclusive', 'Source recording identity or capture time is unavailable');
+      if (doc.content.status === 'unsupported') return answer('inconclusive', `Source content is unsupported: ${doc.content.reason}`);
       if (doc.content.status !== 'present') return answer('inconclusive', `Source content is ${doc.content.status}; it is not an empty or null value`);
       return answer('reference-exists', 'Original source exists in this attempt; content semantics are evaluated separately', doc);
     } catch (error) { return answer('inconclusive', `Original-source read failed: ${errorText(error)}`); }

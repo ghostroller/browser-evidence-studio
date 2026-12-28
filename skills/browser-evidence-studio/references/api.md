@@ -38,6 +38,8 @@ SourceNode 的属性、文本和源 URL 使用 `{status:"present",value:...}`、
 
 写操作 JSON 不超过 64 KiB。业务发现和读取带当前 `authorizationId`，按项目与能力裁剪；health/capabilities 只需实例 Bearer。设置稳定 `Idempotency-Key`，收到 202 后保存 jobId，再用 `/v1/jobs/:jobId?authorizationId=<原任务授权>` 查询。202 是受理；即使启动验收的 job 已 succeeded，也须继续读取返回 validationId 对应的实际执行结果。超时重试原 key 和原内容；改变请求应创建新 key。取消 job 的 JSON 体带原 `authorizationId`；`cancellationRequested` 不是停止确认。授权撤销或过期后不能从 job 缓存读取结果。
 
+取消 action job 只撤销该请求；`running` 也可能表示仍在服务队列等待，不能据此要求停止另一个操作。实际输入已开始时等待所属连接静默，继续查询最终状态；执行或审计失败仍是 failed，不能仅凭已发取消请求当作取消完成。
+
 读取顺序为 run summary、gaps、选定 events/checkpoints、artifact。列表默认 8 KiB，正文默认 4 KiB；先用字段投影与 JSON path，确有需要才增加预算，跟随 nextCursor。不重复全量读取。`STALE_CURSOR` 表示索引代际变化，从原查询重开；不要修改或猜造游标。
 
 `GET /runs/:runId/artifacts/:artifactId?jsonPath=/field/0` 返回 present/null、missing 或解析失败，不能合并为“无数据”。文本片段按 UTF-8 分页，binary 单独走 `/content`，不要请求或生成 base64。

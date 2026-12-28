@@ -89,6 +89,7 @@ export async function runRefactorSystemScenario(studio: Studio): Promise<Record<
     assert.equal(edited.status, 'saved'); draft = edited.draft;
     const revision = await dispatch('publishMaterialDraft', { projectId: project.id, draftId: draft.draftId, expectedDraftRevision: draft.draftRevision }, 'ui');
     report.material = { projectId: project.id, recordingId, revisionId: revision.revisionId, contentHash: revision.contentHash };
+    assert.ok(studio.connection, 'The current application API connection must be ready');
     const connection = JSON.parse(await readFile(studio.connection.file, 'utf8'));
     async function http(method: string, route: string, body?: Record<string, unknown>) {
       const response = await fetch(connection.address + route, { method, headers: { Authorization: `Bearer ${connection.token}`, ...(body ? { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(15000), redirect: 'error' });

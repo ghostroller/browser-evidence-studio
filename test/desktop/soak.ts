@@ -183,6 +183,7 @@ export async function runSoak(studio: Studio, url: string, minutes: number, opti
     const taskIdentity = { authorizationId: grant.authorizationId, projectId: project.id, profileId: profile.id, sessionId };
     assert.equal(run.controller, 'agent', 'The trusted client must hand the browser lease to the synthetic task');
     studio.window.window.setTitle('Browser Evidence Studio — 合成长录制自动验证，请勿手动导航');
+    assert.ok(studio.connection, 'The current application API connection must be ready');
     const connection = JSON.parse(await readFile(studio.connection.file, 'utf8'));
     assert.equal(connection.processId, process.pid); assert.equal(connection.address, studio.connection.address);
     const request = async (method: string, route: string, body?: Record<string, unknown>) => {

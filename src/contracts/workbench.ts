@@ -5,6 +5,8 @@
  */
 import type { WorkbenchProjectMethods, MaterialCollection, MaterialEntityCollection, MaterialEntityResult, ExecutionCollection, ReportCollection } from './workbench-project';
 import type { Studio } from '@/main/services/studio';
+import type { WorkbenchState } from './workbench-state';
+export type { WorkbenchState, WorkbenchRunSummary, WorkbenchConnection, WorkbenchHandoff } from './workbench-state';
 import type { Project, Profile, ManagementDependencies } from '@/main/services/workspace-management';
 import type { BrowserCommand } from '@/main/browser/browser-controls';
 import type { UiPreferences } from '@/main/ui-preferences';
@@ -30,10 +32,7 @@ type Operation = { operationId?: string };
 type ProjectFields = { name?: string; objective?: string; scriptDirectory?: string | null };
 type ProfileFields = { name?: string; entryUrl?: string; instructions?: string; checkSelector?: string; expectedOrigin?: string };
 export interface WorkbenchMethods extends WorkbenchProjectMethods {
-  // Transitional legacy state DTO: runs, connection and active.handoff still
-  // contain nested any in Studio. The method itself has no any/string fallback;
-  // extracting those legacy payloads is separate from this transport slice.
-  state: WorkbenchOperation<Empty, ResultOf<'state'>>;
+  state: WorkbenchOperation<Empty, WorkbenchState>;
   uiPreferences: WorkbenchOperation<Partial<UiPreferences>, UiPreferences>;
   presentation: WorkbenchOperation<{ reason: 'overlay' | 'layout'; hidden: boolean }, Empty>;
   createProject: WorkbenchOperation<Operation & ProjectFields & { name: string }, Project>;
@@ -57,7 +56,7 @@ export interface WorkbenchMethods extends WorkbenchProjectMethods {
   pauseCapture: WorkbenchOperation<{ paused: boolean }, ResultOf<'pauseCapture'>>;
   control: WorkbenchOperation<{ controller: 'human' | 'agent' }, ResultOf<'control'>>;
   inspect: WorkbenchOperation<{ enabled: boolean; selectionId?: string }, { enabled: boolean }>;
-  stopRunner: WorkbenchOperation<{ runId?: string; sessionId?: string; validationId?: string }, ResultOf<'state'>['active'] | ResultOf<'state'>['session']>;
+  stopRunner: WorkbenchOperation<{ runId?: string; sessionId?: string; validationId?: string }, WorkbenchState['active'] | WorkbenchState['session']>;
   releaseHuman: WorkbenchOperation<{ handoffId: string }, ResultOf<'releaseHuman'>>;
   checkpoint: WorkbenchOperation<{ key?: string; title?: string; description?: string; requirementIds?: string[]; pageId?: string; generation?: number }, Checkpoint>;
   cancelCheckpoint: WorkbenchOperation<{ runId: string; operationId: string }, { operationId: string; cancelled: boolean }>;

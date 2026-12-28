@@ -21,6 +21,7 @@ interface ApiFailure { code: string; message: string; status: number; }
 interface Job { id: string; status: JobStatus; operation: string; createdAt: string; updatedAt: string; result?: unknown; error?: ApiFailure; cancellationRequested?: boolean; cancellationError?: ApiFailure; }
 interface InternalJob { public: Job; body: Record<string, unknown>; access?: { authorizationId:string; projectId?:string; capability:TaskCapability }; cancellation?: AbortController; }
 interface Route { verb: string; pattern: RegExp; parameters: string[]; operation: string; mutate?: boolean; readBody?: boolean; lease?: boolean; extra?: Record<string, unknown>; binary?: boolean; }
+const SIGNAL_JOB_OPERATIONS = new Set(['checkpoint', 'startValidation', 'createPage', 'action', 'requestHuman']);
 function jobCapability(operation:string):TaskCapability {
   if(['createMaterialDraft','editMaterialDraft','publishMaterialDraft'].includes(operation))return 'materials-edit';
   if(['assessExecution'].includes(operation))return 'results-read';
@@ -63,6 +64,19 @@ function failure(error: unknown): ApiFailure {
   const value = error as { code?: unknown; message?: unknown; status?: unknown; statusCode?: unknown };
   const status = Number(value?.statusCode ?? value?.status ?? 500);
   return { code: typeof value?.code === 'string' ? value.code.slice(0, 100) : status >= 500 ? 'INTERNAL_ERROR' : 'REQUEST_FAILED', message: status >= 500 ? 'The operation failed. Check the local run evidence and application status.' : String(value?.message ?? 'Request failed.').slice(0, 2000), status: status >= 400 && status <= 599 ? status : 500 };
+}
+function jobWasCancelled(job: InternalJob, error: unknown): boolean {
+  const signal = job.cancellation?.signal;
+  if (!signal?.aborted) return false;
+  if (error === signal.reason || error instanceof Error && error.name === 'AbortError') return true;
+  // Studio's action and queue boundaries retain their public cancellation code.
+  // A timeout or a separate operation failure must remain failed.
+  return ['action', 'requestHuman'].includes(job.public.operation) && error instanceof Error && 'code' in error && error.code === 'action_cancelled';
+}
+function checkpointWasCancelled(result: unknown): boolean {
+  if (!result || typeof result !== 'object' || !('metadata' in result)) return false;
+  const metadata = result.metadata;
+  return !!metadata && typeof metadata === 'object' && 'captureOutcome' in metadata && metadata.captureOutcome === 'cancelled';
 }
 function canonical(value: unknown, depth = 0): string {
   if (depth > 32) throw new ApiError('JSON_TOO_DEEP', 'JSON nesting exceeds 32 levels.');
@@ -134,20 +148,21 @@ export async function startApi(options: ApiOptions): Promise<ApiHandle> {
   const runJob = (job: InternalJob): void => {
     if (stopped || job.public.status !== 'queued') return;
     job.public.status = 'running'; job.public.updatedAt = new Date().toISOString();
-    if(['checkpoint','startValidation','createPage'].includes(job.public.operation))job.cancellation=new AbortController();
+    if(SIGNAL_JOB_OPERATIONS.has(job.public.operation))job.cancellation=new AbortController();
     void dispatch(job.public.operation, job.body, {signal:job.cancellation?.signal}).then((result) => {
       if (job.public.status !== 'running') return;
       const serialized = JSON.stringify(result ?? null);
       const references: Record<string, string> = {};
       if (typeof job.body.runId === 'string') references.runId = job.body.runId;
-      if (result && typeof result === 'object') for (const field of ['id', 'runId', 'validationId', 'artifactId', 'checkpointId']) {
+      if (result && typeof result === 'object') for (const field of ['id', 'runId', 'validationId', 'artifactId', 'checkpointId', 'handoffId']) {
         const value = (result as Record<string, unknown>)[field];
         if (typeof value === 'string' && value.length <= 128) references[field] = value;
       }
       job.public.result = Buffer.byteLength(serialized) > JOB_RESULT_LIMIT ? { outputTruncated: true, resultBytes: Buffer.byteLength(serialized), references, nextRead: 'Read this run through summary, checkpoints, validations or artifact queries.' } : result;
-      const cancelled=job.public.operation==='checkpoint'&&(result as any)?.metadata?.captureOutcome==='cancelled'||['startValidation','createPage'].includes(job.public.operation)&&job.cancellation?.signal.aborted;
+      // An action that returns its completed receipt won the cancellation race.
+      const cancelled=job.public.operation==='checkpoint'&&checkpointWasCancelled(result)||['startValidation','createPage'].includes(job.public.operation)&&job.cancellation?.signal.aborted;
       job.public.status = cancelled?'cancelled':'succeeded'; job.public.updatedAt = new Date().toISOString();
-    }).catch((error: unknown) => { if (job.public.status !== 'running') return; const cancelled=['checkpoint','startValidation','createPage'].includes(job.public.operation)&&job.cancellation?.signal.aborted&&(error===job.cancellation.signal.reason||(error as Error)?.name==='AbortError');job.public.status=cancelled?'cancelled':'failed';if(!cancelled)job.public.error=failure(error);job.public.updatedAt=new Date().toISOString(); });
+    }).catch((error: unknown) => { if (job.public.status !== 'running') return; const cancelled=jobWasCancelled(job,error);job.public.status=cancelled?'cancelled':'failed';if(!cancelled)job.public.error=failure(error);job.public.updatedAt=new Date().toISOString(); });
   };
   const server = createServer((request, response) => {
     void (async () => {
@@ -179,10 +194,10 @@ export async function startApi(options: ApiOptions): Promise<ApiHandle> {
           else if (job.public.status === 'running' || job.public.status === 'waiting-human') {
             if (!job.public.cancellationRequested) {
               job.public.cancellationRequested = true;
-              if(['checkpoint','startValidation','createPage'].includes(job.public.operation)){
+              if(SIGNAL_JOB_OPERATIONS.has(job.public.operation)){
                 // Abort only this job, including a callback still waiting in the
                 // Studio queue. The checkpoint result retains persisted evidence.
-                job.cancellation?.abort(new Error(job.public.operation==='checkpoint'?'Checkpoint acquisition cancelled':job.public.operation==='createPage'?'Task page creation cancelled':'Validation startup cancelled'));
+                job.cancellation?.abort(new Error(job.public.operation==='checkpoint'?'Checkpoint acquisition cancelled':job.public.operation==='createPage'?'Task page creation cancelled':job.public.operation==='action'?'Action cancelled':job.public.operation==='requestHuman'?'Handoff startup cancelled':'Validation startup cancelled'));
               }else{
               void dispatch('cancelJob', { ...job.body, jobId: job.public.id, operation: job.public.operation, operationBody: job.body }).then(() => {
                 if (job.public.status === 'running' || job.public.status === 'waiting-human') job.public.status = 'cancelled';

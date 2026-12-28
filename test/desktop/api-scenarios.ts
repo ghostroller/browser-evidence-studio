@@ -15,6 +15,7 @@ export async function runApiScenarios(studio: Studio, siteUrl: string): Promise<
   assert.equal(studio.active, undefined, 'API scenarios require the preceding run to be sealed');
   if(studio.state().session)await studio.closeSession();
   assert.equal(typeof studio.connection?.file, 'string');
+  assert.ok(studio.connection, 'The current application API connection must be ready');
   const connection = JSON.parse(await readFile(studio.connection.file, 'utf8'));
   assert.ok(typeof connection.token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(connection.token), 'Current instance connection token is required');
   assert.ok(typeof connection.address === 'string' && /^http:\/\/127\.0\.0\.1:\d+$/.test(connection.address));

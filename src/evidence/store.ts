@@ -84,6 +84,7 @@ export class EvidenceStore {
   private overflowScheduled = false;
   private closed = false;
   private closing = false;
+  private closeTask?: Promise<void>;
   private fault?: Error;
   private lastIndexPublish = 0;
   private readonly chunkBytes: number;
@@ -374,9 +375,21 @@ export class EvidenceStore {
     for await (const chunk of createReadStream(file)) { hash.update(chunk); bytes += chunk.length; }
     return { path: relative, sha256: hash.digest('hex'), bytes };
   }
-  async close(): Promise<void> {
-    if (this.closed || this.closing) return;
+  close(): Promise<void> {
+    if (this.closeTask) return this.closeTask;
     this.closing = true;
-    try { await this.flush(); } finally { this.closed = true; await this.writerLock.release(); }
+    let resolve!: () => void, reject!: (error: unknown) => void;
+    // Publish ownership before flush callbacks can reenter close(). Every caller
+    // waits for both durability and writer release, including failed shutdowns.
+    this.closeTask = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
+    void (async () => {
+      const failures: unknown[] = [];
+      try { await this.flush(); } catch (error) { failures.push(error); }
+      this.closed = true;
+      try { await this.writerLock.release(); } catch (error) { failures.push(error); }
+      if (failures.length > 1) throw new AggregateError(failures, 'Evidence flush and writer release both failed.', { cause: failures[0] });
+      if (failures.length) throw failures[0];
+    })().then(resolve, reject);
+    return this.closeTask;
   }
 }

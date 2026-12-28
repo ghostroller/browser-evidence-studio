@@ -11,6 +11,7 @@ export async function runValidationStartScenarios(studio: Studio, siteUrl: strin
   assert.equal(process.env.BES_TEST, '1', 'Validation-start tests use the synthetic desktop site');
   assert.equal(studio.active, undefined, 'The preceding API run must be sealed');
   if (studio.state().session) await studio.closeSession();
+  assert.ok(studio.connection, 'The current application API connection must be ready');
   const connection = JSON.parse(await readFile(studio.connection.file, 'utf8'));
   const dispatch = makeDispatch(studio);
   const report = { schemaVersion: 2, passed: false, projectId: '', profileId: '', authorizationRunId: '',

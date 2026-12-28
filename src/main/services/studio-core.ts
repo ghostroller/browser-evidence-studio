@@ -12,6 +12,7 @@ import { CaptureCoordinator, type PageIdentity } from '@/capture/coordinator';
 import { ensure, now, StudioError } from '@/shared/errors';
 import { startWorkflow, type WorkflowHandle } from '@/runner/manager';
 import type { HumanRequest } from '@/contracts/workflow';
+import type { WorkbenchState, WorkbenchRunSummary, WorkbenchConnection, WorkbenchHandoff } from '@/contracts/workbench-state';
 import { fingerprintInput, fingerprintWorkflow, loadWorkflow } from '@/runner/fingerprint';
 import { ValidationStartGrants, type ValidationStartBinding, type ValidationStartGrant } from './validation-start-grants';
 import { clickManagedElement } from '@/runner/managed-input';
@@ -52,7 +53,7 @@ export interface SessionRuntime<I extends PageIdentity,V,S> {
   id?:string; projectId:string; profileId:string; store?:EvidenceStore; pages:Map<string,ManagedPage<I,V>>; selectedPageId:string;
   foregroundOrdinal?:number;
   session:S; controller:'human'|'agent'|'none'; leaseEpoch:number; capture:string; execution:string;
-  operation?:ManagedOperation; pendingOperation?:PendingOperation; locked:boolean; stopping?:boolean; ending?:boolean; selection?:unknown; handoff?:any;
+  operation?:ManagedOperation; pendingOperation?:PendingOperation; locked:boolean; stopping?:boolean; ending?:boolean; selection?:unknown; handoff?:WorkbenchHandoff;
   pageClosures?:Set<Promise<void>>;
   pageCreations?:Set<Promise<unknown>>;
   stopDownloads?:()=>Promise<void>;releaseDownloads?:()=>void;
@@ -70,8 +71,9 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
   protected browserNotice?:string;
   protected browserUiAction?:BrowserSessionStatus['uiAction'];
   get browserSessionId(){return this.browser?.id;}
-  projects:Project[]=[]; profiles:Profile[]=[]; runs:any[]=[]; active?:ActiveRun<I,V,S>;
-  connection:any;
+  projects:Project[]=[]; profiles:Profile[]=[]; runs:WorkbenchRunSummary[]=[]; active?:ActiveRun<I,V,S>;
+  connection?:WorkbenchConnection;
+  private closeTask?:Promise<void>;
   protected observer!:Browser;
   protected queue:Promise<unknown>=Promise.resolve();
   protected historyRun?:string;
@@ -232,7 +234,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
       ...(selectedPageId?{pageId:selectedPageId}:{}),data:{version:1,previousPageId,selectedPageId,observedAtMs,transitionOrdinal,reason}});
   }
   protected browserState():BrowserSessionStatus|null{const browser=this.browser;if(!browser)return null;const r=browser.runtime;return {sessionId:browser.id,projectId:r.projectId,profileId:r.profileId,recordingId:browser.recordingId,controller:r.controller,leaseEpoch:r.leaseEpoch,locked:r.locked,selectedPageId:r.selectedPageId,closedPageCount:this.closedPages?.length??0,downloads:this.browserDownloads?.list()??[],notice:this.browserNotice,uiAction:this.browserUiAction,pages:[...r.pages.values()].flatMap(p=>{const contents=this.pageContents(p);return contents?[{pageId:p.pageId,targetId:p.targetId,...this.hostIdentity(p),url:contents.getURL(),title:contents.getTitle(),generation:p.navigationGeneration,inspecting:!!this.active&&!!p.capture?.inspecting,openerPageId:p.openerPageId,canGoBack:contents.navigationHistory.canGoBack(),canGoForward:contents.navigationHistory.canGoForward(),loading:contents.isLoadingMainFrame?.()??false,zoomFactor:contents.getZoomFactor?.()??1,loadError:p.loadError,find:p.find,dialog:p.dialog?{id:p.dialog.id,type:p.dialog.value.type(),message:p.dialog.value.message(),defaultValue:p.dialog.value.defaultValue()}:undefined}]:[];})};}
-  state(){const r=this.active;return {instanceId:this.instanceId,session:this.browserState(),validationStarting:this.validationLaunch?{validationId:this.validationLaunch.validationId,validationRunId:this.validationLaunch.validationRunId}:null,projects:this.projects,profiles:this.profiles,runs:this.runs,validations:this.validations.map(({result,...v})=>({...v,executionId:result?.executionBinding?.executionId,executionBinding:result?.executionBinding,validation:result?.validation})),validationRecovery:this.validationRecovery,fixtureUrl:this.fixture?.url,versions:{node:process.versions.node,electron:process.versions.electron,chromium:process.versions.chrome,puppeteer:'25.11.0',rrweb:'2.1.6'},active:r?{id:r.id,projectId:r.projectId,profileId:r.profileId,controller:r.controller,leaseEpoch:r.leaseEpoch,capture:r.capture,execution:r.execution,locked:r.locked,checkpoint:r.checkpointTask?{id:r.checkpointTask.id,pageId:r.checkpointTask.pageId,phase:r.checkpointTask.phase,startedAt:r.checkpointTask.startedAt}:null,pages:[...r.pages.values()].flatMap(p=>{const contents=this.pageContents(p);return contents?[{pageId:p.pageId,targetId:p.targetId,...this.hostIdentity(p),url:contents.getURL(),title:contents.getTitle(),generation:p.navigationGeneration,inspecting:p.capture!.inspecting,openerPageId:p.openerPageId}]:[];}),selectedPageId:r.selectedPageId,validationStartGrant:this.validationStartGrant({runId:r.id}).grant,handoff:r.handoff,selection:r.selection}:null,connection:this.connection};}
+  state():WorkbenchState{const r=this.active;return {instanceId:this.instanceId,session:this.browserState(),validationStarting:this.validationLaunch?{validationId:this.validationLaunch.validationId,validationRunId:this.validationLaunch.validationRunId}:null,projects:this.projects,profiles:this.profiles,runs:this.runs,validations:this.validations.map(({result,...v})=>({...v,executionId:result?.executionBinding?.executionId,executionBinding:result?.executionBinding,validation:result?.validation})),validationRecovery:this.validationRecovery,fixtureUrl:this.fixture?.url,versions:{node:process.versions.node,electron:process.versions.electron,chromium:process.versions.chrome,puppeteer:'25.11.0',rrweb:'2.1.6'},active:r?{id:r.id,projectId:r.projectId,profileId:r.profileId,controller:r.controller,leaseEpoch:r.leaseEpoch,capture:r.capture,execution:r.execution,locked:r.locked,checkpoint:r.checkpointTask?{id:r.checkpointTask.id,pageId:r.checkpointTask.pageId,phase:r.checkpointTask.phase,startedAt:r.checkpointTask.startedAt}:null,pages:[...r.pages.values()].flatMap(p=>{const contents=this.pageContents(p);return contents?[{pageId:p.pageId,targetId:p.targetId,...this.hostIdentity(p),url:contents.getURL(),title:contents.getTitle(),generation:p.navigationGeneration,inspecting:p.capture!.inspecting,openerPageId:p.openerPageId}]:[];}),selectedPageId:r.selectedPageId,validationStartGrant:this.validationStartGrant({runId:r.id}).grant,handoff:r.handoff,selection:r.selection}:null,connection:this.connection};}
   createProject(body:any){return this.management.createProject(body);}
   updateProject(body:any){return this.management.updateProject(body);}
   createProfile(body:any){return this.management.createProfile(body);}
@@ -703,7 +705,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
   async syntheticSite(){if(!this.fixture){const {startFixture}=await import('../../../test/fixtures/site');this.fixture=await startFixture();}return {url:this.fixture.url};}
   async replay(body:any){
     const reader=this.reader(body.runId),replayActive=this.active;if(replayActive&&replayActive.id===body.runId)await replayActive.store.flush();
-    const manifest=this.runs.find(run=>run.id===body.runId);
+    const manifest=this.runs.find(run=>run.id===body.runId);ensure(manifest,'Unknown recording',404);
     // New archives use exact source identity; never concatenate navigation epochs.
     const service=await this.materials.replay(body.runId,manifest.projectId);
     const streams=await service.archive.streams(100).catch(error=>{if((error as NodeJS.ErrnoException).code==='ENOENT')return {items:[]};throw error;});
@@ -897,7 +899,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
   }
   protected async beginHuman(request:HumanRequest,owner:'runner'|'agent',pageId:string,signal?:AbortSignal){
     const r=this.required();signal?.throwIfAborted();ensure(r.pages.has(pageId),'Handoff page no longer exists',409);ensure(r.handoff?.status!=='waiting','Already waiting for a human',409);
-    const handoff={...request,handoffId:randomUUID(),pageId,owner,status:'waiting',resumeExecution:r.execution,startedAt:now(),attempt:(r.handoff?.attempt||0)+1};r.handoff=handoff;
+    const handoff:WorkbenchHandoff={...request,handoffId:randomUUID(),pageId,owner,status:'waiting',resumeExecution:r.execution,startedAt:now(),attempt:(r.handoff?.attempt||0)+1};r.handoff=handoff;
     let resolve!:()=>void,reject!:(error:Error)=>void;const completion=new Promise<void>((yes,no)=>{resolve=yes;reject=no;});void completion.catch(()=>{});
     const onAbort=()=>{handoff.status='needs-attention';if(this.humanDone===done)this.humanDone=undefined;reject(new Error('Execution stopped while waiting for human'));};
     const done={resolve:()=>{signal?.removeEventListener('abort',onAbort);resolve();},reject:(error:Error)=>{signal?.removeEventListener('abort',onAbort);reject(error);}};this.humanDone=done;signal?.addEventListener('abort',onAbort,{once:true});
@@ -905,11 +907,12 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     try{if(previousPageId!==pageId)await this.recordForeground(r as ActiveRun<I,V,S>,previousPageId,'human-handoff',foregroundAt);await r.store!.appendEvent({type:'handoff',source:owner==='runner'?'runner':'api',data:handoff});}catch(error){handoff.status='needs-attention';r.execution='paused';done.reject(error instanceof Error?error:new Error(String(error)));throw error;}this.onChanged();return {handoff,completion};
   }
   async requestHuman(request:HumanRequest,signal?:AbortSignal,pageId=this.current().pageId){const state=await this.beginHuman(request,'runner',pageId,signal);return state.completion;}
-  async startHandoff(body:any){
+  async startHandoff(body:any,signal?:AbortSignal){
     const r=this.required();ensure(body.runId===r.id&&body.pageId===r.selectedPageId&&body.leaseEpoch===r.leaseEpoch,'Wrong run/page or stale lease',409);ensure(r.controller==='agent'&&!r.locked&&!this.workflow&&!this.workflowSettlement,'Agent control is required for an external handoff',409);
     ensure(typeof body.instructions==='string'&&body.instructions.trim()&&typeof body.completionCheck?.selector==='string','Instructions and completion selector required');const timeoutMs=Number(body.timeoutMs)||120000;ensure(timeoutMs>0&&timeoutMs<=1800000,'Handoff timeout must be at most 30 minutes');
-    if(r.operation)await r.operation.gate.quiesce();
+    const gate=r.operation?.gate;if(gate)await gate.quiesce();
     const handoffPage=r.pages.get(body.pageId);ensure(handoffPage,'Handoff page no longer exists',409);this.assertOperationOwner(r,handoffPage,body.leaseEpoch,body.generation);
+    if(signal?.aborted){gate?.resume();signal.throwIfAborted();}
     const state=await this.beginHuman({id:body.id||randomUUID(),instructions:body.instructions,completionCheck:body.completionCheck,timeoutMs},'agent',body.pageId);
     const timer=setTimeout(()=>{if(state.handoff.status==='waiting'){state.handoff.status='needs-attention';r.execution='paused';this.humanDone?.reject(new Error('Human assistance timed out; success remains unverified'));this.humanDone=undefined;this.onChanged();}},timeoutMs);
     void state.completion.catch(error=>r.store!.appendEvent({type:'handoff-failed',source:'api',data:{id:state.handoff.handoffId,reason:String(error)}})).finally(()=>clearTimeout(timer)).catch(error=>console.error('Could not save handoff outcome',error));return {...state.handoff,accepted:true};
@@ -991,8 +994,74 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     if((this.active===r||this.browser?.runtime===r)&&r.leaseEpoch===stopEpoch&&!this.closing&&!r.ending){r.stopping=false;r.execution='cancelled';r.controller='human';r.locked=false;if(r.handoff)r.handoff.status='cancelled';this.window.lock(false);}
     this.onChanged();return this.active===r?this.state().active:this.state().session;
   }
-  async validation(id:string){const record=this.validations.find(v=>v.id===id);ensure(record,'Unknown validation',404);let currentVersion='unknown';if(record.result){const registered=this.projects.find(project=>project.id===record.projectId)?.scriptDirectory;if(!registered||path.relative(path.resolve(record.directory),path.resolve(registered))!=='')currentVersion='needs-revalidation';else try{const hash=await fingerprintWorkflow(registered,path.join(this.applicationPath,'package-lock.json'));currentVersion=hash.sha256===record.result.fingerprintAfter.sha256?'matched':'needs-revalidation';}catch{currentVersion='unavailable';}}return {...record,currentVersion};}
+  async validation(id:string){
+    const record=this.validations.find(v=>v.id===id);ensure(record,'Unknown validation',404);
+    let currentVersion='unknown';
+    if(record.result){
+      const registered=this.projects.find(project=>project.id===record.projectId)?.scriptDirectory;
+      if(!registered||path.relative(path.resolve(record.directory),path.resolve(registered))!=='')currentVersion='needs-revalidation';
+      else try{
+        const hash=await fingerprintWorkflow(registered,path.join(this.applicationPath,'package-lock.json'));
+        // The worker runs the snapshot verified against fingerprintBefore.
+        // fingerprintAfter describes the live directory when the worker exited.
+        currentVersion=hash.sha256===record.result.fingerprintBefore.sha256?'matched':'needs-revalidation';
+      }catch{currentVersion='unavailable';}
+    }
+    return {...record,currentVersion};
+  }
   async review(body:any){ensure(this.validations.some(v=>v.id===body.id),'Unknown validation',404);return appendReview(this.root,body.id,body);}
   async reviews(id:string,options:ReviewQuery={}){ensure(this.validations.some(v=>v.id===id),'Unknown validation',404);return readReviews(this.root,id,options);}
-  async close(){this.closing=true;this.replayHost.close();this.tasks.close();this.validationLaunch?.abort.abort(new Error('Application closing during validation startup'));this.active?.checkpointTask?.abort.abort(new Error('Application closing'));const startup=this.workflowStarting;startup?.abort.abort(new Error('Application closing'));startup?.gate?.close();if(this.active){this.active.ending=true;this.active.locked=true;this.active.leaseEpoch++;await this.revokeOperation(this.active);}await this.queue.catch(()=>{});if(startup)await startup.done;const settlement=this.workflowSettlement;if(this.workflow)await this.workflow.cancel('Application closing');if(settlement)await settlement;this.humanDone?.reject(new Error('Application closing'));this.humanDone=undefined;if(this.active){const r=this.active;await r.stopDownloads?.();await Promise.allSettled([...(r.pageClosures??[])]);for(const p of [...r.pages.values()])await p.capture!.stop().catch(()=>{});await r.store.updateManifest({status:'interrupted',execution:'interrupted'});await r.store.close();this.window.closeViews();r.releaseDownloads?.();this.active=undefined;}await this.browserDownloads?.dispose();this.browserDownloads=undefined;await this.fixture?.close();this.observer?.disconnect();this.window.closeViews();if(this.browser)await this.releaseProviderSession(this.browser.runtime.session);this.browser=undefined;}
+  close():Promise<void>{
+    if(this.closeTask)return this.closeTask;
+    this.closing=true;
+    let resolve!:()=>void,reject!:(error:unknown)=>void;
+    // Publish the barrier before synchronous observer callbacks can reenter close.
+    this.closeTask=new Promise<void>((yes,no)=>{resolve=yes;reject=no;});
+    void (async()=>{
+      const failures:Array<{stage:string;error:unknown}>=[];
+      const attempt=async(stage:string,work:()=>unknown|Promise<unknown>):Promise<boolean>=>{
+        try{await work();return true;}catch(error){failures.push({stage,error});return false;}
+      };
+      const attemptSync=(stage:string,work:()=>void)=>{try{work();}catch(error){failures.push({stage,error});}};
+      attemptSync('replay',()=>this.replayHost.close());
+      attemptSync('task-authorizations',()=>this.tasks.close());
+      this.validationLaunch?.abort.abort(new Error('Application closing during validation startup'));
+      this.active?.checkpointTask?.abort.abort(new Error('Application closing'));
+      const startup=this.workflowStarting;
+      startup?.abort.abort(new Error('Application closing'));
+      attemptSync('startup-transport',()=>startup?.gate?.close());
+      if(this.active){
+        this.active.ending=true;this.active.locked=true;this.active.leaseEpoch++;
+        await attempt('operation',()=>this.revokeOperation(this.active!));
+      }
+      // Drain browser operations and workers before stopping capture or its store.
+      await this.queue.catch(()=>{});
+      if(startup)await attempt('workflow-startup',()=>startup.done);
+      const settlement=this.workflowSettlement;
+      if(this.workflow)await attempt('workflow',()=>this.workflow!.cancel('Application closing'));
+      if(settlement)await attempt('workflow-settlement',()=>settlement);
+      await attempt('handoff',()=>this.humanDone?.reject(new Error('Application closing')));
+      this.humanDone=undefined;
+      if(this.active){
+        const r=this.active;
+        await attempt('recording-downloads',()=>r.stopDownloads?.());
+        for(const close of [...(r.pageClosures??[])])await attempt('page-closure',()=>close);
+        for(const p of [...r.pages.values()])await attempt('capture:'+p.pageId,()=>p.capture?.stop());
+        await attempt('recording-manifest',()=>r.store.updateManifest({status:'interrupted',execution:'interrupted'}));
+        // close releases the writer lock even when its own flush rejects.
+        const closed=await attempt('recording-store',()=>r.store.close());
+        await attempt('recording-views',()=>this.window.closeViews());
+        await attempt('recording-download-listeners',()=>r.releaseDownloads?.());
+        if(closed)this.active=undefined;
+      }
+      if(await attempt('session-downloads',()=>this.browserDownloads?.dispose()))this.browserDownloads=undefined;
+      await attempt('fixture',()=>this.fixture?.close());
+      await attempt('observer',()=>this.observer?.disconnect());
+      await attempt('session-views',()=>this.window.closeViews());
+      if(this.browser&&await attempt('provider-session',()=>this.releaseProviderSession(this.browser!.runtime.session)))this.browser=undefined;
+      if(failures.length)throw new AggregateError(failures.map(failure=>failure.error),
+        'Studio shutdown failed during: '+failures.map(failure=>failure.stage).join(', '),{cause:failures[0].error});
+    })().then(resolve,reject);
+    return this.closeTask;
+  }
 }

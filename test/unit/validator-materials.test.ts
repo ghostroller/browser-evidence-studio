@@ -114,6 +114,17 @@ describe('fixed material validation using real B/C stores', () => {
     expect(report.overall).toBe('fail');
     expect(report.requirements[0].checks.find(c => c.name === 'pagination-complete')?.reason).toMatch(/omits/);
   });
+  it('cannot infer a short page sequence from the remaining readable subset', async () => {
+    const content = material();
+    for (const rule of content.requirements[0].rules) if (rule.type === 'pagination-complete') rule.minPages = 2;
+    const f = await fixture(content);
+    await f.append();
+    f.docs.get('source-2')!.content = { status: 'unsupported', reason: 'JSON precision unavailable' };
+    const report = await f.validator().validate(f.request);
+    expect(report.overall).toBe('inconclusive');
+    expect(report.requirements[0].checks.find(item => item.name === 'pagination-complete')?.verdict).toBe('inconclusive');
+    expect(report.requirements[0].businessCoverage).toBe('unproven');
+  });
   it('does not accept unrelated IDs, URL filters, changed entity values or cross-attempt sources', async () => {
     const f = await fixture(); await f.append();
     f.docs.get('source-1')!.requestUrl = 'https://fixture.test/api/orders?filter=unpaid&page=1';
@@ -221,6 +232,41 @@ describe('fixed material validation using real B/C stores', () => {
     const damaged = await new ValidatorService(f.materials, f.data, source).validate(f.request);
     expect(damaged.overall).not.toBe('pass');
     expect(damaged.requirements[0].evidence.some(e => /integrity|hash/i.test(e.reason))).toBe(true);
+  });
+  it.each([
+    ['9007199254740993', '12', 'inconclusive'],
+    ['-9007199254740993', '12', 'inconclusive'],
+    ['9.007199254740993e15', '12', 'inconclusive'],
+    ['"order"', '9007199254740993', 'inconclusive'],
+    ['"order"', '0.10000000000000001', 'inconclusive'],
+    ['"order"', '1e-400', 'inconclusive'],
+    ['9007199254740991', '12.30', 'pass'],
+    ['"9007199254740993"', '1.2300e-7', 'pass'],
+  ])('proves JSON rows and pagination only with preserved numeric precision (id %s, amount %s)', async (id, amount, verdict) => {
+    const f = await fixture();
+    const recordingId = 'recording-precision', runDir = path.join(f.root, 'runs', recordingId);
+    const store = await EvidenceStore.create(runDir, { id: recordingId, projectId: f.binding.projectId, kind: 'validate', mode: 'synthetic', objective: 'JSON numeric precision' });
+    const row = `{"id":${id},"amount":${amount}}`;
+    let sourceRef: string;
+    try {
+      const response = await store.putArtifact({ kind: 'response-body', mediaType: 'application/json',
+        data: `{"page":1,"total":1,"hasNext":false,"items":[${row}]}`, source: { requestKey: 'req', url: `${sourceUrl}&page=1` } });
+      sourceRef = response.id;
+    } finally { await store.close(); }
+    // Model a script using standard JSON.parse, which rounds the unsafe literals.
+    await f.append([JSON.parse(row) as JsonValue], [sourceRef]);
+    const reader = new EvidenceReader(runDir);
+    const source = new CapturedJsonSourceReader(async () => ({ reader, scope: { executionId: f.binding.executionId, attemptId: f.identity.attemptId, recordingId } }));
+    const report = await new ValidatorService(f.materials, f.data, source).validate(f.request);
+    expect(report.overall).toBe(verdict);
+    const requirement = report.requirements[0];
+    expect(requirement.sourceVerdict).toBe(verdict);
+    expect(requirement.checks.find(item => item.name === 'pagination-complete')?.verdict).toBe(verdict);
+    expect(requirement.businessCoverage).toBe(verdict === 'pass' ? 'source-proven' : 'unproven');
+    if (verdict !== 'pass') {
+      const result = await source.read(sourceRef, { maxBytes: 65536, limit: 1 });
+      expect(result?.content).toMatchObject({ status: 'unsupported', reason: expect.stringMatching(/precision/) });
+    }
   });
   it('treats captured privacy replacements as redacted instead of verifying matching mask strings', async () => {
     const f = await fixture();

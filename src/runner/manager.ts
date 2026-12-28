@@ -254,6 +254,9 @@ export async function startWorkflow(options: StartWorkflowOptions): Promise<Work
           await beginDataset(identity);
           const receipt = await options.execution.datasets.append({ ...identity, batchId: 'legacy-emitData', records, provenance }, cancellation.signal);
           acceptReceipt(identity, receipt.recordCount, receipt.replayed);
+          // Late cancellation preserves the committed rows but must not start
+          // a second write declaring that the legacy dataset is complete.
+          cancellation.signal.throwIfAborted();
           const completion: DatasetCompletion = { ...identity, status: provenance.pagination?.complete === false ? 'partial' : 'complete', committedBatches: 1, committedRecords: records.length, ...(provenance.pagination ? { pagination: provenance.pagination } : {}) };
           await options.execution.datasets.finish(completion);
           datasetSummaries.get(canonicalJson(identity))!.status = completion.status;

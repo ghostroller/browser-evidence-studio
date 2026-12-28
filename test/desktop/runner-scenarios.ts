@@ -21,6 +21,12 @@ async function validationFinished(studio: Studio, id: string) {
   return waitUntil(() => studio.validation(id), record => ['completed', 'failed', 'cancelled', 'interrupted'].includes(record.status) && Boolean(record.artifactId || record.error), 'persisted validation result');
 }
 
+function currentHandoff(studio: Studio) {
+  const handoff = studio.required().handoff;
+  assert.ok(handoff, 'The existing human-window wait must establish a handoff');
+  return handoff;
+}
+
 async function waitingHuman(studio: Studio, id: string, point: string) {
   await waitUntil(async () => {
     const validation = await studio.validation(id);
@@ -39,6 +45,7 @@ async function releaseHumanConcurrently(studio: Studio, handoffId: string) {
   let releasePersistence!: () => void;
   const persistenceBlocked = new Promise<void>(resolve => { releasePersistence = resolve; });
   let completionWrites = 0, completionChecks = 0, entered = false, firstError: unknown;
+  assert.ok(run.handoff, 'Concurrent release requires the existing handoff');
   const selector = run.handoff.completionCheck.selector;
   run.store.appendEvent = async function(event) {
     if (event.type === 'handoff-completed' && (event.data as { id?: string } | undefined)?.id === handoffId) {
@@ -125,7 +132,7 @@ export async function runRunnerScenarios(studio: Studio, siteUrl: string) {
   const assisted = await studio.validate({ input: { baseUrl: siteUrl, variant: 'normal', requireLogin: true, requireHumanReview: true } });
   await waitingHuman(studio, assisted.id, 'login');
   const loginPageId = studio.current().pageId;
-  const loginHandoffId = studio.required().handoff.handoffId as string;
+  const loginHandoffId = currentHandoff(studio).handoffId as string;
   await assert.rejects(studio.releaseHuman(), /Completion check failed/);
   assert.equal(studio.required().controller, 'human', 'No reply or an unfulfilled check must not mean login success');
   await assert.rejects(studio.checkpoint({ key: 'competing-checkpoint' }), /running workflow owns checkpoint/i);
@@ -141,16 +148,16 @@ export async function runRunnerScenarios(studio: Studio, siteUrl: string) {
   }, Boolean, 'human-owned worker creation and document navigation', 15000);
   await studio.current().page.waitForSelector('#login-status[data-authenticated="true"]');
   await waitingHuman(studio, assisted.id, 'login');
-  assert.equal(studio.required().handoff.handoffId, loginHandoffId, 'Navigation must retain the awaiting human request');
+  assert.equal(currentHandoff(studio).handoffId, loginHandoffId, 'Navigation must retain the awaiting human request');
   const loginRelease = await releaseHumanConcurrently(studio, loginHandoffId);
   await waitingHuman(studio, assisted.id, 'confirm-scope');
   assert.equal(studio.current().pageId, loginPageId, 'The managed target remains stable across navigations and handoffs');
-  const scopeHandoffId = studio.required().handoff.handoffId as string;
+  const scopeHandoffId = currentHandoff(studio).handoffId as string;
   const scopeEpoch = studio.required().leaseEpoch;
   assert.notEqual(scopeHandoffId, loginHandoffId);
   assert.deepEqual(await studio.releaseHuman(loginHandoffId), loginRelease, 'An old completed handoff may be replayed without applying it to the current one');
-  assert.equal(studio.required().handoff.handoffId, scopeHandoffId);
-  assert.equal(studio.required().handoff.status, 'waiting');
+  assert.equal(currentHandoff(studio).handoffId, scopeHandoffId);
+  assert.equal(currentHandoff(studio).status, 'waiting');
   assert.equal(studio.required().controller, 'human');
   assert.equal(studio.required().locked, false);
   assert.equal(studio.required().leaseEpoch, scopeEpoch, 'A previous handoff ID cannot release the next human window');
