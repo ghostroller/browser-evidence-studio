@@ -11,7 +11,7 @@ import type { NodeOwnerMethod, NodeOwnerState } from '@/contracts/node-owner';
 import type { ChromiumStudio } from './chromium-studio';
 import { NODE_HOST_CAPABILITIES } from '@/contracts/host-capabilities';
 
-const methods=new Set<NodeOwnerMethod>(['state','createProject','registerWorkflow','createProfile','openEnvironment','startRun','browserCommand','checkpoint','seal','closeSession','saveProfile','endInterruptedSession','startValidation','stopRunner','developmentOutput','executionDatasets','assessExecution','pairWorkbench','revokeWorkbench','revokeOwner','shutdown']);
+const methods=new Set<NodeOwnerMethod>(['state','createProject','registerWorkflow','createProfile','openEnvironment','startRun','browserCommand','checkpoint','seal','closeSession','saveProfile','endInterruptedSession','scriptInputs','startValidation','stopRunner','developmentOutput','executionDatasets','assessExecution','pairWorkbench','revokeWorkbench','revokeOwner','shutdown']);
 const common=['projectId','profileId','sessionId','leaseEpoch'],pageKeys=[...common,'pageId','targetId','generation'];
 const messages:Record<string,string>={unauthorized:'Local owner session expired or was revoked. Enter a new console ticket.',forbidden:'Owner identity or origin is not authorized.',invalid_request:'Owner request fields are invalid.',conflict:'The browser identity or operation changed. Refresh and retry.',busy:'Another operation is in progress.',unavailable:'Node service is unavailable.',internal_error:'The operation failed; inspect local diagnostics.'};
 export function ownerState(studio:ChromiumStudio):NodeOwnerState {
@@ -84,7 +84,9 @@ export class NodeOwnerServer {
       case 'browserCommand':keys([...(b.command==='new'?common:pageKeys),'command'],['url']);this.identity(b,b.command!=='new');if(!['new','select','close','navigate','back','forward','reload','stop'].includes(b.command))throw new WorkbenchError('invalid_request');if(b.url!==undefined)textField(b.url,4096,true);break;
       case 'checkpoint':keys([...pageKeys,'key','title','description']);this.identity(b,true);textField(b.key,200,true);textField(b.title,1000);textField(b.description,4000);break;
       case 'seal':case 'closeSession':case 'saveProfile':case 'endInterruptedSession':keys(common);this.identity(b);break;
-      case 'startValidation':keys([...pageKeys,'executionMode','input'],['startUrl','materialRevisionId','materialContentHash']);this.identity(b,true);
+      case 'scriptInputs':keys(['projectId','expectedRevision']);project();revision(b.expectedRevision);break;
+      case 'startValidation':keys([...pageKeys,'executionMode','input'],['startUrl','materialRevisionId','materialContentHash','scriptFingerprint']);this.identity(b,true);
+        if(b.scriptFingerprint!==undefined&&(typeof b.scriptFingerprint!=='string'||!/^[a-f0-9]{64}$/.test(b.scriptFingerprint)))throw new WorkbenchError('invalid_request');
         if (b.materialRevisionId !== undefined || b.materialContentHash !== undefined) {
           identifier(b.materialRevisionId);
           if (typeof b.materialContentHash !== 'string' || !/^[a-f0-9]{64}$/.test(b.materialContentHash)) throw new WorkbenchError('invalid_request');
@@ -113,6 +115,13 @@ export class NodeOwnerServer {
     return studio.serialized(()=>studio.ownerOperation(async()=>{assertOwner();
       switch(method){
         case 'createProject':return studio.createProject(b);
+        case 'scriptInputs':{
+          const project=studio.projects.find(p=>p.id===b.projectId);
+          ensure(project?.scriptDirectory&&(project.revision??0)===b.expectedRevision,'请核对已登记脚本',409);
+          const {header,loaded,scriptFingerprint}=await studio.scriptInputs(project.scriptDirectory);
+          assertOwner();
+          return {scriptFingerprint,protocol:header?.version,schema:header?.schema??loaded.manifest.inputSchema??null};
+        }
         case 'registerWorkflow':return studio.updateProject(b);
         case 'createProfile':return studio.createProfile(b);
         case 'openEnvironment':return studio.openEnvironment(b);

@@ -38,7 +38,8 @@ export interface NodeOwnerMethods {
   closeSession:{input:NodeOwnerSessionIdentity;output:{closed:true;sessionId:string;profilePersistence:'flushed'|'unconfirmed';warning?:string}};
   saveProfile:{input:NodeOwnerSessionIdentity;output:unknown};
   endInterruptedSession:{input:NodeOwnerSessionIdentity;output:{closed:true;sessionId:string;recordingId?:string;status:'interrupted';cleanupFailures:number}};
-  startValidation:{input:NodeOwnerIdentity&{materialRevisionId?:string;materialContentHash?:string;executionMode:'current-page-test'|'from-start-validation';input:unknown;startUrl?:string};output:unknown};
+  scriptInputs:{input:{projectId:string;expectedRevision:number};output:{scriptFingerprint:string;schema:unknown;protocol?:number}};
+  startValidation:{input:NodeOwnerIdentity&{scriptFingerprint?:string;materialRevisionId?:string;materialContentHash?:string;executionMode:'current-page-test'|'from-start-validation';input:unknown;startUrl?:string};output:unknown};
   stopRunner:{input:{sessionId:string};output:unknown};
   developmentOutput:{input:{projectId:string;validationId:string};output:{json:string;truncated:boolean}};
   executionDatasets:{input:{projectId:string;executionId:string};output:{items:Array<{executionId:string;attemptId:string;datasetId:string;status:string;committedRecords:number;committedBatches:number;diagnostic?:{code:string;message:string}}>}};

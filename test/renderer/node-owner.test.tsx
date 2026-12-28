@@ -58,6 +58,22 @@ test('dataset attempts must be explicitly selected and are submitted with their 
   const call=f.fetcher.mock.calls.map(([,init])=>JSON.parse(String(init?.body))).find(value=>value.method==='assessExecution');
   expect(call.body).toEqual({projectId:'project',executionId:'execution',datasetIdentities:[{executionId:'execution',attemptId:'attempt',datasetId:'orders'}]});
 });
+test('owner binds inspected parameters to the selected script revision',async()=>{
+  const f=fixture(),value=state();value.projects[0].scriptDirectory='synthetic';
+  value.providerStatus='connected';value.session={sessionId:'session',projectId:'project',profileId:'profile',controller:'human',leaseEpoch:1,locked:false,selectedPageId:'page',closedPageCount:0,downloads:[],pages:[{provider:'chromium',browserInstanceId:'browser',pageId:'page',targetId:'target',generation:1,url:'http://127.0.0.1/',title:'Target',inspecting:false,canGoBack:false,canGoForward:false,loading:false,zoomFactor:1}]};
+  f.setState(value);await f.connect();
+  const scriptFingerprint='a'.repeat(64);
+  f.mutate(async method=>method==='scriptInputs'?{scriptFingerprint,protocol:1,schema:{required:['year']}}:{});
+  fireEvent.change(screen.getByLabelText('当前项目'),{target:{value:'project'}});
+  fireEvent.click(screen.getByRole('button',{name:'刷新脚本参数'}));
+  await screen.findByText(/已读取版本/);
+  const run=screen.getByRole('button',{name:'开发试跑'});
+  await waitFor(()=>expect((run as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.change(screen.getByLabelText('执行输入 JSON'),{target:{value:'{"year":2025}'}});
+  fireEvent.click(run);
+  await waitFor(()=>expect(f.fetcher.mock.calls.map(([,init])=>JSON.parse(String(init?.body))).find(x=>x.method==='startValidation')?.body).toMatchObject({scriptFingerprint,input:{year:2025}}));
+});
+
 test('stop execution stays actionable while execution startup has a pending response',async()=>{
   const f=fixture(),value=state();value.providerStatus='connected';value.session={sessionId:'session',projectId:'project',profileId:'profile',controller:'human',leaseEpoch:1,locked:false,selectedPageId:'page',closedPageCount:0,downloads:[],pages:[{provider:'chromium',browserInstanceId:'browser',pageId:'page',targetId:'target',generation:1,url:'http://127.0.0.1/',title:'Target',inspecting:false,canGoBack:false,canGoForward:false,loading:false,zoomFactor:1}]};f.setState(value);await f.connect();
   let release!:(value:unknown)=>void;f.mutate(async method=>method==='startValidation'?new Promise(done=>{release=done;}):{});

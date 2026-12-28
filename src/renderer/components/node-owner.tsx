@@ -1,3 +1,4 @@
+import {inputObject} from '@/shared/input-json';
 import {LoginPanel} from './login-binding';
 import { profileCanOpen, profileProviderLabel } from '@/contracts/host-capabilities';
 import { HostCapabilitiesSummary } from './host-capabilities';
@@ -27,6 +28,7 @@ export function NodeOwner({ instanceId, fetcher=fetch, pollMs=1000 }: { instance
   const [error,setError]=useState(''), [notice,setNotice]=useState(''), [expiresAt,setExpiresAt]=useState(0);
   const [connectionError,setConnectionError]=useState('');
   const [lifecycleWarning,setLifecycleWarning]=useState('');
+  const [inspected,setInspected]=useState<{scope:string;info:NodeOwnerOutput<'scriptInputs'>}>();
   const [projectId,setProjectId]=useState(''), [profileId,setProfileId]=useState('');
   const [projectName,setProjectName]=useState(''), [objective,setObjective]=useState(''), [scriptDirectory,setScriptDirectory]=useState('');
   const [profileName,setProfileName]=useState(''), [url,setUrl]=useState('about:blank');
@@ -41,7 +43,7 @@ export function NodeOwner({ instanceId, fetcher=fetch, pollMs=1000 }: { instance
   const detach=(message='本页授权已清除')=>{
     ++epoch.current; ++readId.current; readAbort.current?.abort(); auth.current=null;
     pending.current=false;reading.current=false;
-    if(alive.current){setConnected(false);setBusy(false);setPendingMethod(null);setFresh(false);setState(null);setPairing(null);setTicket('');setExpiresAt(0);setDatasets([]);setDatasetOwner('');setSelectedDatasets([]);setConnectionError('');setLifecycleWarning('');setNotice(message);}
+    if(alive.current){setInspected(undefined);setInput('{}');setConnected(false);setBusy(false);setPendingMethod(null);setFresh(false);setState(null);setPairing(null);setTicket('');setExpiresAt(0);setDatasets([]);setDatasetOwner('');setSelectedDatasets([]);setConnectionError('');setLifecycleWarning('');setNotice(message);}
   };
   async function request<T>(route:string, body:unknown, token?:string, signal?:AbortSignal):Promise<T> {
     const response=await fetcher(route,{method:'POST',mode:'same-origin',credentials:'omit',cache:'no-store',redirect:'error',signal,
@@ -145,6 +147,8 @@ export function NodeOwner({ instanceId, fetcher=fetch, pollMs=1000 }: { instance
   const sessionIdentity:NodeOwnerSessionIdentity|undefined=session?{projectId:session.projectId,profileId:session.profileId,sessionId:session.sessionId,leaseEpoch:session.leaseEpoch}:undefined;
   const identity:NodeOwnerIdentity|undefined=session&&page?{projectId:session.projectId,profileId:session.profileId,sessionId:session.sessionId,leaseEpoch:session.leaseEpoch,pageId:page.pageId,targetId:page.targetId,generation:page.generation}:undefined;
   const project=state?.projects.find(item=>item.id===projectId), profiles=state?.profiles.filter(item=>item.projectId===projectId)??[];
+  const scope=JSON.stringify([projectId,project?.revision,project?.scriptDirectory]);
+  const info=inspected?.scope===scope?inspected.info:undefined;
   const selectedProfile=profiles.find(item=>item.id===profileId);
   const compatibleProfile=profileCanOpen(selectedProfile,'chromium')&&project?.lifecycle!=='archived';
   const providerFailed=state?.providerStatus==='disconnected'||state?.providerStatus==='renderer-failed';
@@ -156,8 +160,9 @@ export function NodeOwner({ instanceId, fetcher=fetch, pollMs=1000 }: { instance
   const startValidation=()=>{
     if(!identity||!cooperative)return;
     if((project?.loginBinding||state?.projects.find(p=>p.id===identity.projectId)?.loginBinding)&&(identity.projectId!==projectId||identity.profileId!==profileId)){setError('请选回当前会话的项目和环境');return;}
-    let value:unknown;try{value=JSON.parse(input);}catch{setError('执行输入必须是有效 JSON');return;}
-    void act('startValidation',{...identity,...(revision.trim()?{materialRevisionId:revision.trim(),materialContentHash:hash.trim()}:{}),executionMode:mode,input:value,...(mode==='from-start-validation'?{startUrl:project?.loginBinding?.entry??url}:{})});
+    if(project?.scriptDirectory&&identity.projectId!==projectId){setError('请选回当前会话的项目');return;}
+    let value:unknown;try{value=info?.protocol?inputObject(input):JSON.parse(input);}catch{setError('执行输入必须是有效 JSON');return;}
+    void act('startValidation',{...identity,...(info?{scriptFingerprint:info.scriptFingerprint}:{}),...(revision.trim()?{materialRevisionId:revision.trim(),materialContentHash:hash.trim()}:{}),executionMode:mode,input:value,...(mode==='from-start-validation'?{startUrl:project?.loginBinding?.entry??url}:{})});
   };
   const chooseExecution=(id:string)=>{setExecutionId(id);setDatasets([]);setDatasetOwner('');setSelectedDatasets([]);};
   return <WorkbenchShell browser><WorkbenchHeader><span className="host-label">Node · 独立 Chromium 控制台</span></WorkbenchHeader>
@@ -176,7 +181,7 @@ export function NodeOwner({ instanceId, fetcher=fetch, pollMs=1000 }: { instance
       {connected&&state&&<>
         <HostCapabilitiesSummary host={{backend:'node',provider:'chromium',capabilities:state.capabilities}} embedded={false} />
         <section className="browser-project form-stack" aria-label="项目与 Chromium 环境"><h2>项目与环境</h2>
-          <Label>当前项目<NativeSelect aria-label="当前项目" value={projectId} disabled={!writable} onChange={event=>{setProjectId(event.target.value);setProfileId('');setPairing(null);}}><option value="">选择项目</option>{state.projects.map(item=><option key={item.id} value={item.id}>{item.name}{item.lifecycle==='archived'?' · 已归档':''} · {item.id}</option>)}</NativeSelect></Label>
+          <Label>当前项目<NativeSelect aria-label="当前项目" value={projectId} disabled={!writable} onChange={event=>{setProjectId(event.target.value);setInput('{}');setInspected(undefined);setProfileId('');setPairing(null);}}><option value="">选择项目</option>{state.projects.map(item=><option key={item.id} value={item.id}>{item.name}{item.lifecycle==='archived'?' · 已归档':''} · {item.id}</option>)}</NativeSelect></Label>
           <details><summary>新建项目</summary><div className="form-stack"><Label>项目名称<Input aria-label="项目名称" value={projectName} onChange={event=>setProjectName(event.target.value)} maxLength={200}/></Label><Label>项目说明<Input aria-label="项目说明" value={objective} onChange={event=>setObjective(event.target.value)} maxLength={4000}/></Label><Button disabled={!writable||!projectName.trim()} onClick={()=>void act('createProject',{name:projectName,objective,operationId:crypto.randomUUID()},result=>{setProjectId(result.id);setProfileId('');setProjectName('');})}>创建项目</Button></div></details>
           <Label>Chromium 环境<NativeSelect aria-label="Chromium 环境" disabled={!writable} value={profileId} onChange={event=>setProfileId(event.target.value)}><option value="">选择环境</option>{profiles.map(item=><option key={item.id} value={item.id} disabled={!profileCanOpen(item,'chromium')}>{item.name} · {profileProviderLabel(item)}{item.lifecycle==='disabled'?' · 已停用':''} · {item.id}</option>)}</NativeSelect></Label>
           {profiles.some(item=>!profileCanOpen(item,'chromium'))&&<p className="hint">此列表保留其他宿主或已停用的环境，不能在 Node 打开；旧 Electron 存储与登录数据不会迁移。</p>}
@@ -196,6 +201,11 @@ export function NodeOwner({ instanceId, fetcher=fetch, pollMs=1000 }: { instance
         <section className="browser-project form-stack" style={{gridColumn:'1 / -1'}} aria-label="固定版本执行"><h2>执行与核验</h2><p className="hint">脚本目录属于所选项目。仅运行你确认的本地项目代码；版本和哈希同时留空即可开发试跑，不产生固定版本验收。</p><Label>工作流目录<Input aria-label="工作流目录" value={scriptDirectory} onChange={event=>setScriptDirectory(event.target.value)} maxLength={4096}/></Label><Button disabled={!writable||!project||!scriptDirectory.trim()} onClick={()=>project&&void act('registerWorkflow',{projectId:project.id,expectedRevision:project.revision??0,scriptDirectory,operationId:crypto.randomUUID()})}>登记工作流目录</Button>
           {project?.scriptDirectory&&<LoginPanel key={JSON.stringify([project.id,project.revision,profileId])} project={project} profile={selectedProfile} profiles={profiles} disabled={!writable||!!state.active||!compatibleProfile} save={loginBinding=>void act('registerWorkflow',{projectId,expectedRevision:project.revision??0,scriptDirectory:project.scriptDirectory!,operationId:crypto.randomUUID(),loginBinding})}/>}
           {!cooperative&&<p role="status">此实例未启用开发执行。请在本地启动时明确传入 --dev-cooperative-input；不能在浏览器请求中提升此能力。</p>}
+          {project?.scriptDirectory&&<><Button disabled={!writable} onClick={()=>void act('scriptInputs',{projectId,expectedRevision:project.revision??0},result=>{
+            if(inspected&&(!info||info.scriptFingerprint!==result.scriptFingerprint))setInput('{}');
+            setInspected({scope,info:result});
+          })}>刷新脚本参数</Button>
+          {info?<details open><summary>已读取版本 {info.scriptFingerprint.slice(0,12)}</summary><pre>{JSON.stringify(info.schema,null,2)}</pre></details>:<p>带参数头部的脚本请先刷新脚本参数，再核对执行输入 JSON。</p>}</>}
           <Label>固定版本 ID<Input aria-label="固定版本 ID" value={revision} onChange={event=>setRevision(event.target.value)}/></Label><Label>固定版本内容 Hash<Input aria-label="固定版本内容 Hash" value={hash} onChange={event=>setHash(event.target.value)}/></Label><Label>执行模式<NativeSelect aria-label="执行模式" value={mode} onChange={event=>setMode(event.target.value as typeof mode)}><option value="from-start-validation">从入口核验</option><option value="current-page-test">当前页面测试</option></NativeSelect></Label><Label>执行输入 JSON<textarea className="w-full rounded-md border p-2" aria-label="执行输入 JSON" rows={4} value={input} onChange={event=>setInput(event.target.value)}/></Label>
           <div className="button-row"><Button disabled={!cooperative||!humanReady||(!!revision.trim()!==!!hash.trim())||!!state.validationStarting} onClick={startValidation}>{revision.trim()?'启动固定版本执行':'开发试跑'}</Button><Button disabled={!connected||!session} onClick={()=>session&&void stopExecution(session.sessionId)}>停止执行</Button></div>
           <p role="status">{state.validationStarting?'正在启动执行':state.active?.execution??'无活动执行'}</p>

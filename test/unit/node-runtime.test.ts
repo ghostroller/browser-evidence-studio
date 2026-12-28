@@ -38,6 +38,14 @@ test('owner transport requires exact origin/instance, one-use ticket and strict 
   expect((await send('/owner/rpc',{instanceId,method:'dispatch',body:{}},auth.token)).status).toBe(400);
   expect((await send('/owner/rpc',{instanceId,method:'createProject',body:{name:'Synthetic',objective:'',operationId:'create',extra:true}},auth.token)).status).toBe(400);expect(writes).toBe(0);
   expect((await send('/owner/rpc',{instanceId,method:'createProject',body:{name:'Synthetic',objective:'',operationId:'create'}},auth.token)).status).toBe(200);expect(writes).toBe(1);
+  Object.assign(studio,{projects:[{id:'p',revision:2,scriptDirectory:'registered'}],scriptInputs:async(directory:string)=>{
+    expect(directory).toBe('registered');
+    return {header:{version:1,schema:{required:['year']}},loaded:{},scriptFingerprint:'b'.repeat(64)};
+  }});
+  const inspect=(body:Record<string,unknown>)=>send('/owner/rpc',{instanceId,method:'scriptInputs',body},auth.token);
+  expect((await inspect({projectId:'p',expectedRevision:2,directory:'other'})).status).toBe(400);
+  expect((await inspect({projectId:'p',expectedRevision:1})).status).toBe(409);
+  expect(await (await inspect({projectId:'p',expectedRevision:2})).json()).toEqual({protocol:1,schema:{required:['year']},scriptFingerprint:'b'.repeat(64)});
   expect((await send('/owner/rpc',{instanceId,method:'revokeOwner',body:{}},auth.token)).status).toBe(200);
   expect((await send('/owner/rpc',{instanceId,method:'createProject',body:{name:'Synthetic',objective:'',operationId:'after-revoke'}},auth.token)).status).toBe(401);expect(writes).toBe(1);expect(cancellations).toBe(2);expect(revocations).toBe(2);
 });

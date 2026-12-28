@@ -165,7 +165,7 @@ export async function runProductJourney(studio:Studio,reopen=false){
       await writeFile(path.join(script,'collect.mjs'),await readFile('test/fixtures/daily-collect.txt','utf8')+
         '\nexport async function checkLogin(page){return page.evaluate(()=>{const id=document.querySelector("#logged-in")?.textContent;return id?{status:"verified",account:id}:{status:"expired"}})}');
       await click('实现与结果');await fill('脚本目录',script);await click('登记脚本目录');
-      await clickExpression("document.querySelectorAll('summary')&&[...document.querySelectorAll('summary')].find(el=>el.textContent.startsWith('脚本登录绑定'))");
+      await clickExpression("[...document.querySelectorAll('summary')].find(el=>el.textContent.startsWith('脚本登录绑定'))");
       const bind=async(account:string)=>{
         await fill('业务入口',site.url+'/orders');
         await fill('账号提示（可选，稳定标识，勿填密码或令牌）',account);
@@ -197,6 +197,14 @@ export async function runProductJourney(studio:Studio,reopen=false){
       await wait(()=>read<boolean>("!!document.querySelector('#logged-in')",studio.current().view.webContents),Boolean,'recovered login');
       await run('');
       assert.equal(studio.profiles[0].storageRef,original);
+      await click('关闭浏览器会话');
+      await wait(async()=>studio.state().session,v=>!v,'environment released');
+      await click('添加环境');await fill('环境名称','另一合成环境');await fill('登录入口',site.url+'/orders');await click('创建登录环境');
+      await wait(async()=>studio.profiles.length,n=>n===2,'second environment created');
+      await choose('登录环境','另一合成环境');await click('实现与结果');
+      await wait(()=>read<boolean>("[...document.querySelectorAll('button')].some(el=>el.textContent==='运行脚本'&&el.disabled&&el.title.includes('绑定的登录环境'))"),Boolean,'wrong environment disabled');
+      assert.equal(studio.state().validations.length,3);
+      await choose('登录环境','合成账户环境');
       await click('解除绑定并取消运行时登录核对');
       await wait(async()=>studio.projects[0].loginBinding,v=>!v,'unbound');
       report.passed=true;return report;
