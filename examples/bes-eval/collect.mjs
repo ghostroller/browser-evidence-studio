@@ -115,7 +115,7 @@ function inspect(mode, n, id) {
   }
   if (mode === 'detail') {
     if (limited(body)) return { app: true };
-    const root = all('#container,#content,main')[0];
+    const root = n === 'alternate' ? document.body : all('#container,#content,main')[0];
     if (!root) return {};
     const text = txt(root);
     const number = text.replace(/\s/g, '').match(/订单(?:编号|号)[：:]?(\d+)/)?.[1];
@@ -185,7 +185,7 @@ function inspect(mode, n, id) {
   if (mode === 'list') return state;
   if (year !== '今年内订单' || current !== n) return {};
   if (mode === 'next') return choose(next);
-  if (mode === 'open' || mode === 'hover' || mode === 'tooltip') {
+  if (mode === 'open' || mode.startsWith('hover-') || mode === 'tooltip') {
     const matches = cards.filter((e) => readId(e) === id);
     if (matches.length !== 1) return {};
     const links = els('detailLink', matches[0]).filter((e) => compact(e) === '订单详情');
@@ -194,18 +194,32 @@ function inspect(mode, n, id) {
     if (labels.length !== 1) return {};
     const link = labels[0];
     const mobile = els('tooltipContent').some((t) => compact(t).includes('请在手机APP端查看详情'));
-    if (mode === 'hover') {
-      link.scrollIntoView({ block: 'center', behavior: 'instant' });
-      const rect = link.getBoundingClientRect();
-      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, mobile };
-    }
     if (mode === 'tooltip') return { mobile };
-    if (!mobile && document.elementFromPoint) {
-      const box = link.getBoundingClientRect();
-      if (document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) !== link)
-        return {};
+    if (mode.startsWith('hover-')) {
+      link.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      const r = link.getBoundingClientRect();
+      const ratio = Number(mode.slice(6));
+      if (ratio !== 0.5)
+        window.scrollBy({ top: r.y + r.height / 2 - innerHeight * ratio, behavior: 'instant' });
     }
-    if (!mobile) return choose(link);
+    const rect = link.getBoundingClientRect();
+    let obstruction = 'covered';
+    for (const fraction of [0.5, 0.2, 0.8]) {
+      const x = rect.x + rect.width * fraction,
+        y = rect.y + rect.height / 2;
+      const hit = document.elementFromPoint(x, y);
+      if (!hit) {
+        obstruction = 'offscreen';
+        continue;
+      }
+      if (hit !== link && hit !== links[0]) {
+        if (hit.closest('[class*="elevator"],[class*="plugin"]')) obstruction = 'sidebar';
+        continue;
+      }
+      if (mode === 'open') return mobile ? { mobile } : choose(link);
+      return { x, y, mobile };
+    }
+    return { obstruction };
   }
   return {};
 }
@@ -241,6 +255,7 @@ export async function collect(page) {
   };
   const delay = (ms) => new Promise((r) => setTimeout(r, ms));
   let stage = 'home';
+  let expectedDetail;
   function stop(code) {
     out.reason = code;
     throw Error(code);
@@ -248,6 +263,13 @@ export async function collect(page) {
   async function read(p, kind, mode = 'guard', n, id) {
     const guard = () => {
       const route = p.url().split(/[?#]/)[0];
+      const alt =
+        kind === 'detail' && route.match(/^https:\/\/svp\.jd\.com\/order\/detail\/(\d+)\/?$/);
+      if (alt) {
+        if (alt[1] !== expectedDetail) stop('detail-mismatch');
+        if (mode === 'detail') n = 'alternate';
+        return;
+      }
       if (route !== urls[kind]) {
         if (/passport|login|captcha|verify|risk|safe\.jd/i.test(route))
           verify('verification-route');
@@ -412,7 +434,13 @@ export async function collect(page) {
         if (row.detail.status === 'app-only') continue;
         await page.mouse.move(1, 1);
         await delay(250);
-        const pos = await read(page, stage, 'hover', n, row.id);
+        let pos;
+        for (const ratio of [0.5, 0.3, 0.7, 0.22, 0.82]) {
+          pos = await read(page, stage, 'hover-' + ratio, n, row.id);
+          if (!pos.obstruction) break;
+          if (!out.diagnostics.includes(pos.obstruction)) out.diagnostics.push(pos.obstruction);
+          await delay(250);
+        }
         if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || pos.mobile)
           stop('ambiguous-hover');
         await page.mouse.move(pos.x, pos.y);
@@ -426,6 +454,7 @@ export async function collect(page) {
         const p = await Promise.race([popup, delay(8000).then(() => null)]);
         if (!p) stop('no-detail-tab');
         stage = 'detail';
+        expectedDetail = row.id;
         await wait(async () => {
           if (p.url() === 'about:blank') return false;
           return (await read(p, 'detail')).ready;

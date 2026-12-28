@@ -9,7 +9,7 @@ import { EvidenceStore } from '@/evidence/store';
 import { EvidenceReader } from '@/evidence/reader';
 import { ResourceArchive } from '@/resources/archive';
 
-test('a queued old-document cache probe is cancelled while the new loader retains its own resources', async () => {
+test.each([false,true])('cache probe preserves navigation and records target loss (closed=%s)', async (closed) => {
   const store=await EvidenceStore.create(path.resolve('output/refactor-a-tests',randomUUID()),{id:'recording',projectId:'synthetic',kind:'demonstrate',mode:'synthetic',objective:'CDP navigation race'});
   const cdp=new EventEmitter() as EventEmitter&{send:(method:string,args?:any)=>Promise<any>};
   let binding='',world='',context=1,loader='old',treeReads=0;
@@ -20,7 +20,7 @@ test('a queued old-document cache probe is cancelled while the new loader retain
     if(method==='Runtime.addBinding'){binding=args.name;world=args.executionContextName;}
     if(method==='Page.getFrameTree')return{frameTree:tree(loader)};
     if(method==='Page.createIsolatedWorld')return{executionContextId:context};
-    if(method==='Page.getResourceTree'){const captured=loader;if(++treeReads===1){entered();await oldTree;}return{frameTree:tree(captured)};}
+    if(method==='Page.getResourceTree'){const captured=loader;if(++treeReads===1){entered();await oldTree;if(closed)throw Object.assign(new Error('Session closed'),{name:'TargetCloseError'});}return{frameTree:tree(captured)};}
     if(method==='Page.getResourceContent')return{content:'a{color:rgb(1,2,3)}',base64Encoded:false};
     if(method==='CSS.enable')cdp.emit('CSS.styleSheetAdded',{header:{styleSheetId:'sheet-'+loader,frameId:'main',sourceURL:'https://source.invalid/main.css',isInline:false}});
     if(method==='CSS.getStyleSheetText')return{text:'a{color:rgb(1,2,3)}'};
@@ -31,6 +31,13 @@ test('a queued old-document cache probe is cancelled while the new loader retain
   const snapshot=(documentId:string)=>cdp.emit('Runtime.bindingCalled',{name:binding,executionContextId:context,payload:JSON.stringify({kind:'rrweb',formatVersion:2,position:{recordingId:'recording',pageId:'page',documentId,streamEpoch:documentId,sourceTimeMs:100,eventSeq:0},event:{type:2,timestamp:100,data:{node:{type:0,id:1,childNodes:[]},initialOffset:{left:0,top:0}}},metadata:[],metadataComplete:true,errors:[],isTop:true})});
   try{
     await capture.start();snapshot('old-document');await pendingTree;
+    if(closed){
+      release();await capture.flush();await capture.flush();
+      assert.equal(capture.health,'degraded');
+      const events=await new EvidenceReader(store.runDir).events({limit:100});
+      assert.ok(events.items.some(event=>event && typeof event==='object' && 'type' in event && event.type==='gap' && JSON.stringify(event).includes('resource-tree-target-closed')));
+      return;
+    }
     loader='new';context=2;cdp.emit('Runtime.executionContextsCleared');cdp.emit('Page.frameNavigated',{frame:{id:'main',loaderId:loader,url:'https://source.invalid/'}});
     cdp.emit('CSS.styleSheetAdded',{header:{styleSheetId:'sheet-new',frameId:'main',sourceURL:'https://source.invalid/main.css',isInline:false}});
     cdp.emit('Runtime.executionContextCreated',{context:{id:context,name:world,auxData:{frameId:'main'}}});snapshot('new-document');

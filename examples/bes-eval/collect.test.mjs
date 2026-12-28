@@ -87,6 +87,11 @@ function fixture(ids, blocked = false, extra = '') {
           '>下一页</button>',
       );
       const doc = this.dom.window.document;
+      let obscured = true;
+      this.dom.window.scrollBy = () => {
+        obscured = false;
+      };
+      doc.elementFromPoint = () => (obscured ? doc.body : doc.querySelector('.detailLink-x span'));
       this.mouse = {
         move: async (x) => {
           doc.querySelector('.tooltipContent-x')?.remove();
@@ -108,8 +113,12 @@ function fixture(ids, blocked = false, extra = '') {
       doc.querySelector('.detailLink-x span').onclick = () => {
         trace.push('detail' + i);
         const p = new Page();
-        p.href = 'https://details.jd.com/normal/item.action';
-        p.html('<main>订单号：' + ids[i] + '<p>数量：2</p></main>');
+        p.href =
+          i === 2
+            ? 'https://svp.jd.com/order/detail/' + ids[i]
+            : 'https://details.jd.com/normal/item.action';
+        const tag = i === 2 ? 'section' : 'main';
+        p.html('<' + tag + '>订单号：' + ids[i] + '<p>数量：2</p></' + tag + '>');
         this.emit('popup', p);
       };
     }

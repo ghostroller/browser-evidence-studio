@@ -262,7 +262,14 @@ export class CaptureCoordinator {
     const skipped=async(stage:string,cdpFrameId=document?.frameId)=>this.event('resource-cache-probe-skipped',{reason:'source-document-loader-or-resource-state-changed',from:position,cdpFrameId,loaderId:document?.loaderId,stage});
     if(!current()){await skipped('queued');return;}
     let frameTree;
-    try{({frameTree}=await this.cdp.send('Page.getResourceTree',undefined, {timeout:5000}));}catch(error){if(!current()){await skipped('resource-tree-error');return;}throw error;}
+    try{({frameTree}=await this.cdp.send('Page.getResourceTree',undefined, {timeout:5000}));}catch(error){
+      if(!current()){await skipped('resource-tree-error');return;}
+      // The cache probe can outlive a popup. Only the CDP read is optional.
+      if(!(error instanceof Error&&error.name==='TargetCloseError'))throw error;
+      this.fail('resource-tree-target-closed');
+      await this.event('gap',{category:'resource',reason:'resource-tree-target-closed',from:position});
+      return;
+    }
     if(!current()||frameTree.frame.id!==document!.frameId||frameTree.frame.loaderId!==document!.loaderId){await skipped('resource-tree');return;}
     let count=0;const cacheProbeId=randomUUID();
     const visit=async(tree:typeof frameTree):Promise<void>=>{
