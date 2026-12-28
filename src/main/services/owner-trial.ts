@@ -56,7 +56,7 @@ export async function ownerTrial(studio: Studio, env: NodeJS.ProcessEnv, package
   ensure(!studio.active && !studio.browserSessionId, 'Trial needs an idle host');
   const attempt = await studio.validate(
     { projectId, profileId, startUrl, executionMode: 'from-start-validation', input: {} },
-    { localTrial: { directory, hash } },
+    { localTrial: { directory, hash, directPopups: env.BES_TRIAL_DIRECT_POPUPS === '1' } },
   );
   await studio.finishOwnerTrial(attempt.runId);
 }

@@ -50,7 +50,7 @@ async function main(): Promise<void> {
       send({ type: 'reporter', id, method, args });
     });
   }, cancellation.signal, options.execution);
-  const { browser, page } = await connectManagedPage(transport, options.targetId);
+  const { browser, page } = await connectManagedPage(transport, options.targetId, options.directPopups);
   const steps = options.execution ? createStepRunner({ executionId: options.execution.binding.executionId, signal: cancellation.signal,
     save: event => reporter.stepEvent(event), interrupt: (identity, reason) => reporter.interruptStep(identity, originalError(reason)), selection: options.selection }) : undefined;
   const snapshotLoader = options.snapshot ? installSnapshotLoader(options.snapshot) : undefined;

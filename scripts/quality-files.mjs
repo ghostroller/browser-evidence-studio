@@ -1,5 +1,9 @@
 // Incremental formatting adoption: complete files, never edited line fragments.
 export const formattedFiles = [
+  'examples/bes-eval/collect.mjs',
+  'examples/bes-eval/run-private.mjs',
+  'examples/bes-eval/archive.mjs',
+  'examples/bes-eval/collect.test.mjs',
   'src/main/services/owner-trial.ts',
   'test/unit/owner-trial.test.ts',
   'src/main/services/local-agent.ts',

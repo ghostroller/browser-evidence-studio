@@ -35,6 +35,8 @@
 
 ## 开发试跑与停止
 
+只有本机所有者试跑可在启动进程显式设 BES_TRIAL_DIRECT_POPUPS=1。Puppeteer 核对起始 targetId 后才允许同一浏览器上下文中由该目标直接打开的新页面，不接纳既有页面、其他来源或孙页面。默认关闭，HTTP 和普通工作台参数无法开启。受信脚本仍需逐页核对站点、身份及停止条件。
+
 未打包 Electron 可由本机所有者通过 `pnpm run start` 单次发起开发试跑。仅在该进程指定 BES_TRIAL_ROOT（等于绝对 BES_DATA）、BES_TRIAL_RUN（已封存示范，沿用其项目和环境）、BES_TRIAL_DIR（新建的受信绝对脚本目录）、BES_TRIAL_URL（不含用户名、密码、查询和片段的 HTTPS 起点）和 BES_TRIAL_HASH（按 fingerprintWorkflow 文件顺序对 [相对路径, SHA256] 二元组数组的紧凑 JSON 取 SHA256）。使用空输入，创建 .claimed 后不可重放。启动前和快照执行前分别核对指纹。只在空闲实例从新页执行，结束后尝试封存独立录制；失败查看运行与录制各自状态。禁止将这些变量持久化或从网页、HTTP 请求构造。该入口运行已审查的受信 Node 脚本，本身不保证脚本只读。
 
 受信项目目录没有 workflow.json 时，使用唯一 collect.mjs 或 collect.js 的 collect(page,input)，也接受订单评测约定 run.mjs 的 run({page,input})。仅复制单个文件，依赖和结果不进入快照，独立启动使用 import.meta.main 分支动态导入 Puppeteer。原清单优先。所有者可同时省略版本及哈希，在线 Agent 权限不变。开发返回值不证明来源。停止时附件缺失或校验不符会记录 gap 并返回 interrupted，调用方检查 status。其他写入、停止失败仍然阻断。

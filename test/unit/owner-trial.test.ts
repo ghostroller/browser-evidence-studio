@@ -47,7 +47,7 @@ test('owner trial requires an idle host, sealed identity, reviewed code and a fr
         startUrl: env.BES_TRIAL_URL,
         input: {},
       },
-      { localTrial: { directory: root, hash } },
+      { localTrial: { directory: root, hash, directPopups: false } },
     );
     expect(finishOwnerTrial).toHaveBeenCalledWith('trial');
     await expect(ownerTrial(studio, env, false)).rejects.toThrow();
@@ -55,4 +55,22 @@ test('owner trial requires an idle host, sealed identity, reviewed code and a fr
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('only a direct child of the active target in the same browser context qualifies', async () => {
+  const { directChild } = await import('@/runner/puppeteer');
+  type Target = import('puppeteer-core').Target;
+  const context = {},
+    parent = { browserContext: () => context } as unknown as Target;
+  const child = {
+    type: () => 'page',
+    opener: () => parent,
+    browserContext: () => context,
+  } as unknown as Target;
+  expect(directChild(child)).toBe(false);
+  expect(directChild(child, parent)).toBe(true);
+  expect(directChild({ ...child, opener: () => child } as unknown as Target, parent)).toBe(false);
+  expect(directChild({ ...child, browserContext: () => ({}) } as unknown as Target, parent)).toBe(
+    false,
+  );
 });

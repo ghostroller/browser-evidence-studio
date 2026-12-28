@@ -29,7 +29,7 @@ export type HostMessage =
   | { type: 'reply'; id: number; value?: unknown; error?: string; originalError?: OriginalError }
   | { type: 'cancel'; reason: string };
 
-export interface WorkerInput { standalone?: boolean; entryPath: string; exportName: string; input: unknown; targetId: string; execution?: { binding: ExecutionBinding; attemptId: string }; snapshot?: ExecutionSnapshot; selection?: StepSelection }
+export interface WorkerInput { directPopups?:boolean; standalone?: boolean; entryPath: string; exportName: string; input: unknown; targetId: string; execution?: { binding: ExecutionBinding; attemptId: string }; snapshot?: ExecutionSnapshot; selection?: StepSelection }
 
 /** Apply in the worker BEFORE structured cloning an entry result to the host. */
 export function assertWorkflowOutputBudget(value: unknown): void {
