@@ -19,8 +19,10 @@ function fixture() {
     schema: 'bes-tutorial/1',
     runId: 'demo',
     status: 'sealed',
-    steps: [{ id: 'a', kind: '点击', label: '筛选' }],
-    responses: [{ eventId: 'b', sample: { filter: 'active' } }],
+    steps: [{ id: 'a', kind: '点击', label: '筛选', locator: { nameHint: '筛选' } }],
+    responses: [
+      { eventId: 'b', networkId: 'network-1', fields: [{ path: '$.status', value: 'active' }] },
+    ],
     transcript: [
       { start: 10, end: 20, text: '刷选', nearby: ['a'] },
       { start: 22, end: 30, text: '按状态' },
@@ -38,7 +40,7 @@ test('校正可追溯，问题待答和两类确认独立留存', () => {
   Object.assign(base.lines[0], {
     corrected: '筛选',
     reason: '后句与按钮和响应一致',
-    evidence: ['/steps/0/label', '/responses/0/sample/filter', '/transcript/1'],
+    evidence: ['/steps/0/locator/nameHint', '/responses/0/fields/0/value', '/transcript/1'],
   });
   const q = {
     question: '哪些状态需要保留？',

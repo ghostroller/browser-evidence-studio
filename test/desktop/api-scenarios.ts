@@ -11,7 +11,7 @@ interface Accepted { jobId: string; elapsedMs: number; }
 const round = (value: number) => Math.round(value * 100) / 100;
 
 /** Uses the actual Electron API and managed page. The token stays in this closure. */
-export async function runApiScenarios(studio: Studio, siteUrl: string): Promise<void> {
+export async function runApiScenarios(studio: Studio, siteUrl: string, debugOnly=false): Promise<void> {
   assert.equal(studio.active, undefined, 'API scenarios require the preceding run to be sealed');
   if(studio.state().session)await studio.closeSession();
   assert.equal(typeof studio.connection?.file, 'string');
@@ -122,7 +122,7 @@ export async function runApiScenarios(studio: Studio, siteUrl: string): Promise<
     // Only the trusted client can establish the scoped task and browser lease.
     const sessionId = studio.state().session!.sessionId;
     const grant = await studio.authorizeTask({ projectId: project.id, profileId: profile.id, sessionId, leaseEpoch: run.leaseEpoch,
-      pageIds: [managed.pageId], origins: [new URL(siteUrl).origin], capabilities: ['page-read', 'page-act', 'history-read'],
+      pageIds: [managed.pageId], origins: [new URL(siteUrl).origin], capabilities: debugOnly?['page-read','page-act','page-create','history-read']:['page-read','page-act','history-read'],
       durationMs: 180_000, maxOperations: 1000 });
     authorizationId = grant.authorizationId;
     taskScope = { projectId: project.id, profileId: profile.id, sessionId };
@@ -142,6 +142,49 @@ export async function runApiScenarios(studio: Studio, siteUrl: string): Promise<
     assert.equal(currentState.active.id, run.id);
     assert.equal(currentState.active.controller, 'agent');
     base.leaseEpoch = currentState.active.leaseEpoch;
+    if(debugOnly){
+      assert.ok(studio.window.window.isVisible());
+      const path='/v1/sessions/'+sessionId;
+      const target={...base,targetId:managed.targetId};
+      const query='?'+new URLSearchParams(Object.entries(target).map(([k,v])=>[k,String(v)]));
+      const events=async()=> (await get(path+'/debug/events'+query)).data.items as {kind:string;stepId:string;requestId?:number;url?:string}[];
+      await events();
+      const click=(stepId:string,selector:string)=>submit(path+'/actions',{...target,stepId,type:'click',selector});
+      await job(await click('increment','#increment'));
+      await managed.page.waitForFunction(()=>document.querySelector('#action-count')?.textContent==='1');
+      await job(await click('paginate','#next'));
+      await managed.page.waitForFunction(()=>document.querySelector('#pagination')?.textContent?.startsWith('2 /'));
+      const failure=await click('missing','#absent-control');
+      await job(failure,'failed',404);
+      assert.equal(await count(),1);
+      const entries=await events();
+      assert.ok(entries.some(e=>e.stepId==='missing'&&e.kind==='failed'));
+      assert.ok(entries.some(e=>e.stepId==='increment'&&e.kind==='completed'));
+      const req=entries.find(e=>e.kind==='request'&&e.stepId==='paginate'&&e.url?.endsWith('/api/orders'));
+      assert.ok(entries.some(e=>e.kind==='console'&&e.stepId==='paginate'));
+      assert.ok(req?.requestId&&entries.some(e=>e.kind==='response'&&e.requestId===req.requestId&&e.stepId==='paginate'));
+      const png=await fetch(connection.address+scopedRoute(path+'/debug/screenshot'+query),{headers:{Authorization:'Bearer '+connection.token}});
+      assert.equal(png.status,200);
+      assert.equal(Buffer.from(await png.arrayBuffer()).readUInt32BE(0),0x89504e47);
+      await job(await click('popup','#open-popup'));
+      const deadline=Date.now()+10000;
+      let child;
+      while(Date.now()<deadline){
+        const pages: {items:{pageId:string;targetId:string;openerPageId?:string;generation:number}[]}=(await get(path+'/pages')).data;
+        child=pages.items.find(item=>item.openerPageId===managed.pageId);
+        if(child)break;
+        await delay(100);
+      }
+      assert.ok(child&&child.targetId!==target.targetId);
+      const childQuery='?'+new URLSearchParams({pageId:child.pageId,targetId:child.targetId,generation:String(child.generation),leaseEpoch:String(base.leaseEpoch)});
+      await get(path+'/debug/events'+childQuery);
+      const stop=await request('POST',path+'/debug/stop',{...taskScope,authorizationId,leaseEpoch:base.leaseEpoch});
+      assert.equal(stop.response.status,200,JSON.stringify(stop.data.error));
+      assert.equal(studio.required().controller,'human');
+      assert.ok(studio.required().pages.has(managed.pageId));
+      assert.equal((await request('GET',scopedRoute(path+'/debug/events'+query))).response.status,403);
+      await studio.seal();await studio.closeSession();report.passed=1;return;
+    }
     const clickBody = { ...base, type: 'click', selector: '#increment' }, clickKey = randomUUID();
     const click = await submit(actionRoute, clickBody, clickKey);
     const duplicate = await submit(actionRoute, { selector: '#increment', type: 'click', ...base }, clickKey);

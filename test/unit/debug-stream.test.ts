@@ -186,6 +186,7 @@ it('pairs delayed responses, bounds history and detaches on takeover', async () 
   );
   const request = { url: () => 'https://example.test/path?private', method: () => 'GET' };
   await stream.action('a', async () => emitter.emit('request', request));
+  await expect(stream.action('a', async () => {})).rejects.toThrow(/repeated/);
   await stream.action('b', async () =>
     emitter.emit('response', { request: () => request, status: () => 201 }),
   );
@@ -202,6 +203,20 @@ it('pairs delayed responses, bounds history and detaches on takeover', async () 
   for (let i = 0; i < 260; i++) emitter.emit('request', request);
   expect(stream.read().dropped).toBe(10);
   expect(stream.read().items).toHaveLength(50);
+  for (let i = 0; i < 256; i++)
+    emitter.emit('console', {
+      location: () => ({ url: request.url() }),
+      type: () => 'log',
+      text: () => '测'.repeat(1024),
+    });
+  let after = stream.read().latest - 256;
+  const end = after + 256;
+  while (after < end) {
+    const batch = stream.read(after);
+    expect(Buffer.byteLength(JSON.stringify(batch))).toBeLessThan(32768);
+    expect(batch.afterSequence).toBeGreaterThan(after);
+    after = batch.afterSequence;
+  }
   active = false;
   emitter.emit('request', request);
   expect(emitter.listenerCount('console')).toBe(0);

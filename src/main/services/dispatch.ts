@@ -189,6 +189,12 @@ export function makeDispatch(studio:Studio){
         profileId:body.profileId===undefined?studio.state().session?.profileId:body.profileId,
         sessionId:body.sessionId===undefined?studio.state().session?.sessionId:body.sessionId,
       }:body;
+      if(method==='pages'&&scopedBody.pageId===undefined){
+        // Discovery can race a foreground popup that is still being registered.
+        const grant=studio.tasks.get(scopedBody.authorizationId);
+        const anchor=studio.state().session?.pages.find(p=>grant.pages.some(a=>a.pageId===p.pageId&&a.targetId===p.targetId)&&originAllowed(grant,p.url));
+        if(anchor)scopedBody.pageId=anchor.pageId;
+      }
       body=scopedBody;
       return studio.authorizedOperation({...scopedBody,type:method==='action'?body.type:undefined},capability,async signal=>{context={...context,signal};signal.throwIfAborted();const result=await invoke();
         if(method==='pages'){const grant=studio.tasks.get(body.authorizationId);return {...result,items:result.items.filter((page:any)=>grant.pages.some(allowed=>allowed.pageId===page.pageId&&allowed.targetId===page.targetId)&&originAllowed(grant,page.url))};}

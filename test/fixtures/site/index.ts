@@ -66,7 +66,7 @@ function ordersPage(url: URL): string {
         document.querySelector('#api-state').textContent = '已就绪';
       }
       document.querySelector('#previous').onclick = () => { page--; load(); };
-      document.querySelector('#next').onclick = () => { page++; load(); };
+      document.querySelector('#next').onclick = () => { console.info('synthetic pagination'); page++; load(); };
       document.querySelector('#flash').onclick = () => { const element = document.createElement('div'); element.id = 'transient-dialog'; element.setAttribute('role', 'dialog'); element.textContent = '短暂详情 SYN-004：仅存在 800ms'; document.querySelector('#transient-root').append(element); setTimeout(() => element.remove(), 800); };
       document.querySelector('#open-popup').onclick = () => window.open('/popup', '_blank', 'width=600,height=420');
       load().catch(error => document.querySelector('#api-state').textContent = String(error));

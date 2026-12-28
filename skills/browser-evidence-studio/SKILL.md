@@ -30,6 +30,12 @@ node scripts/tutorial.mjs --connection "<当前连接文件绝对路径>" --outp
 
 交付一个 collect.mjs，导出 async collect(page,input) 返回普通 JSON。在 import.meta.main 分支动态导入 puppeteer，独立启动、输出 JSON 并关闭自己启动的浏览器。BES 调用导出函数时沿用传入 Page，不另开或关闭浏览器。订单基准按其约定交付 run.mjs 的 run({page,input})。独立运行、BES 试跑和来源核验分列；换订单仍用同一份代码。缺失与真实空值分开。
 
+## 教程来源与受控调试
+
+定位时先核对步骤 pageId、frameId、generation 和前后导航，再参考 locator.nameHint、nearby 与 candidates。在新页复查唯一性和可见性，不能照搬旧索引。按同次导出的 networkId 找请求与响应，按 eventId、id、sha256 和 fields[].path 回查样值。校正记录可引用 /steps/0/locator/nameHint 或 /responses/0/fields/0/value，索引按本次实际证据填写。来源冲突、截断和缺口保留原状态。
+
+盲测仅使用题面允许的输入。正常调试先读 [实时调试步骤](references/debug.md)，在单独的试跑页按授权观察并操作。失败时保留现场，归还控制后从新入口独立复跑正式脚本。
+
 ## 在线补查
 
 从可信客户端生成的 `task.md`、`manifest.json` 与 `access.json` 接续。先校验 task.md 的 SHA-256 与固定 revisionId/contentHash，再核对 access.json 的当前实例、授权范围与有效期；从其中标明的当前用户专用连接文件读取 address/token，核对 `/v1/health` 的 instanceId。授权 ID 是范围标识，不是 Bearer；只保留 token 在进程内，不放进聊天、Git 或交接文件。详见 [references/handoff.md](references/handoff.md)。没有有效交接或授权时，请人在可信客户端准备新授权，不从受保护的 state 猜授权 ID。

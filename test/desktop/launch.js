@@ -112,6 +112,12 @@ async function main() {
     process.exitCode = summary.passed ? 0 : 1;
     return;
   }
+  if(process.argv.includes('--product-debug')){
+    const result=await launchPhase('product-debug',120000);
+    console.log(JSON.stringify({output:root,passed:result.passed,error:result.error||result.result?.error}));
+    if(!result.passed)process.exitCode=1;
+    return;
+  }
   if(process.argv.includes('--product-journey')){
     const phases=[];for(const phase of ['product-journey','product-reopen']){const result=await launchPhase(phase,600000);phases.push(result);if(!result.passed)break;}
     const summary={passed:phases.length===2&&phases.every(item=>item.passed)&&phases[0].pid!==phases[1].pid,output:root,phases};

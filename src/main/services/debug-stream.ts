@@ -1,4 +1,4 @@
-import type { ConsoleMessage, HTTPRequest, HTTPResponse, Page } from 'puppeteer-core';
+import type { CDPSession, ConsoleMessage, HTTPRequest, HTTPResponse, Page } from 'puppeteer-core';
 import { ensure } from '@/shared/errors';
 
 type Detail = {
@@ -20,7 +20,53 @@ export class DebugStream {
   private requests = new WeakMap<HTTPRequest, Stamp & { requestId: number; url: string }>();
   private requestId = 0;
   private stepId = 'attached';
+  private busy = false;
+  private steps = new Set<string>();
   private closed = false;
+  private network?: CDPSession;
+  private connecting?: Promise<void>;
+  observeNetwork() {
+    return (this.connecting ??= this.connect().catch((error) => {
+      this.close();
+      throw error;
+    }));
+  }
+  private async connect() {
+    // Electron's shared observer intentionally has networkEnabled:false.
+    const session = await this.page.createCDPSession();
+    if (this.closed || !this.current()) {
+      await session.detach();
+      throw new Error('Debug lease ended');
+    }
+    this.network = session;
+    const pending = new Map<string, Stamp & { requestId: number; url: string }>();
+    const finish = (id: string, status?: number) => {
+      const stamp = pending.get(id);
+      pending.delete(id);
+      if (stamp)
+        this.write(
+          status === undefined ? { kind: 'requestfailed' } : { kind: 'response', status },
+          stamp,
+        );
+    };
+    session.on('Network.requestWillBeSent', (e) => {
+      if (e.redirectResponse) finish(e.requestId, e.redirectResponse.status);
+      else pending.delete(e.requestId);
+      const url = this.url(e.request.url);
+      if (!url) return;
+      const stamp = { ...this.stamp(), url, requestId: ++this.requestId };
+      if (pending.size >= 1024) {
+        const oldest = pending.keys().next().value;
+        if (oldest !== undefined) pending.delete(oldest);
+        this.write({ kind: 'request-overflow' });
+      }
+      pending.set(e.requestId, stamp);
+      this.write({ kind: 'request', method: e.request.method.slice(0, 32) }, stamp);
+    });
+    session.on('Network.responseReceived', (e) => finish(e.requestId, e.response.status));
+    session.on('Network.loadingFailed', (e) => finish(e.requestId));
+    await session.send('Network.enable');
+  }
   private constructor(
     private page: Page,
     readonly key: string,
@@ -56,6 +102,8 @@ export class DebugStream {
   close = () => {
     if (this.closed) return;
     this.closed = true;
+    if (this.network && !this.network.detached) void this.network.detach().catch(() => {});
+    this.network = undefined;
     this.page
       .off('request', this.request)
       .off('response', this.response)
@@ -85,6 +133,7 @@ export class DebugStream {
     }
   }
   private request = (req: HTTPRequest) => {
+    if (this.network) return;
     const url = this.url(req.url());
     if (!url) return;
     const record = { ...this.stamp(), requestId: ++this.requestId, url };
@@ -105,6 +154,13 @@ export class DebugStream {
   };
   async action<T>(stepId: unknown, run: () => Promise<T>) {
     ensure(typeof stepId === 'string' && /^[\w.-]{1,80}$/.test(stepId), 'Invalid debug stepId');
+    ensure(
+      !this.busy && stepId !== 'attached' && !this.steps.has(stepId),
+      'Concurrent or repeated debug step',
+      409,
+    );
+    this.busy = true;
+    this.steps.add(stepId);
     this.stepId = stepId;
     const stamp = this.stamp();
     this.write({ kind: 'action' }, stamp);
@@ -115,6 +171,8 @@ export class DebugStream {
     } catch (error) {
       this.write({ kind: 'failed' }, stamp);
       throw error;
+    } finally {
+      this.busy = false;
     }
   }
   read(after: unknown = 0) {
@@ -125,7 +183,15 @@ export class DebugStream {
         after <= this.sequence,
       'Invalid debug cursor',
     );
-    const items = this.entries.filter((item) => item.sequence > after).slice(0, 50);
+    const items: Entry[] = [];
+    let remaining = 31 * 1024;
+    for (const item of this.entries) {
+      if (item.sequence <= after) continue;
+      remaining -= Buffer.byteLength(JSON.stringify(item)) + 1;
+      if (remaining < 0) break;
+      items.push(item);
+      if (items.length === 50) break;
+    }
     return {
       items,
       afterSequence: items.at(-1)?.sequence ?? after,

@@ -519,6 +519,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     }
     ensure(grant.capabilities.includes('page-read'),'Debugging requires page-read',403);
     const stream=DebugStream.attach(p.page,JSON.stringify([id,session,epoch,p.targetId]),current,()=>p.navigationGeneration,grant.origins);
+    if(this.runtimeProvider==='electron'){await stream.observeNetwork();check();}
     if(method==='action'){
       const receipt=await stream.action(body.stepId,()=>this.action(body,signal));
       return {...receipt,stepId:body.stepId,pageId:p.pageId,targetId:p.targetId};
