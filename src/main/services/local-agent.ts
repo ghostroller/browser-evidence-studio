@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { ensure } from '@/shared/errors';
 import { latestDemonstration } from '@/shared/tutorial';
 import type { Studio } from './studio';
@@ -7,6 +8,38 @@ import { dispatchProject } from './project-dispatch';
 
 const strings = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((x) => typeof x === 'string');
+export function tutorialTestAgent(studio: Studio, env: NodeJS.ProcessEnv, packaged: boolean) {
+  const { BES_TUTORIAL_TEST_ROOT: root, BES_TUTORIAL_TEST_RUN: runId } = env;
+  if (
+    packaged ||
+    !root ||
+    !path.isAbsolute(root) ||
+    root !== env.BES_DATA ||
+    root !== studio.root ||
+    !runId
+  )
+    return undefined;
+  const run = studio.runs.find((r) => r.id === runId);
+  if (!run?.projectId || latestDemonstration(studio.runs, run.projectId)?.id !== runId)
+    return undefined;
+  const projectId = run.projectId;
+  const expires = Date.now() + 600000;
+  const dispatch = localAgent(studio);
+  return async (body: Record<string, unknown>) => {
+    ensure(Date.now() < expires, 'Tutorial test expired', 403);
+    if (body.action === 'projects')
+      return studio.projects
+        .filter((p) => p.id === projectId && p.lifecycle !== 'archived')
+        .map(({ id, name }) => ({ id, name }));
+    ensure(
+      body.action === 'tutorial' && body.projectId === projectId && body.runId === runId,
+      'Use the pinned demonstration only',
+      403,
+    );
+    return dispatch(body);
+  };
+}
+
 export function localAgent(studio: Studio) {
   return async (body: Record<string, unknown>) => {
     const { action, projectId, capabilities } = body;

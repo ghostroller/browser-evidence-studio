@@ -2,7 +2,9 @@
 
 ## 本机 Agent 测试版
 
-在独立 checkout 执行 `pnpm run start:agent:test`。只使用该工作树 output/local-agent-test，忽略外部 BES_DATA。此目录会保留测试资料，首次为空。仅在这里准备合成项目、登录环境和示范。不要复制真实连接或 profile。普通启动及打包版均无此入口。
+在独立 checkout 执行 `pnpm run start:agent:test`。只使用该工作树 output/local-agent-test，忽略外部 BES_DATA。此目录会保留测试资料，首次为空。仅在这里准备合成项目、登录环境和示范。不要复制真实连接或 profile。默认启动及打包版均无此入口。
+
+用户明确许可的一次性教程测试可在未打包的 `pnpm run start` 进程中将 BES_TUTORIAL_TEST_ROOT 和 BES_DATA 同时指定为同一个绝对数据目录，并用 BES_TUTORIAL_TEST_RUN 指定项目最新已封存人工示范 ID。不要持久化这些环境变量。仅列出该项目，工具须同时传 --project 和 --run。启动服务后十分钟内可申请该示范的只读教程授权，各授权另有十分钟有效期。此入口不能查看会话、签发通用任务授权或导出固定任务。
 
 以该目录 connection/agent-connection.json 的 Bearer 请求 /v1/health，核对 instanceId 和 localAgentTest=true。仅受信任的本机原生客户端可用同一 Bearer POST /v1/local-agent，禁止 Origin 和 Sec-Fetch-Site。每次 JSON 带 instanceId、action，除 projects 外必须指定 projectId。成功读取响应 result。
 

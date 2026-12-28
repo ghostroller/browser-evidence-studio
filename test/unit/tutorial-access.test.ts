@@ -1,4 +1,4 @@
-import { localAgent } from '@/main/services/local-agent';
+import { localAgent, tutorialTestAgent } from '@/main/services/local-agent';
 import { test, expect } from 'vitest';
 import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -88,6 +88,23 @@ test.each([true, false])(
               ? { projectId: 'second' }
               : { status: 'interrupted' }),
         });
+      const env = { BES_DATA: root, BES_TUTORIAL_TEST_ROOT: root, BES_TUTORIAL_TEST_RUN: 'demo' };
+      expect(tutorialTestAgent(studio, env, true)).toBeUndefined();
+      expect(tutorialTestAgent(studio, { ...env, BES_DATA: root + '2' }, false)).toBeUndefined();
+      expect(
+        tutorialTestAgent(studio, { ...env, BES_TUTORIAL_TEST_RUN: '' }, false),
+      ).toBeUndefined();
+      const pinned = tutorialTestAgent(studio, env, false)!;
+      expect(await pinned({ action: 'projects' })).toEqual([{ id: 'project' }]);
+      const scoped = { action: 'tutorial', projectId: 'project', runId: 'demo' };
+      for (const change of [
+        { action: 'task' },
+        { action: 'session' },
+        { projectId: 'second' },
+        { runId: 'other' },
+      ])
+        await expect(pinned({ ...scoped, ...change })).rejects.toThrow();
+      expect(await pinned(scoped)).toMatchObject({ projectId: 'project', runId: 'demo' });
       const file = process.env.BES_TEST_SYNTHETIC;
       if (file) {
         const speech = await narration(root, 'demo', {
