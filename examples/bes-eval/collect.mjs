@@ -16,7 +16,7 @@ function inspect(mode, n, id) {
   const ignored = [];
   const login = /请先登录|请登录|扫码登录|账号登录|登录已失效|登录已过期|重新登录/g;
   const loginTexts = body.match(login) ?? [];
-  const header = all('#ttbar-login a').find((el) => compact(el) === '请登录');
+  const header = all('#ttbar-login a').find((el) => /^(?:你好[，,！!]?)?请登录$/.test(compact(el)));
   const pendingHeader =
     header &&
     loginTexts.length === 1 &&

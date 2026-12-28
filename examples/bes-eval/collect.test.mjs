@@ -182,6 +182,8 @@ test.each([
   [headerLogin + '<div>请登录</div>', 'login-text'],
   [headerLogin + '<input type="password">', 'password-control'],
   [headerLogin.replace('<li ', '<li data-transient '), null],
+  [headerLogin.replace('<li ', '<li data-transient ').replace('请登录', '你好，请登录'), null],
+  [headerLogin.replace('请登录', '你好，请登录'), 'persistent-header-login'],
   ['<iframe src="https://passport.example.invalid/" style="width:0;height:0"></iframe>', null],
   ['<div>请先登录</div>', 'login-text'],
   ['<div>扫码登录</div>', 'login-text'],
