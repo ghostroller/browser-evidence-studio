@@ -1,3 +1,4 @@
+import { DebugStream } from './debug-stream';
 import { mkdir, readFile, readdir, stat, open } from 'node:fs/promises';
 import path from 'node:path';
 import { sameReplayPosition } from '@/contracts/recording';
@@ -484,6 +485,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
   async control(controller:'human'|'agent',launch?:ValidationLaunch){
     ensure(!this.validationLaunch||this.validationLaunch===launch,'Validation startup owns the browser',409);launch?.abort.signal.throwIfAborted();
     const r=this.live();ensure(!r.stopping&&!r.ending,'Browser is stopping or closing',409);ensure(r.handoff?.status!=='waiting','Use the handoff release or stop button',409);ensure(!['running','waiting-human','finalizing','stopping'].includes(r.execution),'Stop the runner before changing ownership',409);
+    for(const page of r.pages.values())DebugStream.detach(page.page);
     r.locked=true;const transitionEpoch=++r.leaseEpoch;this.window.lock(true);
     if(r.pendingOperation)await this.revokeOperation(r);
     if(r.operation){const operation=r.operation;await operation.gate.quiesce();await operation.browser.disconnect();if(r.operation===operation)r.operation=undefined;}
@@ -492,6 +494,36 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     ensure(this.browser?.runtime===r&&r.leaseEpoch===transitionEpoch&&!this.closing,'Control transition was cancelled',409);
     r.controller=controller;r.locked=false;this.window.lock(controller!=='human');await this.window.awaitInput();
     await this.pageAudit(r,{type:'control',source:'studio',data:{controller,leaseEpoch:r.leaseEpoch}});return this.state().session;
+  }
+  async debugStop(body:Record<string,unknown>){
+    const r=this.live(),id=body.authorizationId;
+    ensure(typeof id==='string','Authorization required',403);
+    await this.tasks.check(id,'page-act',{projectId:r.projectId,sessionId:this.browserSessionId,profileId:r.profileId});
+    ensure(this.browser?.runtime===r&&this.browserAuthorizationId===id&&body.projectId===r.projectId&&body.profileId===r.profileId&&body.sessionId===this.browserSessionId&&body.leaseEpoch===r.leaseEpoch&&r.controller==='agent'&&!this.workflow&&!this.validationLaunch&&!this.workflowStarting&&!this.workflowSettlement,'Stale debug lease or runner active',409);
+    await this.revokeTask(body);
+    return {stopped:true,controller:r.controller,leaseEpoch:r.leaseEpoch};
+  }
+  async debugPage(method:'action'|'debugEvents'|'debugScreenshot',body:Record<string,unknown>,signal?:AbortSignal){
+    const r=this.live(),id=body.authorizationId,p=typeof body.pageId==='string'?r.pages.get(body.pageId):undefined;
+    ensure(p&&typeof id==='string'&&body.targetId===p.targetId,'Exact debug target required',409);
+    const epoch=r.leaseEpoch,session=this.browserSessionId,grant=this.tasks.get(id);
+    const current=()=>{
+      try{return this.browser?.runtime===r&&this.browserSessionId===session&&this.browserAuthorizationId===id&&this.tasks.get(id).status==='active'&&r.controller==='agent'&&r.leaseEpoch===epoch&&!r.ending&&!r.stopping&&!this.workflow&&!this.validationLaunch&&!this.workflowStarting&&!this.workflowSettlement&&r.pages.get(p.pageId)===p&&!p.page.isClosed()&&grant.origins.includes(new URL(p.page.url()).origin)}catch{return false}
+    };
+    const check=()=>{signal?.throwIfAborted();ensure(!r.locked&&current()&&body.leaseEpoch===epoch&&body.generation===p.navigationGeneration,'Stale debug session, lease or document',409)};
+    check();
+    if(method==='debugScreenshot'){
+      const binary=await p.page.screenshot({type:'png',fullPage:false});
+      check();ensure(binary.byteLength<=8*1024*1024,'Screenshot exceeds 8 MiB',413);
+      return {binary,mediaType:'image/png'};
+    }
+    ensure(grant.capabilities.includes('page-read'),'Debugging requires page-read',403);
+    const stream=DebugStream.attach(p.page,JSON.stringify([id,session,epoch,p.targetId]),current,()=>p.navigationGeneration,grant.origins);
+    if(method==='action'){
+      const receipt=await stream.action(body.stepId,()=>this.action(body,signal));
+      return {...receipt,stepId:body.stepId,pageId:p.pageId,targetId:p.targetId};
+    }
+    return {pageId:p.pageId,targetId:p.targetId,generation:p.navigationGeneration,...stream.read(body.afterSequence)};
   }
   async action(body:any,signal?:AbortSignal){
     const timeout=AbortSignal.timeout(15_000),combined=signal?AbortSignal.any([signal,timeout]):timeout;
@@ -505,7 +537,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     combined.addEventListener('abort',abort,{once:true});
     try{
       op=await this.operation(r,p,leaseEpoch);documentEpoch=op.documentEpoch;check();this.assertOperationOwner(r,p,leaseEpoch,body.generation);op.gate.setCommandGuard(check);
-      const commandId=randomUUID();await this.pageAudit(r,{type:'command',source:'api',pageId:p.pageId,data:{commandId,type:body.type,selector:body.selector,controller:r.controller}});check();
+      const commandId=randomUUID();await this.pageAudit(r,{type:'command',source:'api',pageId:p.pageId,data:{commandId,...(body.stepId?{debugStepId:body.stepId}:{}),type:body.type,selector:body.selector,controller:r.controller}});check();
       phase='preparation';
       const input=async()=>{
         const inputCheck=()=>{check();this.window.assertInputReady(p.view);};inputCheck();op!.gate.setCommandGuard(inputCheck);phase='input';

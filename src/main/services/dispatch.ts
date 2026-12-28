@@ -7,7 +7,7 @@ import path from 'node:path';
 import { loadWorkflow, resolveRegisteredFile } from '@/runner/fingerprint';
 import { inspectRunRecovery, recoverRun, recoverRunIndexes } from './run-recovery';
 import { dispatchProject, PROJECT_METHODS } from './project-dispatch';
-const READ=new Set(['state','projects','project','profiles','workflows','runs','run','pages','snapshot','checkpoints','summary','gaps','events','artifacts','artifact','artifactContent','handoffs','validations','validation','validationStartGrant','reviews','history','replay']);
+const READ=new Set(['debugEvents','debugScreenshot','state','projects','project','profiles','workflows','runs','run','pages','snapshot','checkpoints','summary','gaps','events','artifacts','artifact','artifactContent','handoffs','validations','validation','validationStartGrant','reviews','history','replay']);
 function originAllowed(grant:{origins:string[]},url:string){try{return grant.origins.includes(new URL(url).origin);}catch{return false;}}
 export function makeDispatch(studio:Studio){
   return async function dispatch(method:string,body:any={},source:'api'|'ui'='ui',context:{signal?:AbortSignal}={}):Promise<any>{
@@ -80,7 +80,7 @@ export function makeDispatch(studio:Studio){
       if(body.runId!==undefined)ensure(studio.active&&studio.active.id===body.runId,'Run is not active; use the current session route',409);
       else ensure(body.sessionId===session.sessionId,'Session identity is stale',409);
       if(['action','createPage'].includes(method)){ensure(body.leaseEpoch===session.leaseEpoch,'Stale control lease',409);ensure(session.controller==='agent','Human owns this browser',409);}
-      if(method!=='pages'){ensure(typeof body.pageId==='string'&&Number.isSafeInteger(body.generation)&&body.generation>=0,'pageId and navigation generation are required',409);const page=session.pages.find(page=>page.pageId===body.pageId);ensure(page&&page.generation===body.generation,'Unknown page or stale navigation generation',409);}
+      if(method!=='pages'){ensure(typeof body.pageId==='string'&&Number.isSafeInteger(body.generation)&&body.generation>=0,'pageId and navigation generation are required',409);const page=session.pages.find(page=>page.pageId===body.pageId);ensure(page&&(body.targetId===undefined||body.targetId===page.targetId)&&page.generation===body.generation,'Unknown page or stale navigation generation',409);}
     }
     if(source==='api'&&method==='checkpoint'){const r=studio.required();ensure(body.runId===r.id,'Run is not active',409);ensure(typeof body.pageId==='string'&&Number.isSafeInteger(body.generation)&&r.pages.get(body.pageId)?.navigationGeneration===body.generation,'Unknown page or stale navigation generation',409);}
     if(source==='api'&&['createProject','updateProject'].includes(method))ensure(!body.scriptDirectory,'Workflow directories are registered in the trusted client UI',403);
@@ -110,7 +110,8 @@ export function makeDispatch(studio:Studio){
       case 'registerWorkflow':{const p=studio.projects.find(p=>p.id===body.projectId);ensure(p?.scriptDirectory,'Register directory in the client UI first',409);ensure(!body.directory||body.directory===p.scriptDirectory,'Directory does not match registration',403);return (await loadWorkflow(p.scriptDirectory)).manifest;}
       case 'pages':return {items:studio.state().session?.pages??[]};
       case 'snapshot':return studio.snapshot(body);
-      case 'navigate':ensure(source==='ui','Direct navigation is available in the trusted client only; use actions with a page identity',403);return studio.navigate(body.url);case 'action':return studio.action(body,context.signal);
+      case 'navigate':ensure(source==='ui','Direct navigation is available in the trusted client only; use actions with a page identity',403);return studio.navigate(body.url);case 'action':return source==='api'&&body.stepId!==undefined?studio.debugPage('action',body,context.signal):studio.action(body,context.signal);
+      case 'debugEvents':case 'debugScreenshot':ensure(source==='api','API only',403);return studio.debugPage(method,body,context.signal);
       case 'createPage':return studio.createTaskPage(body,context.signal);
       case 'selectPage':return studio.selectPage(body.pageId);
       case 'navigateHistory':ensure(source==='ui','Session navigation requires the trusted UI',403);ensure(['back','forward','reload'].includes(body.direction),'Unknown navigation direction');return studio.navigateHistory(body.direction);
@@ -179,9 +180,10 @@ export function makeDispatch(studio:Studio){
         return result;
       },context.signal);
     }
-    if(source==='api'&&['snapshot','pages','action','createPage','checkpoint','startValidation','validate','selectPage','requestHuman','cancelHandoff','stopRunner','cancelJob'].includes(method)){
-      const capability=['snapshot','pages'].includes(method)?'page-read':['startValidation','validate'].includes(method)?'execute':method==='createPage'?'page-create':'page-act';
-      const scopedBody=capability==='page-read'?{
+    if(source==='api'&&method==='debugStop')return studio.debugStop(body);
+    if(source==='api'&&['debugEvents','debugScreenshot','snapshot','pages','action','createPage','checkpoint','startValidation','validate','selectPage','requestHuman','cancelHandoff','stopRunner','cancelJob'].includes(method)){
+      const capability=['debugEvents','debugScreenshot','snapshot','pages'].includes(method)?'page-read':['startValidation','validate'].includes(method)?'execute':method==='createPage'?'page-create':'page-act';
+      const scopedBody=capability==='page-read'&&!method.startsWith('debug')?{
         ...body,
         projectId:body.projectId===undefined?studio.state().session?.projectId:body.projectId,
         profileId:body.profileId===undefined?studio.state().session?.profileId:body.profileId,
