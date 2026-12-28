@@ -36,7 +36,7 @@ export interface WorkbenchMethods extends WorkbenchProjectMethods {
   uiPreferences: WorkbenchOperation<Partial<UiPreferences>, UiPreferences>;
   presentation: WorkbenchOperation<{ reason: 'overlay' | 'layout'; hidden: boolean }, Empty>;
   createProject: WorkbenchOperation<Operation & ProjectFields & { name: string }, Project>;
-  updateProject: WorkbenchOperation<Operation & ProjectInput & ProjectFields & { expectedRevision: number }, Project>;
+  updateProject: WorkbenchOperation<Operation & ProjectInput & ProjectFields & { expectedRevision: number; loginBinding?:import('@/shared/login-binding').LoginChoice|null }, Project>;
   createProfile: WorkbenchOperation<Operation & ProjectInput & ProfileFields & { name: string }, Profile>;
   updateProfile: WorkbenchOperation<Operation & ProjectInput & ProfileFields & { profileId: string; expectedRevision: number }, Profile>;
   manageProject: WorkbenchOperation<Operation & ProjectInput & { action: 'archive' | 'restore' | 'delete'; expectedRevision: number; confirmEmptyDelete?: boolean }, Project & { deleted?: boolean }>;

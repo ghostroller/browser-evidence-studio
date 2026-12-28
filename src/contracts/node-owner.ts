@@ -22,13 +22,13 @@ export interface NodeOwnerState {
   session:BrowserSessionStatus|null;
   active:null|{id:string;projectId:string;profileId:string;controller:string;leaseEpoch:number;capture:string;execution:string;locked:boolean;selectedPageId:string;checkpoint:unknown};
   runs:Array<{id:string;projectId?:string;profileId?:string;status?:string;kind?:string;capture?:string;execution?:string}>;
-  validations:Array<{id:string;runId:string;projectId:string;status:string;executionId?:string;validation?:unknown}>;
+  validations:Array<{id:string;runId:string;projectId:string;status:string;loginNotice?:string;executionId?:string;validation?:unknown}>;
   validationStarting:null|{validationId:string;validationRunId:string};
 }
 export interface NodeOwnerMethods {
   state:{input:Record<string,never>;output:NodeOwnerState};
   createProject:{input:{name:string;objective:string;scriptDirectory?:string;operationId:string};output:Project};
-  registerWorkflow:{input:{projectId:string;expectedRevision:number;scriptDirectory:string;operationId:string};output:Project};
+  registerWorkflow:{input:{projectId:string;expectedRevision:number;scriptDirectory:string;operationId:string;loginBinding?:import('@/shared/login-binding').LoginChoice|null};output:Project};
   createProfile:{input:{projectId:string;name:string;entryUrl:string;operationId:string};output:Profile};
   openEnvironment:{input:{projectId:string;profileId:string};output:BrowserSessionStatus};
   startRun:{input:{projectId:string;profileId:string;expectedSessionId:string|null;leaseEpoch?:number;url:string};output:unknown};

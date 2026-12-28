@@ -1,4 +1,5 @@
 import { archiveResult, isDailyResult } from './result-archive';
+import {checkTaskLogin} from './login-check';
 import { parentPort, workerData } from 'node:worker_threads';
 import { pathToFileURL } from 'node:url';
 import { assertWorkflowOutputBudget, createReporter, type HostMessage, type ReporterMethod, type WorkerInput, type WorkerMessage } from './context';
@@ -61,12 +62,16 @@ async function main(): Promise<void> {
     const module = await import(/* @vite-ignore */ pathToFileURL(options.entryPath).href);
     const entry = module[options.exportName];
     if (typeof entry !== 'function') throw new Error(`Workflow export ${options.exportName} is not a function`);
+    const account=await checkTaskLogin(options.loginBinding,page,module.checkLogin);
+    cancellation.signal.throwIfAborted();
     const returned = options.standalone
       ? options.exportName === 'run' ? await entry({ page, input: options.input }) : await entry(page, options.input)
       : await entry({ page, input: options.input, reporter, steps, selection: options.selection });
     cancellation.signal.throwIfAborted();
     if (steps?.pending()) throw new Error('Workflow returned with unawaited steps');
     if (pending.size) throw new Error('Workflow returned with unawaited reporter calls');
+    await checkTaskLogin(options.loginBinding,page,module.checkLogin,account);
+    cancellation.signal.throwIfAborted();
     const output = options.archive && options.standalone && isDailyResult(returned) ? archiveResult(options.archive, returned) : returned;
     cancellation.signal.throwIfAborted();
     assertWorkflowOutputBudget(output);

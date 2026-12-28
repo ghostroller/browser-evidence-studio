@@ -19,7 +19,7 @@ export function ownerState(studio:ChromiumStudio):NodeOwnerState {
   return {instanceId:studio.instanceId,backendKind:'node',runtimeProvider:'chromium',providerStatus:studio.providerStatus,capabilities:{...NODE_HOST_CAPABILITIES,...studio.executionPolicy},
     projects:state.projects,profiles:state.profiles,session:state.session,active:state.active?{id:state.active.id,projectId:state.active.projectId,profileId:state.active.profileId,controller:state.active.controller,leaseEpoch:state.active.leaseEpoch,capture:state.active.capture,execution:state.active.execution,locked:state.active.locked,selectedPageId:state.active.selectedPageId,checkpoint:state.active.checkpoint}:null,
     runs:state.runs.map(({id,projectId,profileId,status,kind,capture,execution})=>({id,projectId,profileId,status,kind,capture,execution})),
-    validations:state.validations.map(({id,runId,projectId,status,executionId,validation})=>({id,runId,projectId,status,executionId,validation})),validationStarting:state.validationStarting};
+    validations:state.validations.map(({id,runId,projectId,status,executionId,validation,loginNotice})=>({id,runId,projectId,status,executionId,validation,loginNotice})),validationStarting:state.validationStarting};
 }
 export class NodeOwnerServer {
   private server?:Server;private host='';private sockets=new Set<Socket>();private pending=0;private disposed=false;
@@ -77,7 +77,7 @@ export class NodeOwnerServer {
     switch(method){
       case 'state':case 'revokeWorkbench':case 'revokeOwner':case 'shutdown':keys([]);break;
       case 'createProject':keys(['name','objective','operationId'],['scriptDirectory']);textField(b.name,200,true);textField(b.objective,4000);identifier(b.operationId);if(b.scriptDirectory!==undefined)textField(b.scriptDirectory,4096,true);break;
-      case 'registerWorkflow':keys(['projectId','expectedRevision','scriptDirectory','operationId']);project();revision(b.expectedRevision);textField(b.scriptDirectory,4096,true);identifier(b.operationId);break;
+      case 'registerWorkflow':keys(['projectId','expectedRevision','scriptDirectory','operationId'],['loginBinding']);if(b.loginBinding!==undefined&&b.loginBinding!==null){const choice=record(b.loginBinding);exactKeys(choice,['profileId','entry'],['account']);identifier(choice.profileId);textField(choice.entry,2048,true);if(choice.account!==undefined)textField(choice.account,128,true);}project();revision(b.expectedRevision);textField(b.scriptDirectory,4096,true);identifier(b.operationId);break;
       case 'createProfile':keys(['projectId','name','entryUrl','operationId']);project();textField(b.name,120,true);textField(b.entryUrl,2048,true);identifier(b.operationId);break;
       case 'openEnvironment':keys(['projectId','profileId']);project();identifier(b.profileId);break;
       case 'startRun':keys(['projectId','profileId','expectedSessionId','url'],['leaseEpoch']);project();identifier(b.profileId);if(b.expectedSessionId!==null)identifier(b.expectedSessionId);if(b.leaseEpoch!==undefined)revision(b.leaseEpoch);textField(b.url,2048,true);break;

@@ -158,6 +158,49 @@ export async function runProductJourney(studio:Studio,reopen=false){
     await wait(()=>read<boolean>("!!document.querySelector('#logged-in')",studio.current().view.webContents),Boolean,'logged in');
     await click('检查登录状态');assert.equal(studio.profiles[0].loginStatus,'verified');await click('保留环境');await click('关闭浏览器会话');await click('打开环境');
     await wait(()=>read<boolean>("!!document.querySelector('#logged-in')",studio.current().view.webContents),Boolean,'persistent login');await click('检查登录状态');assert.equal(studio.runs.length,0);
+    if(process.env.BES_TEST_PHASE==='product-login'){
+      const script=path.join(studio.root,'bound-script');
+      const original=studio.profiles[0].storageRef;
+      await mkdir(script);
+      await writeFile(path.join(script,'collect.mjs'),await readFile('test/fixtures/daily-collect.txt','utf8')+
+        '\nexport async function checkLogin(page){return page.evaluate(()=>{const id=document.querySelector("#logged-in")?.textContent;return id?{status:"verified",account:id}:{status:"expired"}})}');
+      await click('实现与结果');await fill('脚本目录',script);await click('登记脚本目录');
+      await clickExpression("document.querySelectorAll('summary')&&[...document.querySelectorAll('summary')].find(el=>el.textContent.startsWith('脚本登录绑定'))");
+      const bind=async(account:string)=>{
+        await fill('业务入口',site.url+'/orders');
+        await fill('账号提示（可选，稳定标识，勿填密码或令牌）',account);
+        await click('绑定所选环境');
+        await wait(async()=>studio.projects[0].loginBinding?.account,v=>v===account,'binding persisted');
+      };
+      const run=async(expected:string)=>{
+        const parent=studio.current().pageId,before=studio.state().validations.length;
+        await fill('采集年度','2025');await click('运行脚本');
+        await wait(async()=>studio.state().validations.length,n=>n===before+1,'bound launch');
+        const row=await wait(async()=>studio.state().validations[0],v=>['failed','completed'].includes(v.status),'bound terminal');
+        assert.notEqual(studio.current().pageId,parent);
+        if(expected){
+          assert.equal(row.status,'failed');assert.equal(row.daily,undefined);
+          assert.ok(row.loginNotice?.includes(expected),row.loginNotice??row.error);
+          await wait(()=>read<string>('document.body.innerText'),s=>s.includes(expected),'visible login failure');
+        }else{
+          assert.equal(row.status,'completed');assert.equal(row.daily?.images,1);
+          assert.equal((await studio.validation(row.id)).result?.parameters?.input.year,2025);
+        }
+        await click('结束并封存');await wait(async()=>studio.active,v=>!v,'bound seal');await click('实现与结果');
+      };
+      await bind('合成账户二已登录');await run('账号不符');
+      await bind('合成账户一已登录');
+      await clickExpression("[...document.querySelectorAll('button')].find(el=>el.textContent==='模拟登录过期')",studio.current().view.webContents);
+      await wait(()=>read<boolean>("!!document.querySelector('form')",studio.current().view.webContents),Boolean,'expired login');
+      await run('登录已过期');
+      await clickExpression("[...document.querySelectorAll('button')].find(el=>el.textContent==='登录合成账户一')",studio.current().view.webContents);
+      await wait(()=>read<boolean>("!!document.querySelector('#logged-in')",studio.current().view.webContents),Boolean,'recovered login');
+      await run('');
+      assert.equal(studio.profiles[0].storageRef,original);
+      await click('解除绑定并取消运行时登录核对');
+      await wait(async()=>studio.projects[0].loginBinding,v=>!v,'unbound');
+      report.passed=true;return report;
+    }
     if(numeric){
       const storageRef=studio.profiles[0].storageRef;
       await clickExpression("[...document.querySelectorAll('button')].find(el=>el.textContent==='模拟登录过期')",studio.current().view.webContents);
