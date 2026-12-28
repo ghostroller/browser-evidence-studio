@@ -9,19 +9,22 @@ const credential = /password|passwd|passphrase|token|secret|authorization|cookie
  * scripts or fetch referenced URLs. */
 export function redactHtml(html: string): { text: string; redacted: boolean } {
   const document = parse(html); let redacted = false;
-  function visit(node: DefaultTreeAdapterTypes.Node, maskText = false): void {
+  function visit(node: DefaultTreeAdapterTypes.Node, maskText = false, choice = false): void {
     if ('tagName' in node) {
       // Inline scripts can contain page state or credentials that are unrelated
       // to the visible DOM. They are not a safe checkpoint representation.
       if (node.tagName === 'script') { node.attrs = []; node.childNodes = []; redacted = true; return; }
       const classValue = node.attrs.find(attr => attr.name === 'class')?.value ?? '';
       maskText ||= /(?:^|\s)rr-mask(?:\s|$)/.test(classValue) || node.tagName === 'textarea';
+      // Without a value attribute an option's text is itself the submitted value.
+      choice ||= /^(select|option|optgroup)$/.test(node.tagName);
       if (/(?:^|\s)rr-block(?:\s|$)/.test(classValue)) { node.attrs = [{ name: 'class', value: 'rr-block' }]; node.childNodes = []; redacted = true; return; }
       for (const attr of node.attrs) if (maskText && attr.name !== 'class' || attr.name === 'srcdoc' || credential.test(attr.name) || credentialUrl(attr.value) || attr.name === 'value' && /^(input|textarea|select|option)$/.test(node.tagName)) { attr.value = '[redacted]'; redacted = true; }
-      if ('content' in node) visit(node.content, maskText);
+      if (choice) for (const attr of node.attrs) if (/^(value|label|title|aria-label|aria-valuetext)$/i.test(attr.name)) { attr.value = '[redacted]'; redacted = true; }
+      if ('content' in node) visit(node.content, maskText, choice);
     }
-    if (node.nodeName === '#text' && 'value' in node) { const safe = maskText ? '[redacted]' : redactUrlText(node.value); redacted ||= safe !== node.value; node.value = safe; }
-    if ('childNodes' in node) for (const child of node.childNodes) visit(child, maskText);
+    if (node.nodeName === '#text' && 'value' in node) { const safe = maskText || choice ? '[redacted]' : redactUrlText(node.value); redacted ||= safe !== node.value; node.value = safe; }
+    if ('childNodes' in node) for (const child of node.childNodes) visit(child, maskText, choice);
   }
   visit(document); return { text: redacted ? serialize(document) : html, redacted };
 }
@@ -32,7 +35,7 @@ export function snapshotElements(doc: Document = document) {
   const selected = Array.from(doc.querySelectorAll('a,button,input,select,[role],h1,h2')).slice(0, 80);
   return selected.flatMap((el, ref) => {
     if (el.closest('.rr-block')) return [];
-    const privateContent = Boolean(el.closest('.rr-mask') || el.querySelector('.rr-mask,.rr-block,input,textarea,select,option'));
+    const privateContent = Boolean(el.closest('.rr-mask,select,option,optgroup') || el.querySelector('.rr-mask,.rr-block,input,textarea,select,option,optgroup'));
     const form = /^(input|textarea|select|option)$/i.test(el.localName);
     const safe = (value: string | null | undefined) => {
       if (value == null) return null;

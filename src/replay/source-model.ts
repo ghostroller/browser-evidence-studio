@@ -88,7 +88,9 @@ export class SourceModel {
     const { tagName, namespaceURI, documentUrl, baseURI, attributes, properties } = metadata;
     return { ref, tagName, namespaceURI, documentUrl, baseURI, attributes, properties,
       presentation: metadata.presentation ?? { status: 'missing', reason: 'no-source-presentation-observation' },
-      text: { status: 'present', value: this.text(node) }, metadataComplete: this.metadataComplete && metadata.metadataComplete };
+      text: /^(select|option|optgroup)$/i.test(tagName)
+        ? { status: 'redacted', reason: 'capture-privacy-policy' }
+        : { status: 'present', value: this.text(node) }, metadataComplete: this.metadataComplete && metadata.metadataComplete };
   }
   attribute(node: SourceTreeNode, name: string): SourceValue<string> {
     return node.metadata&&Object.hasOwn(node.metadata.attributes,name)?node.metadata.attributes[name]:(node.metadata?.metadataComplete ? { status: 'absent' } : { status: 'missing', reason: 'source-metadata-gap' });

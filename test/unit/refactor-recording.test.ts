@@ -49,6 +49,43 @@ function target(records: RecordingEnvelope[], key = 'a'): HistoricalElementRef {
   return { kind: 'dom-node', position: last.position, nodeId: node.id, frameId: node.metadata!.frameId, mirrorScopeId: node.metadata!.mirrorScopeId };
 }
 describe('format-2 production recorder and bounded archive', () => {
+  it('masks option text, labels and values in HTML and initial and incremental source records', async () => {
+    const html = '<main><p title="visible-title">visible-heading</p><select><optgroup label="private-group"><option selected label="private-label" aria-label="private-aria" title="private-title" aria-valuetext="private-aria-value">private-implicit</option><option value="private-explicit">private-display</option></optgroup></select></main>';
+    const checkpoint = redactHtml(html);
+    expect(checkpoint.redacted).toBe(true);
+    expect(checkpoint.text).toContain('visible-heading');
+    expect(checkpoint.text).toContain('visible-title');
+    expect(checkpoint.text).not.toContain('private-');
+    const implicit = responsePrivacy(Buffer.from('<select><option>private-only</option></select>'), 'text/html');
+    expect(implicit.redacted).toBe(true);
+    expect(implicit.data?.toString()).not.toContain('private-only');
+    const { dom, records } = await source(html);
+    const select = dom.window.document.querySelector('select')!;
+    const original = records.length;
+    expect(JSON.stringify(records)).toContain('visible-heading');
+    expect(JSON.stringify(records)).toContain('visible-title');
+    const model = new SourceModel(records.slice(records.findIndex(record => record.event.type === 2)));
+    expect(model.node(target(records, 'option')).text.status).toBe('redacted');
+    expect(model.node(target(records, 'p')).text).toEqual({status:'present',value:'visible-heading'});
+    expect(JSON.stringify(records)).not.toContain('private-');
+    const option = select.options[0];
+    option.firstChild!.textContent = 'private-mutation';
+    option.label = 'private-changed-label';
+    option.setAttribute('aria-label', 'private-changed-aria');
+    option.title = 'private-changed-title';
+    option.value = 'private-changed-value';
+    select.append(new dom.window.Option('private-added', 'private-added-value'));
+    dom.window.document.querySelector('p')!.textContent = 'visible-after';
+    await new Promise<void>(resolve => dom.window.setTimeout(resolve, 0));
+    select.selectedIndex = 2;
+    select.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    await new Promise<void>(resolve => dom.window.setTimeout(resolve, 0));
+    const updates = JSON.stringify(records.slice(original));
+    expect(updates).toContain('visible-after');
+    expect(updates).toContain('[redacted]');
+    expect(updates).not.toContain('private-');
+    expect(option.textContent).toBe('private-mutation');
+  });
   it('maps exact source frame roots and rewrites URLs within their recorded frame scope',async()=>{
     const {dom,records}=await source('<iframe></iframe>');
     const frame=dom.window.document.querySelector('iframe')!;frame.contentDocument!.body.innerHTML='<img src="/frame-image.png">';

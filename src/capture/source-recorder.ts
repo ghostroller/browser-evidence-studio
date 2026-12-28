@@ -44,7 +44,9 @@ export function installSourceRecorder(config: RecorderConfiguration, urlPrivacy:
   function privateUrl(value: string): boolean {
     return urlPrivacy(value, document.baseURI);
   }
+  const choiceAttribute = /^(value|label|title|aria-label|aria-valuetext)$/i;
   function privateAttribute(name: string, value: string, element: Element): boolean {
+    if (choiceAttribute.test(name) && element.closest('select,option,optgroup')) return true;
     // rrweb's _cssText is CSS source, not a relative URL. A selector beginning
     // with # must not inherit a credential query from document.baseURI. Keep
     // the conservative redaction for stylesheets containing any URL token.
@@ -93,15 +95,25 @@ export function installSourceRecorder(config: RecorderConfiguration, urlPrivacy:
     if (nextBytes > 8 * 1024 * 1024) { metadataComplete = false; return; }
     pending.set(nodeId, metadata); pendingBytes = nextBytes;
   };
-  function redactTree(node: serializedNodeWithId): void {
+  function insideChoice(id: number): boolean {
+    const node = w.rrweb.record.mirror.getNode(id);
+    const element = node?.nodeType === 1 ? node as Element : node?.parentElement;
+    return !!element?.closest('select,option,optgroup');
+  }
+  function redactTree(node: serializedNodeWithId, choice = false): void {
     if (node.type === 2) {
+      choice ||= /^(select|option|optgroup)$/i.test(node.tagName);
       const element = w.rrweb.record.mirror.getNode(node.id) as Element | null;
       for (const [name, value] of Object.entries(node.attributes)) {
-        if (typeof value === 'string' && (element?.nodeType === 1 ? privateAttribute(name, value, element) : credential.test(name) || privateUrl(value))) node.attributes[name] = '[redacted]';
+        if (choice && choiceAttribute.test(name)) node.attributes[name] = '[redacted]';
+        else if (typeof value === 'string' && (element?.nodeType === 1 ? privateAttribute(name, value, element) : credential.test(name) || privateUrl(value))) node.attributes[name] = '[redacted]';
       }
     }
-    if ('textContent' in node && privateUrl(node.textContent)) node.textContent = '[redacted credential URL]';
-    if ('childNodes' in node) node.childNodes.forEach(redactTree);
+    if ('textContent' in node) {
+      if (choice) node.textContent = '[redacted]';
+      else if (privateUrl(node.textContent)) node.textContent = '[redacted credential URL]';
+    }
+    if ('childNodes' in node) for (const child of node.childNodes) redactTree(child, choice);
   }
   const stop = w.rrweb.record({
     maskAllInputs: true, recordCanvas: false, collectFonts: false, inlineStylesheet: false,
@@ -112,12 +124,15 @@ export function installSourceRecorder(config: RecorderConfiguration, urlPrivacy:
       if (event.type === 4 && privateUrl(event.data.href)) event.data.href = '[redacted]';
       if (event.type === 2) redactTree(event.data.node);
       if (event.type === 3 && event.data.source === 0) {
-        event.data.adds.forEach(entry => redactTree(entry.node));
-        for (const change of event.data.texts) if (typeof change.value === 'string' && privateUrl(change.value)) change.value = '[redacted credential URL]';
+        event.data.adds.forEach(entry => redactTree(entry.node, insideChoice(entry.parentId)));
+        for (const change of event.data.texts) {
+          if (insideChoice(change.id)) change.value = '[redacted]';
+          else if (typeof change.value === 'string' && privateUrl(change.value)) change.value = '[redacted credential URL]';
+        }
         for (const change of event.data.attributes) {
           const node = w.rrweb.record.mirror.getNode(change.id) as Element | null;
           for (const [name, value] of Object.entries(change.attributes)) {
-            if (typeof value === 'string' && (credential.test(name) || node?.nodeType === 1 && privateAttribute(name, value, node))) change.attributes[name] = '[redacted]';
+            if (typeof value === 'string' && (credential.test(name) || node?.nodeType === 1 && privateAttribute(name, value, node) || !node && choiceAttribute.test(name))) change.attributes[name] = '[redacted]';
           }
         }
       }
@@ -166,7 +181,7 @@ export function installSourceRecorder(config: RecorderConfiguration, urlPrivacy:
   w.__besRecorderReady = true;
   function observation(el: Element): SourceValue<Omit<SourcePresentation, 'sampledAt'>> {
     // Do not read innerText for an entire private subtree and redact afterward.
-    if (masked(el) || /^(input|textarea|select|option)$/i.test(el.localName) || el.querySelector('.rr-mask,.rr-block,input,textarea,select,option')) return { status: 'redacted', reason: 'capture-privacy-policy' };
+    if (masked(el) || el.closest('select,option,optgroup') || /^(input|textarea)$/i.test(el.localName) || el.querySelector('.rr-mask,.rr-block,input,textarea,select,option,optgroup')) return { status: 'redacted', reason: 'capture-privacy-policy' };
     const view = el.ownerDocument.defaultView;
     if (!view) return { status: 'unsupported', reason: 'source-innerText-unavailable' };
     const text = (el as HTMLElement).innerText;
