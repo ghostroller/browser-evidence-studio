@@ -17,6 +17,27 @@ const publishedFile='resource-url-index-published.json';
 
 export const RESOURCE_MAX_BYTES = 8 * 1024 * 1024;
 export const RESOURCE_TOTAL_BYTES = 256 * 1024 * 1024;
+const RESOURCE_METADATA_BYTES = 32 * 1024;
+const URL_LIMIT = 16384;
+
+// Older captures stored inline image bytes both in the URL and in the blob.
+// Only accept that bounded representation when it proves the same bytes.
+function validStoredUrl(reference: ArchivedResource): boolean {
+  if (reference.originalUrl.status !== 'present') return true;
+  const url = reference.originalUrl.value;
+  if (typeof url !== 'string') return false;
+  if (url.length <= URL_LIMIT) return true;
+  if (url.length > RESOURCE_METADATA_BYTES || !reference.blobHash ||
+      !['captured', 'late-fetched'].includes(reference.status) ||
+      !/^image\//i.test(reference.mediaType) || !isArchivableResource(reference.mediaType)) return false;
+  const prefix = 'data:' + reference.mediaType + ';base64,';
+  if (url.slice(0, prefix.length).toLowerCase() !== prefix.toLowerCase()) return false;
+  const encoded = url.slice(prefix.length);
+  const decoded = Buffer.from(encoded, 'base64');
+  return decoded.length === reference.bytes && decoded.toString('base64') === encoded &&
+    hashBytes(decoded) === reference.blobHash;
+}
+
 export function privateResourceUrl(value: string): boolean {
   try { new URL(value); return credentialUrl(value); }
   catch { return true; }
@@ -85,10 +106,25 @@ export class ResourceCapture {
       if ((status === 'captured' || status === 'late-fetched') && !data) throw new EvidenceError('RESOURCE_BYTES_MISSING', 'Captured resources require their observed bytes');
       const originalUrl: SourceValue<string> = privateUrl ? { status: 'redacted', reason: reason! } : { status: 'present', value: input.url };
       const captured = status === 'captured' || status === 'late-fetched';
-      const reference: ArchivedResource = { id: randomUUID(), position: { ...input.position }, frameId: input.frameId, ...(input.requestId ? { requestId: input.requestId } : {}), ...(input.availableObservedAt ? { availableObservedAt: input.availableObservedAt } : {}), ...(input.requestStartedAt ? { requestStartedAt: input.requestStartedAt } : {}), originalUrl,
+      let reference: ArchivedResource = { id: randomUUID(), position: { ...input.position }, frameId: input.frameId, ...(input.requestId ? { requestId: input.requestId } : {}), ...(input.availableObservedAt ? { availableObservedAt: input.availableObservedAt } : {}), ...(input.requestStartedAt ? { requestStartedAt: input.requestStartedAt } : {}), originalUrl,
         mediaType: input.mediaType, status, ...(reason ? { reason } : {}), ...(captured ? { blobHash: hashBytes(data!) } : {}), capturedAt: new Date().toISOString(), bytes: captured ? data!.length : 0,
         source: { ...input.source, ...(privateRequestUrl ? { requestUrl: '[redacted]' } : {}), ...(input.source?.redirectUrl && privateResourceUrl(input.source.redirectUrl) ? { redirectUrl: '[redacted]' } : {}), byteRepresentation: input.source?.textSource==='renderer-stylesheet'?'renderer-stylesheet-utf8':'decoded-response' } };
-      if (captured) {
+      // Use the exact on-disk encoding of atomicJson, including its final newline.
+      const fits = () => Buffer.byteLength(JSON.stringify(reference, null, 2)) + 1 <= RESOURCE_METADATA_BYTES;
+      if (!fits() || !validStoredUrl(reference)) {
+        const issue = fits() ? 'resource-url-budget' : 'resource-metadata-budget';
+        reference = {
+          id: reference.id, position: reference.position, frameId: input.frameId,
+          capturedAt: reference.capturedAt, bytes: 0, mediaType: 'application/octet-stream',
+          status: status === 'redacted' ? 'redacted' : 'missing', reason: issue,
+          originalUrl: privateUrl ? originalUrl : { status: 'missing', reason: issue },
+          source: { byteRepresentation: 'decoded-response' },
+        };
+        if (!fits()) throw new EvidenceError('RESOURCE_METADATA_BUDGET', 'Resource identity exceeds metadata budget', 413);
+        await this.store.appendEvent({ type: 'capture.gap', source: 'resource-archive',
+          pageId: input.position.pageId, data: { reason: issue, resourceId: reference.id } });
+      }
+      if (reference.blobHash) {
         const directory = await ensureLocalDirectory(this.dataRoot, 'blobs');
         const filename = path.join(directory, reference.blobHash!);
         if (!await exists(filename)) await atomicFile(filename, data!);
@@ -174,10 +210,16 @@ export class ResourceArchive {
   }
   async reference(id: string): Promise<ArchivedResource> {
     const file = await safeFile(this.runDir, `resources/${checkedId(id)}.json`);
-    if ((await fs.stat(file)).size > 32 * 1024) throw new EvidenceError('RESOURCE_METADATA_BUDGET', 'Resource metadata exceeds budget');
-    const reference = JSON.parse(await fs.readFile(file, 'utf8')) as ArchivedResource;
-    parseReplayPosition(reference.position);
-    if (reference.id !== id || typeof reference.frameId!=='string'||!reference.frameId||reference.frameId.length>512||!Number.isSafeInteger(reference.bytes)||reference.bytes<0||reference.bytes>RESOURCE_MAX_BYTES||typeof reference.mediaType!=='string'||reference.mediaType.length>200||!/^[\w.+-]+\/[\w.+-]+(?:;[^\r\n]*)?$/.test(reference.mediaType)||!['captured','late-fetched','missing','redacted','unsupported','failed'].includes(reference.status)||!reference.originalUrl||!['present','redacted','absent','missing','unsupported'].includes(reference.originalUrl.status)||reference.originalUrl.status==='present'&&(typeof reference.originalUrl.value!=='string'||reference.originalUrl.value.length>16384)||reference.blobHash && !/^[a-f0-9]{64}$/.test(reference.blobHash)||(reference.status==='captured'||reference.status==='late-fetched')&&!reference.blobHash||[reference.availableObservedAt,reference.requestStartedAt].some(value=>value!==undefined&&(!Number.isFinite(Date.parse(value))||typeof value!=='string'))) throw new EvidenceError('INVALID_RESOURCE', 'Malformed resource reference');
+    if ((await fs.stat(file)).size > RESOURCE_METADATA_BYTES) throw new EvidenceError('RESOURCE_METADATA_BUDGET', 'Resource metadata exceeds budget');
+    const raw = await fs.readFile(file, 'utf8');
+    let reference: ArchivedResource;
+    try {
+      reference = JSON.parse(raw) as ArchivedResource;
+      parseReplayPosition(reference.position);
+    } catch {
+      throw new EvidenceError('INVALID_RESOURCE', 'Malformed resource metadata or position');
+    }
+    if (reference.id !== id || typeof reference.frameId!=='string'||!reference.frameId||reference.frameId.length>512||!Number.isSafeInteger(reference.bytes)||reference.bytes<0||reference.bytes>RESOURCE_MAX_BYTES||typeof reference.mediaType!=='string'||reference.mediaType.length>200||!/^[\w.+-]+\/[\w.+-]+(?:;[^\r\n]*)?$/.test(reference.mediaType)||!['captured','late-fetched','missing','redacted','unsupported','failed'].includes(reference.status)||!reference.originalUrl||!['present','redacted','absent','missing','unsupported'].includes(reference.originalUrl.status)||!validStoredUrl(reference)||reference.blobHash && !/^[a-f0-9]{64}$/.test(reference.blobHash)||(reference.status==='captured'||reference.status==='late-fetched')&&!reference.blobHash||[reference.availableObservedAt,reference.requestStartedAt].some(value=>value!==undefined&&(!Number.isFinite(Date.parse(value))||typeof value!=='string'))) throw new EvidenceError('INVALID_RESOURCE', 'Malformed resource reference');
     return reference;
   }
   async read(id: string): Promise<{ reference: ArchivedResource; bytes: Buffer }> {

@@ -48,8 +48,8 @@ export function ManagedBrowserToolbar({session,call,refresh,disabled=false,onSav
   if(!session)return null;
   return <section data-browser-toolbar aria-label="实时浏览器工具栏" className="flex shrink-0 flex-col gap-2 border-b p-2 text-sm">
     <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="浏览器标签">
-      {session.pages.map(tab=><div key={tab.pageId} className="flex max-w-64 items-center rounded border">
-        <Button role="tab" aria-selected={tab.pageId===session.selectedPageId} variant={tab.pageId===session.selectedPageId?'secondary':'ghost'} size="sm" disabled={!canUse} onClick={()=>void command('select',{},tab)} className="min-w-0 truncate" title={tab.url}>{tab.loading?'加载中 · ':tab.loadError?'错误 · ':''}{tab.title||'新标签'}</Button>
+      {session.pages.map(tab=><div key={tab.pageId} className="flex min-w-0 max-w-[min(16rem,100%)] items-center rounded border">
+        <Button role="tab" aria-selected={tab.pageId===session.selectedPageId} variant={tab.pageId===session.selectedPageId?'secondary':'ghost'} size="sm" disabled={!canUse} onClick={()=>void command('select',{},tab)} className="min-w-0 shrink overflow-hidden" title={[tab.title,tab.url].filter(Boolean).join('\n')}><span className="block min-w-0 truncate">{tab.loading?'加载中 · ':tab.loadError?'错误 · ':''}{tab.title||'新标签'}</span></Button>
         <IconButton icon={X} label={`关闭标签 ${tab.title||'新标签'}`} disabled={!canUse} onClick={()=>void command('close',{},tab)}/>
       </div>)}
       <Button size="sm" variant="outline" disabled={!canUse} onClick={()=>void command('new')}>新标签</Button>

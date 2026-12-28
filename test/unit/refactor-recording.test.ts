@@ -503,3 +503,53 @@ describe('format-2 production recorder and bounded archive', () => {
     expect((await archive.list(2)).nextCursor).toBeDefined();
   });
 });
+
+describe('resource metadata compatibility at seal and history boundaries', () => {
+  const position: ReplayPosition = { recordingId:'recording',pageId:'page',documentId:'doc',streamEpoch:'epoch',sourceTimeMs:1,eventSeq:1 };
+  const data = Buffer.alloc(20000, 42);
+  const url = 'data:image/png;base64,' + data.toString('base64');
+  const input = { position, frameId:'top', mediaType:'image/png', data, url };
+
+  it('reads a long inline image after an interrupted run, seals and verifies it without editing its original', async () => {
+    const evidence = await store();
+    const ref = await new ResourceCapture(evidence).capture(input);
+    const file = path.join(evidence.runDir,'resources',ref.id+'.json');
+    const before = await fs.readFile(file);
+    await evidence.updateManifest({ status:'interrupted' });
+    await evidence.close();
+    const reopened = await EvidenceStore.open(evidence.runDir);
+    stores.push(reopened);
+    const archive = new ResourceArchive(reopened.runDir);
+    expect((await archive.read(ref.id)).bytes.equals(data)).toBe(true);
+    expect((await reopened.seal()).status).toBe('sealed');
+    await reopened.close();
+    const verified = await EvidenceStore.open(evidence.runDir);
+    stores.push(verified);
+    expect(verified.manifest.status).toBe('sealed');
+    expect((await fs.readFile(file)).equals(before)).toBe(true);
+  });
+
+  it('records over-budget metadata as a gap without blocking subsequent evidence', async () => {
+    const evidence = await store(), capture = new ResourceCapture(evidence);
+    const large = Buffer.alloc(30000, 1);
+    const ref = await capture.capture({...input,data:large,url:'data:image/png;base64,'+large.toString('base64')});
+    expect(ref.status).toBe('missing');
+    expect(ref.blobHash).toBeUndefined();
+    expect(ref.originalUrl.status).toBe('missing');
+    await evidence.appendEvent({type:'action',source:'test',data:{kind:'click'}});
+    expect((await evidence.seal()).status).toBe('sealed');
+    const history = await new EvidenceReader(evidence.runDir).events({types:['action','capture.gap']});
+    expect(history.items).toMatchObject([{type:'capture.gap'},{type:'action'}]);
+  });
+
+  it.each(['external','mismatched','broken'] as const)('rejects %s long references and retains interrupted history', async kind => {
+    const evidence = await store();
+    const ref = await new ResourceCapture(evidence).capture(input);
+    const value = kind==='external' ? 'https://source.invalid/'+ 'x'.repeat(20000) : kind==='mismatched' ? url.replace('Kioq','AAAA') : url.slice(0,-1)+'!';
+    const file = path.join(evidence.runDir,'resources',ref.id+'.json');
+    await fs.writeFile(file, JSON.stringify({...ref,originalUrl:{status:'present',value}}));
+    await expect(new ResourceArchive(evidence.runDir).reference(ref.id)).rejects.toMatchObject({code:'INVALID_RESOURCE'});
+    await expect(evidence.seal()).rejects.toMatchObject({code:'INTEGRITY_FAILED'});
+    expect(evidence.manifest.status).toBe('interrupted');
+  });
+});

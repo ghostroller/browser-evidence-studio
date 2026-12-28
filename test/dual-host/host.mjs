@@ -5,7 +5,7 @@ import {createRequire} from 'node:module';
 import {randomUUID} from 'node:crypto';
 import {verifyOwnedLaunch} from './launch-identity.mjs';
 import {repo} from './source-manifest.mjs';
-import {until,click,fill,select,disclose,hasText,delay} from './ui.mjs';
+import {until,click,hit,fill,select,disclose,hasText,delay} from './ui.mjs';
 import {launchWithRedactedConsole} from './launch-capture.mjs';
 import {ownedProcessTree,assertNoElectronDependency,chromiumRootIn,isAlive} from './process-evidence.mjs';
 import {recordingFacts,fileTreeHashes} from './source-evidence.mjs';
@@ -85,12 +85,52 @@ async function connectNodeTarget(c){
   c.live=await until(async()=>{for(const page of await c.runtimeBrowser.pages()){const session=await page.createCDPSession();const{targetInfo}=await session.send('Target.getTargetInfo');await session.detach();if(targetInfo.targetId===registered.targetId)return page}},Boolean,'registered Chromium target');
 }
 
+async function checkLongTab(c,fixture){
+  const {ui}=c;
+  await c.live.goto(fixture.url+'/long-title');
+  const title=await c.live.title();
+  const selector='[data-browser-toolbar] [role="tablist"]';
+  await ui.waitForFunction((selector,title)=>document.querySelector(selector+' [role="tab"]')?.textContent===title,{},selector,title);
+  const layout=async()=>ui.evaluate((selector,title)=>{
+    const row=document.querySelector(selector);
+    const tab=row.querySelector('[role="tab"]'), text=tab.querySelector('span');
+    const buttons=[...row.querySelectorAll('button')].filter(b=>!b.disabled);
+    const rects=buttons.map(b=>b.getBoundingClientRect());
+    const visible=buttons.every((b,i)=>{
+      const r=rects[i], hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+      return r.width>0&&r.height>0&&b.contains(hit)&&r.left>=0&&r.right<=innerWidth&&
+        rects.every((p,j)=>i===j||Math.min(p.right,r.right)-Math.max(p.left,r.left)<0.001||Math.min(p.bottom,r.bottom)-Math.max(p.top,r.top)<0.001);
+    });
+    return {bounds:rects.map(r=>[r.left,r.top,r.right,r.bottom,document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.tagName]),viewport:innerWidth,width:row.clientWidth,tabs:row.querySelectorAll('[role="tab"]').length,visible,
+      clipped:!!text&&text.clientWidth>0&&text.scrollWidth>text.clientWidth&&getComputedStyle(text).textOverflow==='ellipsis'&&
+      getComputedStyle(text).overflow==='hidden'&&tab.title.includes(title)};
+  },selector,title);
+  const normal=await layout();
+  assert(normal.visible&&normal.clipped,JSON.stringify(normal));
+  await click(ui,'新标签');
+  await ui.waitForFunction(s=>document.querySelectorAll(s+' [role="tab"]').length===2,{},selector);
+  const probe=await ui.createCDPSession();
+  try{
+    await probe.send('Emulation.setDeviceMetricsOverride',{width:850,height:800,deviceScaleFactor:1,mobile:false});
+    await ui.waitForFunction((s,w)=>document.querySelector(s).clientWidth<w,{},selector,normal.width);
+    const narrow=await layout();
+    assert(narrow.tabs===2&&narrow.visible&&narrow.clipped,JSON.stringify(narrow));
+    c.report.tabLayout={normal,narrow};
+    await hit(ui,await ui.$(selector+' [role="tab"][aria-selected="true"] + button'));
+    await ui.waitForFunction(s=>document.querySelectorAll(s+' [role="tab"]').length===1,{},selector);
+  }finally{
+    await probe.send('Emulation.clearDeviceMetricsOverride');
+    await probe.detach();
+  }
+}
+
 export async function recordFixture(c,fixture){
   const{ui,report}=c;c.fixture=fixture;c.sourceUrl=fixture.url;report.fixture={url:fixture.url,label:fixture.label};
   if(c.host==='electron'){
     await click(ui,'新建项目');await fill(ui,'项目名称','B4 同输入双宿主验收');await fill(ui,'目录简介','精确历史金额与运行时采样分离');await click(ui,'创建项目');
     await click(ui,'添加环境');await fill(ui,'环境名称','B4 无账号合成来源');await fill(ui,'登录入口',fixture.url);await click(ui,'创建登录环境');await click(ui,'打开环境');
     c.live=await c.eb.waitForTarget(t=>t.url().startsWith(fixture.url)).then(t=>t.page());await c.live.waitForSelector('#amount');
+    await checkLongTab(c,fixture);
     const address=async suffix=>ui.waitForFunction(expected=>document.querySelector('[aria-label="网页地址"]')?.value===expected,{},fixture.url+suffix);
     await ui.focus('[aria-label="网页地址"]');await c.live.goto(fixture.url+'/jump');await address('/second');
     await c.live.evaluate(()=>history.pushState({},'', '#route'));await address('/second#route');
@@ -116,6 +156,14 @@ export async function recordFixture(c,fixture){
   const runs=await fs.readdir(c.launch.dataRoot+'/runs');assert.equal(runs.length,1);c.recordingId=runs[0];c.runRoot=c.launch.dataRoot+'/runs/'+c.recordingId;
   const manifest=await until(()=>readJson(c.runRoot+'/manifest.json'),m=>m.status==='sealed','sealed original');assert.equal(manifest.projectId,c.projectId);assert.equal(manifest.profileId,c.profileId);assert.equal(!!manifest.versions.electron,c.host==='electron');
   if(c.host==='electron'){
+    const refs=await fs.readdir(path.join(c.runRoot,'resources'));
+    let longInlineImages=0;
+    for(const name of refs){
+      const ref=await readJson(path.join(c.runRoot,'resources',name));
+      if(ref.status==='captured'&&ref.originalUrl?.value?.startsWith('data:image/png;base64,')&&ref.originalUrl.value.length>16384)longInlineImages++;
+    }
+    assert(longInlineImages>0,'expected a sealed long inline image');
+    report.longInlineImages=longInlineImages;
     await click(ui,'导出示范教程');await click(ui,'补转未完成的讲解');await hasText(ui,'未找到已保存的讲解片段');await click(ui,'预览教程');
     await hasText(ui,'下载已预览的教程 JSON');
     const folder=path.join(c.root,'tutorial-download');await fs.mkdir(folder);

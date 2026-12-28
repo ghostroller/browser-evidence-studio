@@ -25,3 +25,16 @@ it('tracks the selected location on focus and restores the latest commit on Esca
   update('https://later.test/','bg');expect(input.value).toBe('https://background.test/');
   expect(props.call).not.toHaveBeenCalled();
 });
+it('keeps the full long tab name and URL discoverable and targets its own close button', async () => {
+  const state = session(), title = '合成商品详情'.repeat(50);
+  state.pages[0].title = title;
+  state.pages.push({...state.pages[0],pageId:'other',targetId:'second',provider:'electron',webContentsId:2,title:'另一页'});
+  const call = vi.fn(async () => {}), refresh = vi.fn();
+  render(<ManagedBrowserToolbar session={state} call={call} refresh={refresh}/>);
+  const tab = screen.getByRole('tab',{name:title});
+  expect(tab.title).toContain(title);
+  expect(tab.title).toContain(state.pages[0].url);
+  fireEvent.click(screen.getByRole('button',{name:'关闭标签 '+title}));
+  await waitFor(()=>expect(refresh).toHaveBeenCalledOnce());
+  expect(call).toHaveBeenCalledWith('browserCommand',expect.objectContaining({command:'close',pageId:'page',targetId:'target'}));
+});

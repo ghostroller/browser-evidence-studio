@@ -342,11 +342,30 @@ export class EvidenceStore {
             }
             const record = line.value;
             if(source.kind==='events'&&record.type==='resource-reference'){
-              const reference=record.data as unknown as ArchivedResource;
-              const archive=new ResourceArchive(this.runDir),saved=await archive.reference(reference.id);
-              if(JSON.stringify(saved)!==JSON.stringify(reference))throw new EvidenceError('INTEGRITY_FAILED','Resource manifest no longer matches its immutable reference event',409);
-              const checked=await this.hashFile(`resources/${reference.id}.json`);files.set(checked.path,checked);
-              if(reference.status==='captured'){await archive.read(reference.id);resources.push({id:reference.id,blobHash:reference.blobHash!});}
+              const reference = record.data as unknown as ArchivedResource;
+              if (typeof reference?.id !== 'string') throw new ArtifactIntegrityError('Invalid resource event identity');
+              const archive = new ResourceArchive(this.runDir);
+              try {
+                const saved = await archive.reference(reference.id);
+                if (JSON.stringify(saved) !== JSON.stringify(reference))
+                  throw new ArtifactIntegrityError('Resource manifest no longer matches its immutable reference event');
+                const checked = await this.hashFile('resources/' + reference.id + '.json');
+                files.set(checked.path, checked);
+                if (reference.status === 'captured' || reference.status === 'late-fetched') {
+                  await archive.read(reference.id);
+                  resources.push({ id: reference.id, blobHash: reference.blobHash! });
+                }
+              } catch (error) {
+                const code = (error as NodeJS.ErrnoException).code;
+                if (code === 'ENOENT' || (error instanceof EvidenceError &&
+                    ['INVALID_RESOURCE', 'INVALID_RESOURCE_ID', 'RESOURCE_METADATA_BUDGET',
+                      'RESOURCE_BYTE_BUDGET', 'RESOURCE_INTEGRITY'].includes(error.code))) {
+                  const failure = new ArtifactIntegrityError('Resource integrity check failed: ' + code);
+                  failure.cause = error;
+                  throw failure;
+                }
+                throw error;
+              }
             }
             for (const id of (record.artifactRefs as string[] | undefined) ?? []) await this.requireArtifact(id);
             if (source.kind === 'artifacts' && ['complete', 'empty', 'truncated'].includes(String(record.captureStatus)) && (!record.path || !record.sha256)) throw new ArtifactIntegrityError(`Artifact ${record.id} is missing captured bytes.`);
