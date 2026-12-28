@@ -1,3 +1,5 @@
+import { latestDemonstration } from '@/shared/tutorial';
+import type { WorkbenchRunSummary } from '@/contracts/workbench-state';
 import { useWorkbenchClient } from '../lib/workbench-client';
 import React, { useEffect, useRef, useState } from 'react';
 import { Button } from './ui/button';
@@ -6,7 +8,7 @@ import { Textarea } from './ui/textarea';
 import { NativeSelect } from './ui/native-select';
 import { StatusBadge } from './status-badge';
 
-type Capability = 'materials-read' | 'materials-edit' | 'history-read' | 'page-read' | 'page-act' | 'page-create' | 'execute' | 'results-read' | 'handoff-export';
+type Capability = 'tutorial-read' | 'materials-read' | 'materials-edit' | 'history-read' | 'page-read' | 'page-act' | 'page-create' | 'execute' | 'results-read' | 'handoff-export';
 type Grant = { authorizationId: string; projectId: string; capabilities: Capability[]; status: string; expiresAt: string;
   remainingOperations: number; maxOperations: number; sessionId?: string; profileId?: string; directory?: string;
   origins: string[]; pages: Array<{ pageId: string; targetId: string }>; reason?: string };
@@ -20,10 +22,11 @@ const browserCapabilities: Capability[] = ['page-read', 'page-act', 'page-create
 function origin(url: string): string { try { const parsed = new URL(url); return ['http:', 'https:'].includes(parsed.protocol) ? parsed.origin : ''; } catch { return ''; } }
 
 /** Only the trusted renderer can issue/revoke E's instance-scoped task grants. */
-export function TaskAuthorizations({ projectId, session, active, project, onChanged }: {
-  projectId: string; session?: any; active?: any; project?: any; onChanged(): Promise<unknown>;
+export function TaskAuthorizations({ runs=[], projectId, session, active, project, onChanged }: {
+  runs?:WorkbenchRunSummary[]; projectId: string; session?: any; active?: any; project?: any; onChanged(): Promise<unknown>;
 }) {
   const client = useWorkbenchClient();
+  const latest=latestDemonstration(runs,projectId);
   const [capabilities, setCapabilities] = useState<Capability[]>(['materials-read', 'history-read', 'results-read']);
   const [minutes, setMinutes] = useState('2');
   const [operations, setOperations] = useState('20');
@@ -84,13 +87,14 @@ export function TaskAuthorizations({ projectId, session, active, project, onChan
     if (!selected) { setPageIds([]); setOriginsText(''); return; }
     setPageIds([selected.pageId]); setOriginsText(origin(selected.url));
   }, [projectId, sessionId, session?.selectedPageId, pages.find(page => page.pageId === session?.selectedPageId)?.url]);
-  const issue = async () => {
-    if (!canIssue || pending) return;
+  const issue = async (tutorial=false) => {
+    if ((tutorial ? !projectId : !canIssue) || pending) return;
     const scope = projectId, token = request.current;
     setPending('创建授权'); setError(''); setNotice('');
     try { const result: Grant = await client.call('authorizeTask', {
-      projectId: scope, capabilities, durationMs, maxOperations,
-      ...(browser ? { sessionId, profileId, leaseEpoch: lease, pageIds, origins } : {}),
+      ...(tutorial ? {tutorialRunId:latest?.id}:{}),
+      projectId: scope, capabilities: tutorial ? ['tutorial-read'] : capabilities, durationMs: tutorial ? 600000 : durationMs, maxOperations: tutorial ? 2048 : maxOperations,
+      ...(!tutorial && browser ? { sessionId, profileId, leaseEpoch: lease, pageIds, origins } : {}),
     });
       if (scopeRef.current !== scope) return;
       setNotice(`授权 ${result.authorizationId} 已创建。有效至 ${new Date(result.expiresAt).toLocaleString('zh-CN')}。`);
@@ -137,6 +141,9 @@ export function TaskAuthorizations({ projectId, session, active, project, onChan
   return <div className="overlay-body form-stack task-authorizations">
     <p className="hint">逐项授予这次任务所需能力；授权只在当前应用实例有效。页面操作会按所选页面与来源限制，撤销会中断进行中的操作。</p>
     {error && <p role="alert" className="error-inline">{error}</p>}{notice && <p role="status" className="notice">{notice}</p>}
+    <p className="hint">{latest?.createdAt?('最近的已封存示范 · '+new Date(latest.createdAt).toLocaleString('zh-CN')):'当前项目没有已封存的人工示范'}</p>
+    <Button disabled={!projectId||!latest||!!pending} onClick={()=>void issue(true)}>授权 Agent 读取最近一次已封存示范</Button>
+    <p className="hint">仅限本项目授权时最近封存的一次人工示范，含讲解文字和订单样值，不含原音。10 分钟内最多 2048 次读取，可随时撤销。无需发布资料版本。</p>
     <div className="section-label">能力范围</div><div className="task-capabilities">{choices.map(([value, label]) => <label key={value}><input type="checkbox" checked={capabilities.includes(value)}
       onChange={event => setCapabilities(current => event.target.checked ? [...current, value] : current.filter(item => item !== value))} />{label}</label>)}</div>
     <div className="material-grid"><label>有效分钟数<Input aria-label="有效分钟数" type="number" min="0.02" max="480" step="0.01" value={minutes} onChange={event => setMinutes(event.target.value)} /></label>

@@ -1,5 +1,19 @@
 # 本机 HTTP API
 
+## 2026-12-29 · 读取最近封存的人工示范
+
+在 Electron 选择目标项目，打开“任务授权”，核对开始时间，点“授权 Agent 读取最近一次已封存示范”。不需要打开登录环境、勾选内容、预览、标字段、固定资料或生成交接包。按钮单独授予 tutorial-read，10 分钟、2048 次操作，仅限本实例、本项目、本轮。已有 history-read、materials-read 不自动获得这项权限。可在同一面板撤销，已保存的副本不会随撤销删除。
+
+授权时按创建时间倒序选同项目已封存的 demonstrate，排除 validate、未封存、中断及不可读记录。同一时间按录制 ID 倒序。若面板显示的轮次已经变化，拒绝授权并提示重新核对。后续新录制不会替换这次授权的目标。当前用户专用的 connection/tutorial-access.json 记录最近一次教程授权的项目、实例、录制、创建与封存时间、授权 ID 和到期时间，不含 Bearer。新授权更新此入口，不自动撤销旧授权。只向与它同目录的可信 agent-connection.json 指定的当前本机实例发送请求。重启或撤销后旧入口不可用。
+
+两个查询均为同步 POST，沿用 Bearer、JSON 请求体及每次操作的权限检查。每个响应最多 32 KiB。
+
+1. 向 `/v1/projects/{projectId}/query/tutorialLatest` 提交 `{authorizationId}`，返回绑定的 instanceId、projectId、runId、createdAt、sealedAt。核对任务和授权入口，若不一致应停止。
+2. 向 `/v1/projects/{projectId}/query/tutorialPage` 提交 `{authorizationId,instanceId,runId,sealedAt}`。首请求从零开始组装与手动默认预览一致的 bes-tutorial/1。返回身份字段、snapshotId、sha256、totalBytes、offset、nextOffset、data。逐页将 data 从 Base64 解码为最多 22528 个字节，下一请求加上同一 snapshotId 和 offset=nextOffset。仅 nextOffset 为 null 时结束。必须校验每页身份、偏移和摘要一致，拼接后核对总字节及 SHA-256，再按 UTF-8 解析 JSON。
+3. 每个实例保留最近一个教程快照，最多 32 MiB，最长 10 分钟。另一次首请求会替换旧快照，避免并行发起多份读取。409 时丢弃残页并重新核对同一授权；403 时停止，不能借用其他项目或会话。超预算会失败，不能将残页当成完整教程。
+
+包含按原时间排列的步骤、采集缺口、讲解文字与前后两秒的候选动作、订单响应投影和可追溯引用。沿用界面上限，最多 20000 步、检查前 256 个响应、每组最多三行样值。保留截断、不可用和真空值的差异。只读已保存的转写，不访问原音或补转，不暴露完整请求、原始输入、登录环境或页面控制。业务文字和样值仍可能敏感，须按用户范围保管。Skill 附带 scripts/tutorial.mjs，可在本机直接完成上述读取与防覆盖保存。
+
 ## 2026-12-28 · 固定资料按需读取
 
 已授权的 materials-read 客户端读取固定版本 materialCollection 时，单项超出请求预算会收到 id 和 readStatus=use-materialEntity，字段另有 exampleCount。继续按 nextCursor 读其余条目。POST /v1/projects/{projectId}/query/materialEntity 使用相同授权和 kind=revision、revisionId、contentHash、collection、entityId，支持 requirements、fields、checkpoints 和 annotations。字段可另传从零开始的 exampleIndex 单独取一条样例。每次 maxBytes 范围 1024 至 28672。按 offset 顺序分别解码 data 的 base64 字节，跟随 nextCursor 作为下次 cursor，在累计达到 totalBytes 后按 UTF-8 解析一次 JSON。游标绑定版本、集合、实体和样例，授权仍须有效。在线读取不需要传入音频。

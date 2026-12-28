@@ -1,4 +1,6 @@
 import fs from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
@@ -164,6 +166,24 @@ export async function recordFixture(c,fixture){
     }
     assert(longInlineImages>0,'expected a sealed long inline image');
     report.longInlineImages=longInlineImages;
+    // Read via the client-issued authorization before any preview or material publication.
+    await click(ui,'任务授权');
+    await click(ui,'授权 Agent 读取最近一次已封存示范');
+    await hasText(ui,'tutorial-read');
+    const connection=path.join(c.launch.dataRoot,'connection','agent-connection.json');
+    const agentOutput=path.join(c.root,'agent-tutorial.json');
+    const agentRead=out=>promisify(execFile)(process.execPath,[path.join(repo,'skills/browser-evidence-studio/scripts/tutorial.mjs'),
+      '--connection',connection,'--project',c.projectId,'--run',c.recordingId,'--output',out],{windowsHide:true});
+    await agentRead(agentOutput);
+    const agentTutorial=await readJson(agentOutput);
+    assert.equal(agentTutorial.runId,c.recordingId);
+    await click(ui,'撤销此授权');
+    await ui.waitForFunction(()=>![...document.querySelectorAll('.task-grant button')].some(b=>b.textContent==='撤销此授权'));
+    const denied=path.join(c.root,'revoked-tutorial.json');
+    await assert.rejects(agentRead(denied));
+    await assert.rejects(fs.access(denied),{code:'ENOENT'});
+    await ui.click('[aria-label="返回工作台"]');
+    await ui.waitForSelector('[aria-label="返回工作台"]',{hidden:true});
     await click(ui,'导出示范教程');await click(ui,'补转未完成的讲解');await hasText(ui,'未找到已保存的讲解片段');await click(ui,'预览教程');
     await hasText(ui,'下载已预览的教程 JSON');
     const folder=path.join(c.root,'tutorial-download');await fs.mkdir(folder);
@@ -176,7 +196,8 @@ export async function recordFixture(c,fixture){
       assert(tutorial.steps.some(step=>step.kind==='点击'&&step.label.includes('13.00')));
       assert(tutorial.steps.some(step=>step.kind==='请求'));
       assert.equal(tutorial.transcriptIncluded,true);
-      report.tutorial={steps:tutorial.steps.length};
+      assert.deepEqual(agentTutorial,tutorial);
+      report.tutorial={steps:tutorial.steps.length,agentBeforePreview:true,identical:true,revoked:true};
     }finally{await devtools.send('Browser.setDownloadBehavior',{behavior:'default'});await devtools.detach();}
     await ui.click('[aria-label="返回工作台"]');
     await ui.waitForSelector('[aria-label="返回工作台"]',{hidden:true});

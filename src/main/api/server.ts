@@ -33,7 +33,7 @@ function jobCapability(operation:string):TaskCapability {
 const route = (verb: string, pattern: RegExp, parameters: string[], operation: string, options: Partial<Route> = {}): Route => ({ verb, pattern, parameters, operation, ...options });
 const TRUSTED_ONLY_OPERATIONS=new Set(['createProject','createProfile','startRun','control','seal','pauseCapture','saveProfile','registerWorkflow']);
 const routes: Route[] = [
-  ...['taskAuthorizations','taskChanges','materialDrafts','materialRevisions','materialDraft','materialRevision','materialCollection','materialEntity','materialDiff','recordingStreams','recordingForeground','recordingPositions','resolveRecordingTime','historicalState','historicalNode','historicalLocators','execution','executionItems','datasetBatches','datasetRecords','executionReport','executionReports','executionReportItems'].map(operation=>route('POST',new RegExp(`^/v1/projects/([^/]+)/query/${operation}$`),['projectId'],operation,{readBody:true})),
+  ...['tutorialLatest','tutorialPage','taskAuthorizations','taskChanges','materialDrafts','materialRevisions','materialDraft','materialRevision','materialCollection','materialEntity','materialDiff','recordingStreams','recordingForeground','recordingPositions','resolveRecordingTime','historicalState','historicalNode','historicalLocators','execution','executionItems','datasetBatches','datasetRecords','executionReport','executionReports','executionReportItems'].map(operation=>route('POST',new RegExp(`^/v1/projects/([^/]+)/query/${operation}$`),['projectId'],operation,{readBody:true})),
   ...['createMaterialDraft','editMaterialDraft','publishMaterialDraft','assessExecution'].map(operation=>route('POST',new RegExp(`^/v1/projects/([^/]+)/operations/${operation}$`),['projectId'],operation,{mutate:true})),
   route('GET', /^\/v1\/state$/, [], 'state'),
   route('GET', /^\/v1\/projects$/, [], 'projects'), route('POST', /^\/v1\/projects$/, [], 'createProject', { mutate: true }),
@@ -119,10 +119,10 @@ function queryBody(url: URL): Record<string, unknown> {
   }
   return body;
 }
-async function connectionFile(root: string, value: Record<string, unknown>): Promise<string> {
+export async function connectionFile(root: string, value: Record<string, unknown>, name: 'agent-connection.json' | 'tutorial-access.json' = 'agent-connection.json'): Promise<string> {
   const directory = path.join(root, 'connection');
   await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-  const file = path.join(directory, 'agent-connection.json'), temporary = path.join(directory, `${randomUUID()}.tmp`);
+  const file = path.join(directory, name), temporary = path.join(directory, `${randomUUID()}.tmp`);
   const handle = await fs.open(temporary, 'wx', 0o600);
   try {
     // Remove inherited read access before writing the secret; the file is new and has no old explicit grants.

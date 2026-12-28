@@ -62,9 +62,19 @@ export async function narration(
   let dir = root;
   for (const part of ['narration', runId]) {
     dir = path.join(dir, part);
-    await mkdir(dir).catch((e: NodeJS.ErrnoException) => {
-      if (e.code !== 'EEXIST') throw e;
-    });
+    if (
+      !clip &&
+      !retry &&
+      !(await lstat(dir).catch((e: NodeJS.ErrnoException) => {
+        if (e.code !== 'ENOENT') throw e;
+        return null;
+      }))
+    )
+      return { lines: [], unavailable: 0, total: 0, missing: (await speechTools()).missing };
+    if (clip || retry)
+      await mkdir(dir).catch((e: NodeJS.ErrnoException) => {
+        if (e.code !== 'EEXIST') throw e;
+      });
     const info = await lstat(dir);
     ensure(info.isDirectory() && !info.isSymbolicLink(), 'Invalid voice directory');
   }

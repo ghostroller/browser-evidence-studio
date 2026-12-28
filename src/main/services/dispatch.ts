@@ -148,6 +148,7 @@ export function makeDispatch(studio:Studio){
     const invoke=()=>method==='browserCommand'&&['stop','dialog','download-cancel'].includes(body.command)||READ.has(method)||['replyHuman','releaseHuman','stopRunner','cancelJob','cancelHandoff','cancelCheckpoint','inspectRunRecovery','revokeValidationStart'].includes(method)?execute():studio.serialized(execute,['action','requestHuman'].includes(method)?context.signal:undefined);
     if(source==='api'&&['state','projects','project','profiles','workflows','runs','handoffs'].includes(method)){
       const grant=studio.tasks.get(body.authorizationId);
+      ensure(!grant.capabilities.includes('tutorial-read'),'Tutorial authorization is limited to tutorial queries',403);
       const capability=method==='workflows'?'execute':method==='runs'?'history-read':method==='handoffs'?'page-read':grant.capabilities[0];
       const projectId=body.projectId??(['handoffs','runs'].includes(method)?studio.runs.find(item=>item.id===body.runId)?.projectId:undefined)??grant.projectId;
       if(method==='runs')body.projectId=projectId;

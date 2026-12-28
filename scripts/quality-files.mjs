@@ -1,5 +1,9 @@
 // Incremental formatting adoption: complete files, never edited line fragments.
 export const formattedFiles = [
+  'src/shared/tutorial.ts',
+  'src/main/services/tutorial-access.ts',
+  'test/unit/tutorial-access.test.ts',
+  'skills/browser-evidence-studio/scripts/tutorial.mjs',
   'src/main/services/narration.ts',
   'src/main/services/tutorial-response.ts',
   'src/renderer/components/tutorial.tsx',

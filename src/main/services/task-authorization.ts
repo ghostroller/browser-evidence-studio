@@ -3,7 +3,7 @@ import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { StudioError } from '@/shared/errors';
 
-export const TASK_CAPABILITIES = ['materials-read', 'materials-edit', 'history-read', 'page-read', 'page-act', 'page-create', 'execute', 'results-read', 'handoff-export'] as const;
+export const TASK_CAPABILITIES = ['tutorial-read', 'materials-read', 'materials-edit', 'history-read', 'page-read', 'page-act', 'page-create', 'execute', 'results-read', 'handoff-export'] as const;
 export type TaskCapability = typeof TASK_CAPABILITIES[number];
 export interface TaskAuthorization {
   authorizationId: string; projectId: string; sessionId?: string; profileId?: string;

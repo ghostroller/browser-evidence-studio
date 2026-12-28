@@ -1,3 +1,4 @@
+import {authorizeTutorial, queryTutorial} from './tutorial-access';
 import { implementationMapping } from './implementation-mapping';
 import type { Studio } from './studio';
 import { app } from 'electron';
@@ -8,7 +9,7 @@ import { MATERIAL_COLLECTIONS, materialBudget, materialSummary } from './project
 import { parseReplayPosition } from '@/contracts/recording';
 import { ensure } from '@/shared/errors';
 
-export const PROJECT_METHODS = new Set(['materialDraftDiff','materialPublicationStatus','prepareMaterialArchive','recordingUsage','manageMaterialCatalog','copyMaterialDraft','materialEntity','materialCatalog','setWorkingMaterialDraft','previewImplementation','confirmImplementation','taskAuthorizations', 'authorizeTask', 'revokeTask', 'exportFixedTaskHandoff', 'taskChanges', 'materialDrafts', 'materialRevisions', 'materialDraft', 'materialRevision', 'materialCollection', 'createMaterialDraft', 'editMaterialDraft', 'publishMaterialDraft', 'materialDiff', 'recordingStreams', 'recordingForeground', 'recordingPositions', 'resolveRecordingTime', 'historicalState', 'historicalNode', 'historicalLocators', 'execution', 'executionItems', 'datasetBatches', 'datasetRecords', 'assessExecution', 'executionReport', 'executionReportItems', 'reviewExecution']);
+export const PROJECT_METHODS = new Set(['tutorialLatest','tutorialPage','materialDraftDiff','materialPublicationStatus','prepareMaterialArchive','recordingUsage','manageMaterialCatalog','copyMaterialDraft','materialEntity','materialCatalog','setWorkingMaterialDraft','previewImplementation','confirmImplementation','taskAuthorizations', 'authorizeTask', 'revokeTask', 'exportFixedTaskHandoff', 'taskChanges', 'materialDrafts', 'materialRevisions', 'materialDraft', 'materialRevision', 'materialCollection', 'createMaterialDraft', 'editMaterialDraft', 'publishMaterialDraft', 'materialDiff', 'recordingStreams', 'recordingForeground', 'recordingPositions', 'resolveRecordingTime', 'historicalState', 'historicalNode', 'historicalLocators', 'execution', 'executionItems', 'datasetBatches', 'datasetRecords', 'assessExecution', 'executionReport', 'executionReportItems', 'reviewExecution']);
 const EDIT = new Set(['createMaterialDraft', 'editMaterialDraft', 'publishMaterialDraft']);
 const HISTORY = new Set(['recordingStreams', 'recordingForeground', 'recordingPositions', 'resolveRecordingTime', 'historicalState', 'historicalNode', 'historicalLocators']);
 const RESULTS = new Set(['execution','executionItems','datasetBatches','datasetRecords','assessExecution','executionReport','executionReports','executionReportItems','reviewExecution']);
@@ -30,7 +31,7 @@ export async function dispatchProject(studio: Studio, method: string, body: any,
     return method === 'materialCatalog' ? studio.materials.service.workspaceCatalog(body.projectId) : materialSummary(await studio.materials.service.setWorkingDraft(body.projectId, body.draftId));
   }
   if(method==='previewImplementation'||method==='confirmImplementation'){ensure(source==='ui','Mapping confirmation requires trusted UI',403);return implementationMapping(studio,body,method==='confirmImplementation');}
-  if (method === 'authorizeTask') { ensure(source === 'ui', 'Only the trusted client can authorize a task', 403); return studio.authorizeTask(body); }
+  if (method === 'authorizeTask') { ensure(source === 'ui', 'Only the trusted client can authorize a task', 403); return body.capabilities?.includes('tutorial-read') ? authorizeTutorial(studio,body) : studio.authorizeTask(body); }
   if (method === 'revokeTask') { ensure(source === 'ui', 'Only the trusted client can revoke task authorization', 403); return studio.revokeTask(body); }
   if (method === 'exportFixedTaskHandoff') {
     ensure(source === 'ui', 'A fixed task handoff must be prepared in the trusted client', 403);
@@ -52,6 +53,7 @@ export async function dispatchProject(studio: Studio, method: string, body: any,
   }
   // Discovery reveals scope and status, never a browser credential or API token.
   if (method === 'taskAuthorizations') return { instanceId: studio.instanceId, items: studio.tasks.list(body.projectId) };
+  if(method==='tutorialLatest'||method==='tutorialPage')return queryTutorial(studio,method,body,signal);
   const capability: TaskCapability = EDIT.has(method) ? 'materials-edit' : HISTORY.has(method) ? 'history-read' : RESULTS.has(method) ? 'results-read' : 'materials-read';
   const perform = async (operationSignal?: AbortSignal) => {
     operationSignal?.throwIfAborted();

@@ -1,7 +1,20 @@
 ---
 name: browser-evidence-studio
-description: 阅读离线 bes-tutorial/1 示范，生成独立 Puppeteer 单脚本，或接续 Browser Evidence Studio 已固定资料版本的项目任务，按当前任务授权读取示范证据、探索页面、试跑普通 Puppeteer 脚本并核验结果。用于该客户端生成的 task.md/manifest.json/access.json 交接。
+description: 按一次只读授权自动发现和导出已封存的 BES 人工示范，阅读离线 bes-tutorial/1 示范，生成独立 Puppeteer 单脚本，或接续 Browser Evidence Studio 已固定资料版本的项目任务，按当前任务授权读取示范证据、探索页面、试跑普通 Puppeteer 脚本并核验结果。用于该客户端生成的 task.md/manifest.json/access.json 交接。
 ---
+
+## 自动读取已封存示范
+
+用户要从 BES 最近一次示范生成脚本且没有提供教程时，优先使用本 Skill 目录中的 scripts/tutorial.mjs。由 Agent 自行运行，无需用户预览、勾选、下载、发布资料或重录。使用可信客户端“连接信息”或本次启动上下文给出的 agent-connection.json 绝对路径，不搜索其他用户目录、不打印连接文件、令牌、讲解或订单。只访问本次用户指定的本机实例。
+
+```sh
+node scripts/tutorial.mjs --connection "<当前连接文件绝对路径>" --inspect
+node scripts/tutorial.mjs --connection "<当前连接文件绝对路径>" --output "<用户私有目录下的新文件.json>"
+```
+
+若当前命令环境已明确设置该实例的 BES_DATA，可省略 --connection。已知目标项目或录制时传 --project 和 --run 核对身份。先核对同目录 tutorial-access.json 的项目、开始时间和实例是否符合任务，跨项目或时间不符时不要继续。授权缺失或失效时，只请用户在 Electron 目标项目打开“任务授权”，核对示范时间并点“授权 Agent 读取最近一次已封存示范”。该授权包含已保存的讲解文字和订单样值，不包含原音。10 分钟内完成读取。新示范需重新授权。多个导出串行执行，现有文件不会覆盖，目标目录必须已存在并支持硬链接。
+
+工具通过 tutorialLatest 和 tutorialPage 核对范围、完整分页和摘要。若只需读取，可按本机 HTTP API 文档在内存组装，不必生成副本。始终检查 status、采集缺口、不可读步骤、unavailableClips 和样值截断，不能因授权失败改为读取底层录制或原音。随后按下方离线教程流程工作。
 
 ## 离线教程优先
 

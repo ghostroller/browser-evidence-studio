@@ -5,6 +5,7 @@ export type { MaterialEdit } from './project-materials';
 export type { TaskCapability, TaskAuthorization } from './task-authorization';
 export type { ExecutionSummary, ReportSummary } from './project-executions';
 export interface AuthorizeTaskInput {
+  tutorialRunId?:string;
   projectId: string; capabilities: TaskCapability[]; durationMs: number; maxOperations: number;
   /** Required only for live-browser capabilities. The UI explicitly transfers control. */
   sessionId?: string; profileId?: string; leaseEpoch?: number;
