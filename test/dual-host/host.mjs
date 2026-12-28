@@ -2,10 +2,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
+import {randomUUID} from 'node:crypto';
+import {verifyOwnedLaunch} from './launch-identity.mjs';
 import {repo} from './source-manifest.mjs';
 import {until,click,fill,select,disclose,hasText,delay} from './ui.mjs';
 import {launchWithRedactedConsole} from './launch-capture.mjs';
-import {ownedProcessTree,assertNoElectronDependency,isAlive} from './process-evidence.mjs';
+import {ownedProcessTree,assertNoElectronDependency,chromiumRootIn,isAlive} from './process-evidence.mjs';
 import {recordingFacts,fileTreeHashes} from './source-evidence.mjs';
 
 const require=createRequire(repo+'/package.json'),pp=require('puppeteer-core');
@@ -33,15 +35,17 @@ async function observeBrowser(c){
   await c.web.goto(c.launch.browserUrl);assert.equal(await c.web.$eval('meta[name="workbench-instance"]',e=>e.content),c.launch.instanceId);
 }
 
-export async function startHost({host,root,chromium},report){
+export async function startHost({host,root,chromium,buildManifestSha256},report){
   const c={host,root,chromium,report};await fs.mkdir(root,{recursive:true});
-  const existing=new Set(await fs.readdir(repo+'/output').catch(()=>[]));
+  const launchId=randomUUID(),manifestPath=path.join(root,'launch.json');
   const args=host==='node'?[repo+'/.vite/node/node-studio.js','--dev-cooperative-input','--chromium',chromium]:[repo+'/scripts/start-workbench.mjs'];
-  c.launcher=await launchWithRedactedConsole({args,cwd:repo,env:process.env,logPath:root+'/launcher.log',ticketPattern:host==='node'?/(?:owner|bootstrap|启动器|票据).*?([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/i:undefined});
+  c.launcher=await launchWithRedactedConsole({args,cwd:repo,env:{...process.env,BES_LAUNCH_ID:launchId,BES_LAUNCH_MANIFEST_PATH:manifestPath},logPath:root+'/launcher.log',ticketPattern:host==='node'?/(?:owner|bootstrap|启动器|票据).*?([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/i:undefined});
   try{
     c.launch=await until(async()=>{
-      for(const entry of await fs.readdir(repo+'/output'))if(!existing.has(entry))try{const launch=await readJson(repo+'/output/'+entry+'/launch.json');if(launch.status==='ready'&&(host==='node'?launch.processId===c.launcher.child.pid:launch.backendKind==='electron-companion'))return launch}catch{}
-      if(c.launcher.child.exitCode!==null)throw Error('Host launcher exited before readiness');
+      if(c.launcher.child.exitCode!==null||c.launcher.child.signalCode!==null)throw Error('Host launcher exited before readiness');
+      let launch;
+      try{launch=await readJson(manifestPath)}catch(error){if(error.code==='ENOENT'||error instanceof SyntaxError)return;throw error}
+      return verifyOwnedLaunch(launch,{host,launchId,launcherProcessId:c.launcher.child.pid,buildManifestSha256});
     },Boolean,'owned '+host+' launch manifest',90000);
     report.identity=c.launch;report.launcherPid=c.launcher.child.pid;
     await observeBrowser(c);
@@ -68,12 +72,14 @@ async function connectNodeTarget(c){
   const registered=c.ownerState.session.pages.find(p=>p.pageId===c.ownerState.session.selectedPageId);
   assert.equal(registered.provider,'chromium');assert(!('webContentsId'in registered));assert(registered.browserInstanceId);
   const tree=ownedProcessTree([c.launcher.child.pid]);assertNoElectronDependency(tree);
-  const providers=tree.processes.filter(p=>p.args.includes('--user-data-dir=')&&!p.args.includes('--type='));assert.equal(providers.length,1);
-  const storage=providers[0].args.match(/--user-data-dir=(\S+)/)?.[1];assert(storage?.startsWith(c.launch.dataRoot+'/'));
+  assert.match(c.profileId,/^[a-zA-Z0-9_-]+$/);
+  const storage=path.join(c.launch.dataRoot,'chromium-profiles',c.profileId);
+  const provider=chromiumRootIn(tree,storage);
+  c.providerPid=provider.pid;
+  c.report.runtime={registered,storage,processTree:tree,providerPid:c.providerPid};
   const[port,endpoint]=(await fs.readFile(storage+'/DevToolsActivePort','utf8')).trim().split(/\r?\n/);
   c.runtimeBrowser=await pp.connect({browserWSEndpoint:`ws://127.0.0.1:${port}${endpoint}`,defaultViewport:null});
   c.live=await until(async()=>{for(const page of await c.runtimeBrowser.pages()){const session=await page.createCDPSession();const{targetInfo}=await session.send('Target.getTargetInfo');await session.detach();if(targetInfo.targetId===registered.targetId)return page}},Boolean,'registered Chromium target');
-  c.providerPid=providers[0].pid;c.report.runtime={registered,storage,processTree:tree,providerPid:c.providerPid};
 }
 
 export async function recordFixture(c,fixture){
@@ -102,14 +108,23 @@ export async function recordFixture(c,fixture){
   if(c.host==='electron')await click(ui,'浏览器配对');
 }
 
-export async function pair(c){
-  let ticket;
-  if(c.host==='node'){await click(c.ui,'生成工作台配对票据');ticket=await c.ui.$eval('[aria-label="工作台一次性票据"]',e=>e.value)}
-  else{await select(c.ui,'配对权限范围','project-replay');await click(c.ui,'生成一次性配对票据');ticket=await c.ui.$eval('code[aria-label="一次性票据"]',e=>e.textContent)}
-  assert(/^[A-Za-z0-9_-]{43}$/.test(ticket));await fill(c.web,'一次性配对票据',ticket);ticket='';await click(c.web,'连接合成项目');await hasText(c.web,'已连接');const capability=await c.web.$('[aria-label="宿主能力"]');assert(capability);c.report.browserCapabilityText=await capability.evaluate(e=>e.innerText);assert(c.report.browserCapabilityText.includes('当前网页不嵌入实时浏览器'));assert(c.report.browserCapabilityText.includes(c.host==='node'?'Node · 独立 Chromium':'Electron 伴随服务'));await capability.screenshot({path:c.root+'/browser-capabilities.png'});
+export async function pair(c,{readResults=false}={}){
+  const node=c.host==='node';
+  if(!node)await select(c.ui,'配对权限范围','project-replay');
+  const selector=node?'[aria-label="工作台一次性票据"]':'code[aria-label="一次性票据"]';
+  const readTicket=()=>c.ui.evaluate(selector=>{
+    const element=document.querySelector(selector);
+    return element?.value??element?.textContent??'';
+  },selector);
+  let previous=await readTicket();
+  await click(c.ui,node?'生成工作台配对票据':'生成一次性配对票据');
+  let ticket=await until(readTicket,t=>t!==previous&&/^[A-Za-z0-9_-]{43}$/.test(t),'new pairing ticket displayed');
+  previous='';
+  assert(/^[A-Za-z0-9_-]{43}$/.test(ticket));await fill(c.web,'一次性配对票据',ticket);ticket='';await click(c.web,'连接合成项目');await hasText(c.web,'已连接');const capability=await c.web.$('[aria-label="宿主能力"]');assert(capability);c.report.browserCapabilityText=await capability.evaluate(e=>e.innerText);assert(c.report.browserCapabilityText.includes('当前网页不嵌入实时浏览器'));assert(c.report.browserCapabilityText.includes(c.host==='node'?'Node · 独立 Chromium':'Electron 伴随服务'));if(readResults)return;
+  await capability.screenshot({path:c.root+'/browser-capabilities.png'});
   // Drive the paired metadata form through the real transport on both hosts.
   // Keep the source fixture's original name after proving durable readback.
-  const originalName=await c.web.$eval('[aria-label="项目名称"]',e=>e.value), renamed=originalName+' · 浏览器输入核对';
+  const originalName=await until(()=>c.web.evaluate(()=>document.querySelector('[aria-label="项目名称"]')?.value),Boolean,'paired project name loaded'), renamed=originalName+' · 浏览器输入核对';
   await fill(c.web,'项目名称',renamed);await click(c.web,'保存项目修改');await hasText(c.web,'项目名称和简介已保存。');
   const changed=await until(async()=>(await readJson(c.launch.dataRoot+'/workspace.json')).projects.find(p=>p.id===c.projectId),p=>p?.name===renamed,'paired UI metadata persisted');
   await fill(c.web,'项目名称',originalName);await click(c.web,'保存项目修改');
@@ -119,9 +134,33 @@ export async function pair(c){
 
 export async function closeHost(c){
   await c.runtimeBrowser?.disconnect();
+  // SIGTERM forcibly terminates a Node process on Windows. Let the owned
+  // runtime drain the provider and release both leases through normal exit.
+  const child=c.launcher?.child;
+  if(child?.exitCode===null&&child.signalCode===null){
+    if(c.host==='node'){
+      if(c.ownerState&&c.ui&&!c.ui.isClosed()){
+        try {
+          await click(c.ui,'退出此后端');
+          await until(()=>c.report.ownerCalls.some(call=>call.method==='shutdown'&&call.status===200),Boolean,'owner acknowledged exit');
+          c.report.shutdownRequested='owner-ui';
+        }
+        catch (error) { c.report.shutdownError=String(error); }
+      }
+    }else if(c.ui&&!c.ui.isClosed()){
+      try { await c.ui.close(); c.report.shutdownRequested='electron-window'; }
+      catch(error){ c.report.shutdownError=String(error); }
+    }
+    if(!c.report.shutdownRequested&&child.stdin.writable)child.stdin.end('exit\n');
+  }
   await c.cb?.close().catch(()=>{});
   await c.eb?.disconnect();
-  if(c.launcher?.child.exitCode===null)c.launcher.child.kill('SIGTERM');
-  if(c.launcher){const result=await Promise.race([c.launcher.done,delay(25000).then(()=>({timeout:true}))]);c.report.cleanup={launcherPid:c.launcher.child.pid,result,providerPid:c.providerPid,providerAlive:c.providerPid?isAlive(c.providerPid):undefined};await c.launcher.closeLog()}
+  if(c.launcher){
+    let deadline;
+    try {
+      const result=await Promise.race([c.launcher.done,new Promise(resolve=>{deadline=setTimeout(()=>resolve({timeout:true}),25000)})]);
+      c.report.cleanup={launcherPid:c.launcher.child.pid,result,providerPid:c.providerPid,providerAlive:c.providerPid?isAlive(c.providerPid):undefined};
+    } finally { clearTimeout(deadline); await c.launcher.closeLog(); }
+  }
   await c.fixture?.close();
 }

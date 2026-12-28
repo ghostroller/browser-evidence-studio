@@ -1,6 +1,8 @@
-import { defineConfig } from 'vite';
+import { protectedBuildPlugin } from './scripts/toolchain-state.mjs';
+import { defineConfig, type UserConfig } from 'vite';
 import { builtinModules } from 'node:module';
-export default defineConfig({
+export default defineConfig(async ({ command }): Promise<UserConfig> => ({
+  plugins: [await protectedBuildPlugin(import.meta.dirname, command)].filter(Boolean),
   resolve:{tsconfigPaths:true},
   build: { target:'node24',outDir:'.vite/build',emptyOutDir:false,sourcemap:true,minify:false,
     lib:{entry:{index:'src/main/app.ts','runner-worker':'src/runner/worker.ts'},formats:['es'],fileName:(_format,name)=>name+'.js'},
@@ -11,4 +13,4 @@ export default defineConfig({
     }
   },
   define:{'process.env.BES_RENDERER_URL':JSON.stringify(process.env.BES_RENDERER_URL||'')}
-});
+}));

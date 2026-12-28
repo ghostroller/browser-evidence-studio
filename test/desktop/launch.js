@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import electron from 'electron';
+import { acquireToolchainLease, verifyBuildManifest } from '../../scripts/toolchain-state.mjs';
 
 const root = path.resolve('output/desktop-' + Date.now());
 fs.mkdirSync(root, { recursive: true });
@@ -291,4 +292,15 @@ async function main() {
     process.exitCode = summary.passed ? 0 : 1;
   }
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+const workspace=path.resolve(import.meta.dirname,'../..');
+let checkoutLease;
+try{
+  checkoutLease=await acquireToolchainLease(workspace,{mode:development?'write':'read'});
+  Object.assign(baseEnv,checkoutLease.env,{BES_TOOLCHAIN_OPERATION:development?'startup-dev':'desktop'});
+  if(!development&&!executableArgument){
+    const identity=verifyBuildManifest(workspace,{target:'electron'});
+    fs.writeFileSync(path.join(root,'build-identity.json'),JSON.stringify(identity,null,2),{flag:'wx'});
+  }
+  await main();
+}catch(error){console.error(error);process.exitCode=1;}
+finally{checkoutLease?.release();}

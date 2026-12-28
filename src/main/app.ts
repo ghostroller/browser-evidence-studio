@@ -22,6 +22,20 @@ import { WorkbenchSessions } from './workbench/session';
 import { WorkbenchPairing } from './workbench/pairing';
 import { createPairingHandlers } from './workbench/pairing-ipc';
 import { createProjectMetadataPort } from './workbench/project-port';
+import { acquireToolchainLease, verifyBuildManifest } from '../../scripts/toolchain-state.mjs';
+
+let checkoutLease: { mode: 'read' | 'write'; release(): void; onLost(listener: (error: unknown) => void): () => void } | undefined;
+const checkoutBuild=path.basename(import.meta.dirname)==='build'&&path.basename(path.dirname(import.meta.dirname))==='.vite';
+if(!app.isPackaged&&checkoutBuild){
+  try{
+    const workspace=path.resolve(import.meta.dirname,'../..');
+    checkoutLease=await acquireToolchainLease(workspace,{mode:'read'});
+    const developmentBuild=checkoutLease.mode==='write'&&['start','startup-dev'].includes(process.env.BES_TOOLCHAIN_OPERATION||'');
+    if(!developmentBuild)verifyBuildManifest(workspace,{target:'electron',allowRendererChanges:process.env.BES_WORKBENCH_SYNTHETIC==='1'&&process.env.BES_TOOLCHAIN_HMR==='1'});
+  }catch(error){checkoutLease?.release();console.error('Checkout build startup refused: '+String(error));process.exit(2);}
+}
+process.once('exit',()=>checkoutLease?.release());
+
 
 configureBrowserEnvironment();
 const syntheticWorkbench=(()=>{
@@ -46,6 +60,7 @@ let studio:Studio|undefined;let api:ApiHandle|undefined;let quitting=false;let l
 let replayDocument:ReplayDocumentServer|undefined;let workbench:WorkbenchHttpTransport|undefined;let pairing:WorkbenchPairing|undefined;
 let visibleEvidence:Awaited<ReturnType<typeof import('../../test/desktop/native-window-evidence').recordNativeWindow>>|undefined;
 let shutdownTask:Promise<void>|undefined;let shutdownExitCode=0;
+checkoutLease?.onLost(()=>{void shutdown('checkout-build-protection-lost',1);});
 async function endpoint(){for(let i=0;i<100;i++){try{const [port,browserPath]=(await readFile(path.join(dataRoot,'DevToolsActivePort'),'utf8')).trim().split(/\r?\n/);const url=`http://127.0.0.1:${port}/json/version`;const data=await fetch(url).then(r=>r.json()) as any;if(data.webSocketDebuggerUrl)return `ws://127.0.0.1:${port}${browserPath}`;}catch{}await new Promise(resolve=>setTimeout(resolve,100));}throw new Error('Internal CDP endpoint did not become ready');}
 if(!app.requestSingleInstanceLock())app.quit();
 else app.whenReady().then(async()=>{
@@ -237,7 +252,7 @@ function shutdown(reason:string,code=0):Promise<void>{
     }
     // app.exit bypasses before-quit/close, so every ordinary exit request can
     // remain blocked until this single cleanup promise has finished.
-    await record('shutdown-complete',{exitCode:shutdownExitCode});app.exit(shutdownExitCode);
+    await record('shutdown-complete',{exitCode:shutdownExitCode});checkoutLease?.release();app.exit(shutdownExitCode);
   })();
   return shutdownTask;
 }

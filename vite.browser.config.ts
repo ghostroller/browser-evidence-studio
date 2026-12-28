@@ -1,11 +1,13 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type UserConfig } from 'vite';
 import path from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
+import { reactWithExternalPreamble } from './scripts/vite-react';
+import { protectedBuildPlugin } from './scripts/toolchain-state.mjs';
 import { createWorkbenchDevProxy, createNodeOwnerDevProxy } from './src/main/workbench/dev-proxy';
 
 /** Used only by start:workbench's fresh synthetic companion. These are public
  * routing identities, never credentials or VITE_-exposed bearer secrets. */
-export default defineConfig(() => {
+export default defineConfig(async ({ command }): Promise<UserConfig> => {
   const browserPort = Number(process.env.BES_WORKBENCH_BROWSER_PORT);
   const targetPort = Number(process.env.BES_WORKBENCH_TARGET_PORT);
   const instanceId = process.env.BES_WORKBENCH_INSTANCE_ID ?? '';
@@ -19,7 +21,7 @@ export default defineConfig(() => {
   const proxy = createWorkbenchDevProxy({ origin, targetPort });
   return {
     root: 'src/renderer', base: './',
-    plugins: [tailwindcss(), {
+    plugins: [...reactWithExternalPreamble(), tailwindcss(), await protectedBuildPlugin(import.meta.dirname,command), {
       name: 'synthetic-workbench-only',
       configureServer(server) { if(ownerProxy)server.middlewares.use(ownerProxy);server.middlewares.use(proxy); },
       transformIndexHtml(html, context) {

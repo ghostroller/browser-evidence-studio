@@ -19,7 +19,7 @@ async function fixture(t: TestContext) {
   let out = '', err = '';
   stdout.on('data', chunk => { out += chunk.toString(); });
   stderr.on('data', chunk => { err += chunk.toString(); });
-  return { workspace, stdout, stderr, output: () => ({ out, err }) };
+  return { workspace, stdout, stderr, toolchainGuard: false, output: () => ({ out, err }) };
 }
 
 test('agent development preserves terminal and raw logs, records nonzero exit and connection discovery without reading secrets', async t => {

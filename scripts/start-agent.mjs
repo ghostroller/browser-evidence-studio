@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { acquireToolchainLease } from './toolchain-state.mjs';
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
 
@@ -25,8 +26,10 @@ function atomicJson(file, value) {
 /** Reuses Forge unchanged. The command override is for synthetic subprocess tests. */
 export async function startAgentDevelopment({ workspace = projectRoot, env = process.env,
   executable = process.execPath, args = [path.join(workspace, 'node_modules/@electron-forge/cli/dist/electron-forge.js'), 'start'],
-  stdout = process.stdout, stderr = process.stderr, stdin = 'inherit', signals = true } = {}) {
+  stdout = process.stdout, stderr = process.stderr, stdin = 'inherit', signals = true, toolchainGuard = true } = {}) {
   workspace = path.resolve(workspace);
+  const checkoutLease = toolchainGuard ? await acquireToolchainLease(workspace, { mode: 'write', env }) : undefined;
+  try {
   const startedAt = new Date().toISOString();
   const launchId = `${startedAt.replaceAll(/[:.]/g, '-')}-${process.pid}-${randomUUID().slice(0, 8)}`;
   const directory = path.join(workspace, 'output', 'dev', launchId);
@@ -75,6 +78,7 @@ export async function startAgentDevelopment({ workspace = projectRoot, env = pro
     requestedSignal = signal; summary.status = 'stopping'; summary.requestedSignal = signal;
     save(); stop();
   };
+  const unwatch = checkoutLease?.onLost(error => { failure ??= error; stop(); });
   const onInterrupt = () => receiveSignal('SIGINT');
   const onTerminate = () => receiveSignal('SIGTERM');
   const record = (stream, chunk) => {
@@ -87,7 +91,7 @@ export async function startAgentDevelopment({ workspace = projectRoot, env = pro
   let result;
   try {
     child = spawn(executable, args, {
-      cwd: workspace, env: { ...env, BES_DATA: dataRoot }, stdio: [stdin, 'pipe', 'pipe'], windowsHide: true,
+      cwd: workspace, env: { ...env, ...checkoutLease?.env, BES_TOOLCHAIN_OPERATION: 'start', BES_DATA: dataRoot }, stdio: [stdin, 'pipe', 'pipe'], windowsHide: true,
     });
     if (signals) { process.on('SIGINT', onInterrupt); process.on('SIGTERM', onTerminate); }
     child.stdout.on('data', chunk => record('stdout', chunk));
@@ -105,6 +109,7 @@ export async function startAgentDevelopment({ workspace = projectRoot, env = pro
     });
   } catch (error) { failure ??= error; result = { exitCode: null, signal: null }; }
   finally {
+    unwatch?.();
     process.off('SIGINT', onInterrupt); process.off('SIGTERM', onTerminate);
     for (const [stream, decoder] of Object.entries(decoders)) {
       const text = decoder.end();
@@ -127,6 +132,7 @@ export async function startAgentDevelopment({ workspace = projectRoot, env = pro
   stdout.write(`Agent development ${summary.status}: ${files.summary}\n`);
   return { summary, exitCode: requestedSignal === 'SIGINT' ? 130 : requestedSignal === 'SIGTERM' ? 143
     : failure ? 1 : typeof result.exitCode === 'number' ? result.exitCode : 1 };
+  } finally { checkoutLease?.release(); }
 }
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
