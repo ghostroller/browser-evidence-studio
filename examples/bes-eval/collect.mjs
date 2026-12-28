@@ -13,16 +13,42 @@ function inspect(mode, n, id) {
     /(仅|请|需|只能).{0,16}(手机京东|京东手机|手机端|客户端|京东APP|APP端).{0,20}(查看|查询|操作)/i.test(
       s,
     );
+  const ignored = [];
+  if (/请先登录|请登录|扫码登录|账号登录|登录已失效|登录已过期|重新登录/.test(body))
+    return { blocked: 'login-text' };
   if (
-    /请先登录|请登录|扫码登录|账号登录|登录已失效|安全验证|完成验证|滑动验证|访问受限|拖动滑块|输入验证码|风险验证|操作频繁|访问异常|访问过于频繁/.test(
+    /安全验证|完成验证|滑动验证|访问受限|拖动滑块|输入验证码|风险验证|操作频繁|访问异常|访问过于频繁/.test(
       body,
-    ) ||
-    all(
-      'input[type=password],a[href*="passport.jd.com/new/login"],iframe[src*="captcha"],iframe[src*="passport"],[class*="captcha"],[id*="captcha"]',
-    ).length
+    )
   )
-    return { blocked: true };
-  if (mode === 'guard') return { ready: document.readyState === 'complete' };
+    return { blocked: 'challenge-text' };
+  for (const [selector, code] of [
+    ['input[type=password]', 'password-control'],
+    ['a[href*="passport.jd.com/new/login"]', 'login-link'],
+    ['iframe[src*="captcha"],[class*="captcha"],[id*="captcha"]', 'challenge-control'],
+    ['iframe[src*="passport"]', 'login-frame'],
+  ]) {
+    for (const el of all(selector)) {
+      const visible = [...el.getClientRects()].some((r) => r.width > 0 && r.height > 0);
+      const zeroFrame =
+        el.tagName === 'IFRAME' &&
+        [getComputedStyle(el).width, getComputedStyle(el).height].includes('0px');
+      if (
+        (visible && !zeroFrame) ||
+        all('input,button,iframe', el).some((c) =>
+          [...c.getClientRects()].some((r) => r.width > 0 && r.height > 0),
+        )
+      )
+        return {
+          blocked: code,
+          ready: document.readyState === 'complete',
+          tiny: el.offsetWidth <= 2 || el.offsetHeight <= 2,
+          addressList: !!all('#addressList .items').length,
+        };
+      ignored.push('not-rendered:' + code);
+    }
+  }
+  if (mode === 'guard') return { ready: document.readyState === 'complete', ignored };
   if (mode === 'scroll') {
     const el = document.scrollingElement;
     el.scrollTop = n === 0 ? 0 : el.scrollTop + innerHeight * 0.8;
@@ -166,7 +192,18 @@ export async function collect(page) {
     pages: [],
     listComplete: false,
   };
-  const out = { status: 'partial', addresses: null, profile: null, years: [group], issues: [] };
+  const out = {
+    status: 'partial',
+    addresses: null,
+    profile: null,
+    years: [group],
+    issues: [],
+    diagnostics: [],
+  };
+  function verify(signal) {
+    out.diagnostics.push(signal);
+    stop('verification');
+  }
   const urls = {
     center: 'https://home.jd.com/',
     home: 'https://www.jd.com/',
@@ -184,17 +221,26 @@ export async function collect(page) {
   async function read(p, kind, mode = 'guard', n, id) {
     const guard = () => {
       const route = p.url().split(/[?#]/)[0];
-      if (route !== urls[kind])
-        stop(
-          /passport|login|captcha|verify|risk|safe\.jd/i.test(route)
-            ? 'verification'
-            : 'unexpected-route',
-        );
+      if (route !== urls[kind]) {
+        if (/passport|login|captcha|verify|risk|safe\.jd/i.test(route))
+          verify('verification-route');
+        stop('unexpected-route');
+      }
     };
     guard();
     const s = await p.evaluate(inspect, mode, n, id);
     guard();
-    if (s.blocked) stop('verification');
+    if (s.blocked) {
+      if (s.ready !== undefined)
+        out.diagnostics.push(
+          s.ready ? 'loaded' : 'loading',
+          s.tiny ? 'tiny-control' : 'visible-control',
+          s.addressList ? 'address-present' : 'no-address',
+        );
+      verify(s.blocked);
+    }
+    for (const signal of s.ignored ?? [])
+      if (!out.diagnostics.includes(signal)) out.diagnostics.push(signal);
     return s;
   }
   async function wait(fn) {
@@ -209,7 +255,7 @@ export async function collect(page) {
     await read(page, stage);
     stage = kind;
     const response = await page.goto(urls[kind], { waitUntil: 'domcontentloaded', timeout: 30000 });
-    if ([401, 403, 429].includes(response?.status())) stop('verification');
+    if ([401, 403, 429].includes(response?.status())) verify('http-' + response.status());
     if (!response || response.status() >= 400) stop('http-error');
     await read(page, stage);
     await page.waitForNetworkIdle({ idleTime: 500, timeout: 5000 }).catch(() => {});

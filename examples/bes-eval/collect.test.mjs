@@ -9,7 +9,7 @@ import { archive } from './archive.mjs';
 import { DatabaseSync } from 'node:sqlite';
 const png =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=';
-function fixture(ids, blocked = false) {
+function fixture(ids, blocked = false, extra = '') {
   const trace = [];
   class Page extends EventEmitter {
     constructor() {
@@ -31,7 +31,14 @@ function fixture(ids, blocked = false) {
           return this.textContent;
         },
       });
-      w.HTMLElement.prototype.getClientRects = () => [{}];
+      w.HTMLElement.prototype.getClientRects = function () {
+        return [
+          {
+            width: this.style.width === '0px' ? 0 : 100,
+            height: this.style.height === '0px' ? 0 : 24,
+          },
+        ];
+      };
       Object.defineProperty(w.document, 'scrollingElement', { value: w.document.documentElement });
     }
     async goto(url) {
@@ -45,7 +52,8 @@ function fixture(ids, blocked = false) {
         };
       } else if (url.includes('easybuy'))
         this.html(
-          '<div id="addressList"><div class="sm"><div class="items"><div class="label">收货人：</div><div>合成</div></div></div></div>',
+          '<div id="addressList"><div class="sm"><div class="items"><div class="label">收货人：</div><div>合成</div></div></div></div>' +
+            extra,
         );
       else if (url.includes('/user/info'))
         this.html(
@@ -162,6 +170,35 @@ test.each([
     vi.useRealTimers();
     await page.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+test.each([
+  ['<iframe src="https://passport.example.invalid/" style="width:0;height:0"></iframe>', null],
+  ['<div>请先登录</div>', 'login-text'],
+  ['<div>扫码登录</div>', 'login-text'],
+  ['<input type="password">', 'password-control'],
+  ['<div>输入验证码</div>', 'challenge-text'],
+  ['<div>安全验证</div>', 'challenge-text'],
+  ['<iframe src="https://passport.example.invalid/"></iframe>', 'login-frame'],
+  ['<div id="captcha"></div>', 'challenge-control'],
+])('guard address controls %s', async (extra, signal) => {
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  const { page, trace } = fixture(['567'], false, extra);
+  try {
+    const result = collect(page);
+    await vi.runAllTimersAsync();
+    const value = await result;
+    if (!signal) {
+      expect(value.status).toBe('complete');
+      expect(value.diagnostics).toContain('not-rendered:login-frame');
+    } else {
+      expect(value.reason).toBe('verification');
+      expect(value.diagnostics).toContain(signal);
+      expect(trace).toHaveLength(0);
+    }
+  } finally {
+    vi.useRealTimers();
+    await page.close();
   }
 });
 test.each([true, false])(
