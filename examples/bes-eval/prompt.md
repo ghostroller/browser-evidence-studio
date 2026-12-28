@@ -1,0 +1,1 @@
+根据 ORDER-001 教程编写单文件 ES 模块，导出 async run({page,input})。使用提供的 Puppeteer Page 打开 input.baseUrl 下的 /orders?variant=...，保留 input.variant，等待列表就绪，遍历分页并读取详情。返回 {orders, details, pagination}。前两项各为按 id 去重的数组，每条保留 id、title、amountCents（整数分）、status、imageOrderId 和 imageUrl（站内相对路径），详情另含 trackingId（未发货为 null）。pagination 包含 pages、complete、expectedTotal。无法完成时抛错或显式标记 complete 为 false。只访问本地合成站。
