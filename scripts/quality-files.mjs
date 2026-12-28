@@ -13,6 +13,8 @@ export const formattedFiles = [
   'src/main/services/tutorial-access.ts',
   'test/unit/tutorial-access.test.ts',
   'skills/browser-evidence-studio/scripts/tutorial.mjs',
+  'skills/browser-evidence-studio/scripts/review.mjs',
+  'test/unit/tutorial-review.test.ts',
   'src/main/services/narration.ts',
   'src/main/services/tutorial-response.ts',
   'src/renderer/components/tutorial.tsx',
