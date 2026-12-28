@@ -1,6 +1,6 @@
 ## 2026-12-28 · 可选讲解
 
-启动 Electron 前，可将 BES_FFMPEG、BES_WHISPER_CLI、BES_WHISPER_MODEL 分别设置为受信本机 FFmpeg、whisper.cpp 的 whisper-cli 和本地多语言模型的绝对路径。使用本机文件，应用不自动安装或上传。录制格式 WebM Opus，约 60 MiB 自动停止，提交上限 64 MiB。先将原音独立写入数据根的 narration/<录制 ID>/<时间戳-随机标识>/original.webm，随后在同目录生成 16 kHz 单声道 speech.wav、speech.json。停止讲解后请等保存完成再退出，录音期间存于内存。未配置或转写失败时保留已写入的原音，预览会列出暂不可读的片段数量。未提供自动重试。讲解按本机时间和转写片段毫秒偏移关联前后两秒内的操作，不表示已确认因果关系。
+启动 Electron 前，可将 BES_FFMPEG、BES_WHISPER_CLI、BES_WHISPER_MODEL 分别设置为受信本机 FFmpeg、whisper.cpp 的 whisper-cli 和本地多语言模型的绝对路径。使用本机文件，应用不自动安装或上传。录制格式 WebM Opus，约 60 MiB 自动停止，提交上限 64 MiB。先将原音独立写入数据根的 narration/<录制 ID>/<时间戳-随机标识>/original.webm，随后每次在独立 attempt-UUID 目录生成 16 kHz 单声道 speech.wav、speech.json，验证后读取 complete.json。兼容旧目录直接保存的 speech.json。停止讲解后请等保存完成再退出，录音期间存于内存。未配置或转写失败时保留已写入的原音，预览会列出暂不可读的片段数量。文件预检仅确认绝对路径和非空普通文件，实际解码和识别仍可能失败。在原始录制中选择示范的“原件诊断” → “运行摘要” → “补转未完成的讲解”。只处理缺失或不可读的转写，保留原音、旧结果和失败目录。讲解按本机时间和转写片段毫秒偏移关联前后两秒内的操作，不表示已确认因果关系。
 
 # 环境与依赖
 

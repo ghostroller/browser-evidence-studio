@@ -97,6 +97,28 @@ export function Microphone({ runId }: { runId?: string }) {
       r?.stream.getTracks().forEach((t) => t.stop());
     };
   }, [runId]);
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    if (!runId) return;
+    let valid = true;
+    setNotice('检查离线转写配置中…');
+    void client.call('speechStatus', {}).then(
+      (missing) => {
+        if (valid)
+          setNotice(
+            missing.length
+              ? '缺少 ' + missing.join('、') + '，可先录音，稍后补转。'
+              : '离线转写文件已就绪',
+          );
+      },
+      () => {
+        if (valid) setNotice('无法检查转写配置，可先录音。');
+      },
+    );
+    return () => {
+      valid = false;
+    };
+  }, [runId, client]);
   async function begin() {
     if (!runId || busy || recorder.current) return;
     const current = generation.current;
@@ -129,9 +151,14 @@ export function Microphone({ runId }: { runId?: string }) {
           const audio = await new Blob(chunks).arrayBuffer();
           const result = await client.call('narration', { runId, clip: { at, audio } });
           if (current === generation.current)
-            setStatus(result.unavailable ? '部分语音尚未转写' : '原音与转写已分开保存');
-        } catch (e) {
-          if (current === generation.current) setStatus(String(e));
+            setStatus(
+              result.unavailable
+                ? '原音已保存，' + result.unavailable + ' 段未转写。请在运行摘要补转。'
+                : '原音与转写已分开保存',
+            );
+        } catch {
+          if (current === generation.current)
+            setStatus('未能确认原音保存，请保留窗口并检查磁盘和录制状态。');
         } finally {
           if (current === generation.current) setBusy(false);
         }
@@ -161,6 +188,7 @@ export function Microphone({ runId }: { runId?: string }) {
       >
         {live ? '● 停止讲解' : '录制讲解'}
       </Button>
+      <small>{notice}</small>
       {status && <small role="status">{status}</small>}
     </>
   );
@@ -181,6 +209,33 @@ export function Tutorial({ run }: { run: WorkbenchRunSummary }) {
     },
     [],
   );
+  const [speech, setSpeech] = useState('');
+  async function retrySpeech() {
+    const token = ++round.current;
+    setPending(true);
+    setPreview('');
+    setError('');
+    setSpeech('正在检查并补转原音…');
+    try {
+      const result = await client.call('narration', { runId: run.id, retry: true });
+      if (token !== round.current) return;
+      setSpeech(
+        !result.total
+          ? '未找到已保存的讲解片段。'
+          : result.unavailable
+            ? result.unavailable +
+              ' 段未转写。' +
+              (result.missing.length
+                ? '请配置 ' + result.missing.join('、') + ' 后重启再试。'
+                : '请检查原音和本机转写工具后重试。')
+            : result.total + ' 段转写可读，请重新预览教程。',
+      );
+    } catch {
+      if (token === round.current) setSpeech('无法读取讲解目录，请检查录制及本机文件权限。');
+    } finally {
+      if (token === round.current) setPending(false);
+    }
+  }
   async function prepare() {
     const token = ++round.current;
     setPending(true);
@@ -325,6 +380,10 @@ export function Tutorial({ run }: { run: WorkbenchRunSummary }) {
         />
         包含讲解文字与附近操作
       </label>
+      <Button disabled={pending} onClick={() => void retrySpeech()}>
+        补转未完成的讲解
+      </Button>
+      {speech && <p role="status">{speech}</p>}
       <Button disabled={pending} onClick={() => void prepare()}>
         {pending ? '正在读取…' : '预览教程'}
       </Button>
