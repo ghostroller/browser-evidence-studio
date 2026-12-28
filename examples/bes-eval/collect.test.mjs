@@ -48,6 +48,8 @@ function fixture(ids, blocked = false, extra = '') {
         this.dom.window.document.querySelector('div').onclick = () => {
           const p = new Page();
           void p.goto('https://easybuy.jd.com/address/getEasyBuyList.action');
+          if (extra.includes('data-transient'))
+            setTimeout(() => p.dom.window.document.querySelector('#ttbar-login').remove(), 6000);
           this.emit('popup', p);
         };
       } else if (url.includes('easybuy'))
@@ -172,7 +174,14 @@ test.each([
     rmSync(dir, { recursive: true, force: true });
   }
 });
+const headerLogin =
+  '<li id="ttbar-login"><a href="https://passport.jd.com/new/login">请登录</a></li>';
 test.each([
+  [headerLogin, 'persistent-header-login'],
+  [headerLogin + '<div>安全验证</div>', 'challenge-text'],
+  [headerLogin + '<div>请登录</div>', 'login-text'],
+  [headerLogin + '<input type="password">', 'password-control'],
+  [headerLogin.replace('<li ', '<li data-transient '), null],
   ['<iframe src="https://passport.example.invalid/" style="width:0;height:0"></iframe>', null],
   ['<div>请先登录</div>', 'login-text'],
   ['<div>扫码登录</div>', 'login-text'],
@@ -190,7 +199,9 @@ test.each([
     const value = await result;
     if (!signal) {
       expect(value.status).toBe('complete');
-      expect(value.diagnostics).toContain('not-rendered:login-frame');
+      expect(value.diagnostics).toContain(
+        extra.includes('data-transient') ? 'header-resolved' : 'not-rendered:login-frame',
+      );
     } else {
       expect(value.reason).toBe('verification');
       expect(value.diagnostics).toContain(signal);

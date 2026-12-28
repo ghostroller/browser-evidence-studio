@@ -14,8 +14,15 @@ function inspect(mode, n, id) {
       s,
     );
   const ignored = [];
-  if (/请先登录|请登录|扫码登录|账号登录|登录已失效|登录已过期|重新登录/.test(body))
-    return { blocked: 'login-text' };
+  const login = /请先登录|请登录|扫码登录|账号登录|登录已失效|登录已过期|重新登录/g;
+  const loginTexts = body.match(login) ?? [];
+  const header = all('#ttbar-login a').find((el) => compact(el) === '请登录');
+  const pendingHeader =
+    header &&
+    loginTexts.length === 1 &&
+    loginTexts[0] === '请登录' &&
+    !!all('#addressList .items,.user-set .form,.order-info-mod').length;
+  if (loginTexts.length && !pendingHeader) return { blocked: 'login-text' };
   if (
     /安全验证|完成验证|滑动验证|访问受限|拖动滑块|输入验证码|风险验证|操作频繁|访问异常|访问过于频繁/.test(
       body,
@@ -29,6 +36,7 @@ function inspect(mode, n, id) {
     ['iframe[src*="passport"]', 'login-frame'],
   ]) {
     for (const el of all(selector)) {
+      if (code === 'login-link' && pendingHeader && el === header) continue;
       const visible = [...el.getClientRects()].some((r) => r.width > 0 && r.height > 0);
       const zeroFrame =
         el.tagName === 'IFRAME' &&
@@ -48,6 +56,7 @@ function inspect(mode, n, id) {
       ignored.push('not-rendered:' + code);
     }
   }
+  if (pendingHeader) return { pendingHeader: true };
   if (mode === 'guard') return { ready: document.readyState === 'complete', ignored };
   if (mode === 'scroll') {
     const el = document.scrollingElement;
@@ -123,9 +132,10 @@ function inspect(mode, n, id) {
       },
     };
   }
-  const header = els('filterOptionsTitleLeft')[0];
+  const filterHeader = els('filterOptionsTitleLeft')[0];
   const box =
-    header && els('selectContainer', header).find((e) => /订单|个月|年内/.test(compact(e)));
+    filterHeader &&
+    els('selectContainer', filterHeader).find((e) => /订单|个月|年内/.test(compact(e)));
   const sel = box && els('select', box)[0];
   const year = compact(sel);
   const choose = (e) => {
@@ -228,7 +238,17 @@ export async function collect(page) {
       }
     };
     guard();
-    const s = await p.evaluate(inspect, mode, n, id);
+    let s = await p.evaluate(inspect, mode, n, id);
+    if (s.pendingHeader) {
+      out.diagnostics.push('header-pending');
+      for (let i = 0; i < 40 && s.pendingHeader; i++) {
+        await delay(250);
+        guard();
+        s = await p.evaluate(inspect, mode, n, id);
+      }
+      if (s.pendingHeader) verify('persistent-header-login');
+      if (!s.blocked) out.diagnostics.push('header-resolved');
+    }
     guard();
     if (s.blocked) {
       if (s.ready !== undefined)
