@@ -51,11 +51,13 @@ export function createBrowserMaterialPort(root: string, materials: ProjectMateri
     for await (const entry of folder) {
       if (++scanned > 2000) throw new WorkbenchError('unavailable');
       if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name <= after) continue;
-      const source = await manifest(entry.name);
+      let source: Record<string, unknown>;
+      try { source = await manifest(entry.name); }
+      catch { continue; } // Never expose a directory whose ownership cannot be established.
       bytes += Buffer.byteLength(JSON.stringify(source));
       if (bytes > 8 * 1024 * 1024) throw new WorkbenchError('unavailable');
       if (source.projectId !== projectId || source.status !== 'sealed') continue;
-      if (source.id !== entry.name || typeof source.sealedAt !== 'string' || !Number.isFinite(Date.parse(source.sealedAt))) throw new WorkbenchError('unavailable');
+      if (source.id !== entry.name || typeof source.sealedAt !== 'string' || !Number.isFinite(Date.parse(source.sealedAt))) continue;
       candidates.push({ recordingId: entry.name, sealedAt: source.sealedAt });
       candidates.sort((a, b) => a.recordingId < b.recordingId ? -1 : a.recordingId > b.recordingId ? 1 : 0);
       if (candidates.length > budget.limit + 1) candidates.pop();

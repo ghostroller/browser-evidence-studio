@@ -367,7 +367,6 @@ export class FileMaterialService implements MaterialService {
       (raw.baseRevisionId !== undefined && typeof raw.baseRevisionId !== 'string') ||
       typeof raw.updatedAt !== 'string') throw new MaterialError('INVALID_RECORD', 'Draft identity or schema is damaged.', 500);
     const content = validateContent(raw.content);
-    await this.checkScopedSources(projectId, content);
     return { schemaVersion: 1, projectId, draftId, draftRevision: raw.draftRevision as number,
       ...(raw.baseRevisionId === undefined ? {} : { baseRevisionId: id(raw.baseRevisionId, 'baseRevisionId') }),
       author: authorOf(raw.author), updatedAt: raw.updatedAt, content };
@@ -380,11 +379,11 @@ export class FileMaterialService implements MaterialService {
       throw new MaterialError('INVALID_RECORD', 'Revision identity or schema is damaged.', 500);
     }
     const content = validateContent(raw.content);
-    await this.checkScopedSources(projectId, content);
     const contentHash = checkHash(raw.contentHash);
     if (materialContentHash(content) !== contentHash) throw new MaterialError('HASH_MISMATCH', 'Revision content differs from its immutable hash.', 409);
     return { schemaVersion: 1, projectId, revisionId,
       ...(raw.parentRevisionId === undefined ? {} : { parentRevisionId: id(raw.parentRevisionId, 'parentRevisionId') }),
+      ...(Array.isArray(raw.sourceIssues) && raw.sourceIssues.every(item => typeof item === 'string') ? { sourceIssues: raw.sourceIssues } : {}),
       contentHash, createdAt: raw.createdAt, author: authorOf(raw.author), content };
   }
   private async checkRecordingRefs(root: string, projectId: string, content: MaterialContent, previous?: MaterialContent): Promise<void> {
@@ -476,7 +475,32 @@ export class FileMaterialService implements MaterialService {
       return { status: 'saved', draft };
     });
   }
-  private async archiveSources(root: string, projectId: string, content: MaterialContent, preparing = false) {
+  private async developmentIssues(root: string, projectId: string, content: MaterialContent) {
+    const recordings = await this.archiveSources(root, projectId, content, false, true);
+    const issues = recordings.filter(item => item.status !== 'sealed').map(item => 'recording:' + item.id);
+    const verifier = this.sourceVerifier;
+    async function check(key: string, verify: () => Promise<boolean>) {
+      try { if (await verify()) return; }
+      catch { issues.push(key + ':unavailable'); return; }
+      issues.push(key);
+    }
+    for (const card of content.checkpoints) {
+      await check('checkpoint:' + card.id, async () => await verifier?.position(card.anchor) === 'reliable');
+    }
+    const reliable = async (target: Parameters<MaterialSourceVerifier['target']>[0]) =>
+      !!verifier && await verifier.position(target.position) === 'reliable' && await verifier.target(target);
+    for (const note of content.annotations) {
+      if (note.bindingStatus === 'bound' && note.target) await check('annotation:' + note.id, () => reliable(note.target!));
+    }
+    for (const field of content.fields) {
+      if (field.bindingStatus === 'bound' && field.target) await check('field:' + field.id, () => reliable(field.target!));
+      for (const example of field.examples ?? []) {
+        if (example.bindingStatus === 'bound') await check('example:' + field.id + ':' + example.id, () => reliable(example.target));
+      }
+    }
+    return issues;
+  }
+  private async archiveSources(root: string, projectId: string, content: MaterialContent, preparing = false, development = false) {
     const recordings: Array<{id:string; status:string}> = [];
     for (const recordingId of content.recordingRefs) {
       const manifest = await readJson(path.join(root, 'runs', recordingId, 'manifest.json'), root);
@@ -485,7 +509,7 @@ export class FileMaterialService implements MaterialService {
         throw new MaterialError('INVALID_SOURCE', 'Recording identity or project mismatch.', 403);
       }
       const { status, sealedAt } = manifest;
-      if (preparing && (status === 'recording' || status === 'sealing')) {
+      if (((preparing || development) && status === 'interrupted') || (preparing && (status === 'recording' || status === 'sealing'))) {
         recordings.push({ id: recordingId, status });
         continue;
       }
@@ -541,14 +565,18 @@ export class FileMaterialService implements MaterialService {
           if (stable(stored) !== stable(revision)) throw new MaterialError('OPERATION_CONFLICT','Saved archive manifest differs from its operation receipt.',409);
           manifestSaved = true;
         } else {
-          await this.checkRecordingRefs(root, projectId, revision.content);
-          await this.archiveSources(root, projectId, revision.content);
+          if (revision.sourceIssues) {
+            const issues = await this.developmentIssues(root, projectId, revision.content);
+            if (stable(issues) !== stable(revision.sourceIssues)) throw new MaterialError('OPERATION_CONFLICT', 'Source diagnostics changed during recovery.', 409);
+          } else {
+            await this.checkRecordingRefs(root, projectId, revision.content);
+            await this.archiveSources(root, projectId, revision.content);
+          }
         }
       } else {
         if (draft.draftRevision !== expectedDraftRevision) throw new MaterialConflictError(draft, expectedDraftRevision);
-        await this.checkRecordingRefs(root, projectId, draft.content);
-        await this.archiveSources(root, projectId, draft.content);
-        revision={schemaVersion:1,projectId,revisionId:randomUUID(),...(draft.baseRevisionId?{parentRevisionId:draft.baseRevisionId}:{}),contentHash:materialContentHash(draft.content),createdAt:new Date().toISOString(),author,content:clone(draft.content)};
+        const sourceIssues = await this.developmentIssues(root, projectId, draft.content);
+        revision={schemaVersion:1,...(sourceIssues.length ? {sourceIssues} : {}),projectId,revisionId:randomUUID(),...(draft.baseRevisionId?{parentRevisionId:draft.baseRevisionId}:{}),contentHash:materialContentHash(draft.content),createdAt:new Date().toISOString(),author,content:clone(draft.content)};
         if(journalFile)await writeRecord(journalFile,{draftId,expectedDraftRevision,author,revision});
       }
       if (!manifestSaved) {

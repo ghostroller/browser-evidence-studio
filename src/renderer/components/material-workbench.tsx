@@ -676,7 +676,7 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
       if (!current()) return;
       publication.current=null;persistSnapshot({...saved.snapshot,publication:publication.current},true);
       await openDraft(selected.draftId,true);if(!ownsSession()||draftRef.current?.draftId!==selected.draftId)return;const reopened=selectionRequest.current;await refreshLists();if(!ownsSession()||selectionRequest.current!==reopened||draftRef.current?.draftId!==selected.draftId)return;onPublished?.(revision.revisionId);
-      if (ownsSession() && draftRef.current?.draftId === selected.draftId) setNotice(`已保存存档版本 ${revision.revisionId}；发布不表示人工验收通过。`);
+      if (ownsSession() && draftRef.current?.draftId === selected.draftId) setNotice(`已保存存档版本 ${revision.revisionId}；发布不表示人工验收通过。${revision.sourceIssues?.length ? "仅供开发，以下来源未核实：" + revision.sourceIssues.join("、") : ""}`);
     } catch (failure) {
       if (current()) {
         if(!acknowledgedRevision&&publication.current)try{const result=await call('materialPublicationStatus',{operationId:publication.current.operationId});if(current()&&result.stage==='not-started')publication.current=null;}catch{/* Unknown status retains the operation ID. */}

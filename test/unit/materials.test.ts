@@ -46,6 +46,29 @@ afterEach(async () => {
 });
 
 describe('project materials', () => {
+  it('keeps twenty fields when a historical node disappears', async () => {
+    const draft = await service.createDraft(PROJECT, 'human');
+    const content = fixture();
+    for (let i = 1; i < 20; i++) {
+      content.fields.push({ id: 'field-' + i, name: 'Field ' + i, dataset: 'orders', description: 'Keep me', sourcePolicy: 'any-evidenced' });
+    }
+    await service.updateDraft(PROJECT, draft.draftId, 0, content, 'human');
+    const degraded = new FileMaterialService(root, { position: async () => 'reliable', target: async () => false });
+    const saved = await degraded.publish(PROJECT, draft.draftId, 1, 'human');
+    expect(saved).toMatchObject({ sourceIssues: ['annotation:note-one', 'field:amount'] });
+    expect(await service.revision(PROJECT, saved.revisionId)).toEqual(saved);
+    expect(saved.content.fields).toEqual(content.fields);
+  });
+
+  it('preserves interrupted source identity for development', async () => {
+    const draft = await service.createDraft(PROJECT, 'human');
+    await service.updateDraft(PROJECT, draft.draftId, 0, fixture(), 'human');
+    await fs.writeFile(path.join(root, 'runs/recording-two/manifest.json'), JSON.stringify({
+      id: 'recording-two', projectId: PROJECT, schemaVersion: 1, status: 'interrupted',
+    }));
+    expect(await service.publish(PROJECT, draft.draftId, 1, 'human')).toMatchObject({ sourceIssues: ['recording:recording-two'] });
+  });
+
   it('keeps one project requirement shared by two demonstrations and preserves V1 across V2', async () => {
     const draft = await service.createDraft(PROJECT, 'human');
     const source = fixture();

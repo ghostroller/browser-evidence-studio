@@ -78,6 +78,7 @@ export interface TaskMaterialDraft {
 }
 /** Immutable manifest and content. A revision is not a human approval. */
 export interface TaskMaterialRevision {
+  sourceIssues?: string[];
   schemaVersion: 1;
   projectId: string;
   revisionId: string;
