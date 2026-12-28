@@ -22,7 +22,7 @@ test('normal startup has no synthetic mode; explicit mode requires new empty iso
     expect(() => resolveSyntheticWorkbenchMode({ ...env, ...patch }, appData, false)).toThrow();
   }
   expect(() => resolveSyntheticWorkbenchMode(env, appData, true)).toThrow();
-  const linked = path.join(parent, 'linked'); await symlink(root, linked);
+  const linked = path.join(parent, 'linked'); await symlink(root, linked, process.platform === 'win32' ? 'junction' : 'dir');
   expect(() => resolveSyntheticWorkbenchMode({ ...env, BES_DATA: linked }, appData, false)).toThrow();
   await writeFile(path.join(root, 'workspace.json'), '{}');
   expect(() => resolveSyntheticWorkbenchMode(env, appData, false)).toThrow('empty');
@@ -32,8 +32,8 @@ test('synthetic path validation cannot inspect a normalized empty root then open
   const fresh = path.join(parent, 'fresh'), actual = path.join(parent, 'actual');
   await mkdir(fresh, { mode: 0o700 }); await mkdir(path.join(actual, 'sub'), { recursive: true });
   await mkdir(path.join(actual, 'fresh')); await writeFile(path.join(actual, 'fresh', 'sentinel'), 'existing synthetic data');
-  await symlink(path.join(actual, 'sub'), path.join(parent, 'redirect'));
-  const env = { BES_WORKBENCH_SYNTHETIC: '1', BES_WORKBENCH_ORIGIN: 'http://127.0.0.1:43210', BES_DATA: `${parent}/redirect/../fresh` };
+  await symlink(path.join(actual, 'sub'), path.join(parent, 'redirect'), process.platform === 'win32' ? 'junction' : 'dir');
+  const env = { BES_WORKBENCH_SYNTHETIC: '1', BES_WORKBENCH_ORIGIN: 'http://127.0.0.1:43210', BES_DATA: [parent, 'redirect', '..', 'fresh'].join(path.sep) };
   expect(() => resolveSyntheticWorkbenchMode(env, path.join(parent, 'appData'), false)).toThrow('canonical');
 });
 async function fixture(write = atomicJson) {

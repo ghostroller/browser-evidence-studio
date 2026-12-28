@@ -40,7 +40,7 @@ test('absent catalog is empty but corrupt, oversized and linked descriptors fail
   await expect(f.executions.list('project', budget)).rejects.toBeTruthy();
   await writeFile(path.join(item.directory, 'host-state.json'), JSON.stringify(item.state));
   await writeFile(path.join(item.directory, 'binding.json'), 'x'.repeat(16 * 1024 + 1)); await expect(f.executions.list('project', budget)).rejects.toMatchObject({ status: 413 });
-  const g = await fixture(); await mkdir(path.join(g.root, 'executions')); await symlink(f.root, path.join(g.root, 'executions', 'linked'));
+  const g = await fixture(); await mkdir(path.join(g.root, 'executions')); await symlink(f.root, path.join(g.root, 'executions', 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
   await expect(g.executions.list('project', budget)).rejects.toMatchObject({ status: 409 });
 });
 test.each(['projectId', 'executionId', 'materialRevisionId', 'codeFingerprint', 'attemptId', 'reportId', 'contentHash'])('saved report %s mismatch is rejected by summary, list and item reads', async mismatch => {
