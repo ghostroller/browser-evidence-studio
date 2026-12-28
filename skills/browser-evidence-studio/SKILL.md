@@ -3,6 +3,12 @@ name: browser-evidence-studio
 description: 按一次只读授权自动发现和导出已封存的 BES 人工示范，阅读离线 bes-tutorial/1 示范，生成独立 Puppeteer 单脚本，或接续 Browser Evidence Studio 已固定资料版本的项目任务，按当前任务授权读取示范证据、探索页面、试跑普通 Puppeteer 脚本并核验结果。用于该客户端生成的 task.md/manifest.json/access.json 交接。
 ---
 
+## 本机测试版优先规则
+
+仅在用户指定的测试实例通过 Bearer 校验、/v1/health 返回相同 instanceId 且 localAgentTest 为 true 时适用。项目根运行 pnpm run start:agent:test，专用目录 output/local-agent-test。对该连接先运行 node scripts/tutorial.mjs --connection "<绝对路径>" --projects，再用 --project "<目标 ID>" 配合 --inspect 或 --output "<新文件>"。按用户目标唯一匹配，歧义先问，禁止取列表首项。已知录制再传 --run。无需桌面切项目、tutorial-access.json 或人工签发。
+
+其他任务用同一 Bearer 向 /v1/local-agent POST JSON，每次带 instanceId 和明确 projectId。action=task 带 capabilities，浏览器任务先 action=session 核对目标，再附 sessionId、profileId、leaseEpoch、pageIds、origins。使用 result.authorizationId 调普通 API。action=handoff 带具备 materials-read 和 handoff-export 的 authorizationId、revisionId、contentHash。只申请任务所需范围，人工接管或撤销后停止。测试版不代替人工验收。下文人工签发步骤适用于普通实例。
+
 ## 自动读取已封存示范
 
 用户要从 BES 最近一次示范生成脚本且没有提供教程时，优先使用本 Skill 目录中的 scripts/tutorial.mjs。由 Agent 自行运行，无需用户预览、勾选、下载、发布资料或重录。使用可信客户端“连接信息”或本次启动上下文给出的 agent-connection.json 绝对路径，不搜索其他用户目录、不打印连接文件、令牌、讲解或订单。只访问本次用户指定的本机实例。

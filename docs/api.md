@@ -1,5 +1,18 @@
 # 本机 HTTP API
 
+## 本机 Agent 测试版
+
+在独立 checkout 执行 `pnpm run start:agent:test`。只使用该工作树 output/local-agent-test，忽略外部 BES_DATA。此目录会保留测试资料，首次为空。仅在这里准备合成项目、登录环境和示范。不要复制真实连接或 profile。普通启动及打包版均无此入口。
+
+以该目录 connection/agent-connection.json 的 Bearer 请求 /v1/health，核对 instanceId 和 localAgentTest=true。仅受信任的本机原生客户端可用同一 Bearer POST /v1/local-agent，禁止 Origin 和 Sec-Fetch-Site。每次 JSON 带 instanceId、action，除 projects 外必须指定 projectId。成功读取响应 result。
+
+- projects 返回未归档项目 id/name，禁止默认选首项。tutorial 返回最新已封存示范绑定和临时授权，可带 runId 防止目标变化。继续按下文 tutorialLatest 和 tutorialPage 读取。不会写入或使用人工 tutorial-access.json。
+- task 按 capabilities 签发 local-test 授权，支持 materials-read、materials-edit、history-read、results-read、handoff-export、page-read、page-act、page-create、execute。8 小时或 10000 次操作，以先到为准。示范另走 tutorial，10 分钟或 2048 次。沿用每实例 128 份授权上限。复用有效授权，撤销后停止。
+- 浏览器任务先用 session 获取当前项目已打开的会话与页面。核对目标后 task 附 sessionId、profileId、leaseEpoch、pageIds 和精确 origins。写操作与执行会按既有流程移交 Agent 控制权。执行仍需已登记目录和固定资料。后续普通 HTTP 请求带 authorizationId，保留幂等键、作业归属、取消和目标检查。
+- handoff 带 authorizationId、revisionId、contentHash，要求同项目的测试授权包含 materials-read 与 handoff-export。只导出固定交接包。
+- 不自动登录、开关录制、答复人工接管、确认实现映射、接受结果、放行浏览器系统权限或清理原件。旧单次验证启动授权不对 HTTP 开放，测试 Agent 使用 execute。浏览器工作台配对、Node 所有者和安装版流程不变。
+
+
 ## 2026-12-29 · 读取最近封存的人工示范
 
 在 Electron 选择目标项目，打开“任务授权”，核对开始时间，点“授权 Agent 读取最近一次已封存示范”。不需要打开登录环境、勾选内容、预览、标字段、固定资料或生成交接包。按钮单独授予 tutorial-read，10 分钟、2048 次操作，仅限本实例、本项目、本轮。已有 history-read、materials-read 不自动获得这项权限。可在同一面板撤销，已保存的副本不会随撤销删除。

@@ -1,5 +1,6 @@
 // Incremental formatting adoption: complete files, never edited line fragments.
 export const formattedFiles = [
+  'src/main/services/local-agent.ts',
   'src/shared/tutorial.ts',
   'src/main/services/tutorial-access.ts',
   'test/unit/tutorial-access.test.ts',

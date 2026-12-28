@@ -17,7 +17,7 @@ for(const method of RESULTS)PROJECT_METHODS.add(method);
 
 /** B's writer/version guard serializes material changes. Historical reads never
  * enter Studio's browser-operation queue or change the selected live page. */
-export async function dispatchProject(studio: Studio, method: string, body: any, source: 'api' | 'ui', signal?: AbortSignal): Promise<unknown> {
+export async function dispatchProject(studio: Studio, method: string, body: any, source: 'api' | 'ui' | 'local-test', signal?: AbortSignal): Promise<unknown> {
   ensure(typeof body.projectId === 'string' && studio.projects.some(project => project.id === body.projectId), 'Unknown project', 404);
   if (method === 'materialPublicationStatus') { ensure(source==='ui','Publication recovery requires trusted UI',403);return studio.materials.service.publicationStatus(body.projectId,body.operationId); }
   if (method === 'prepareMaterialArchive') { ensure(source==='ui','Archive preparation requires trusted UI',403);return studio.materials.service.prepareArchive(body.projectId,body.draftId); }
@@ -34,7 +34,7 @@ export async function dispatchProject(studio: Studio, method: string, body: any,
   if (method === 'authorizeTask') { ensure(source === 'ui', 'Only the trusted client can authorize a task', 403); return body.capabilities?.includes('tutorial-read') ? authorizeTutorial(studio,body) : studio.authorizeTask(body); }
   if (method === 'revokeTask') { ensure(source === 'ui', 'Only the trusted client can revoke task authorization', 403); return studio.revokeTask(body); }
   if (method === 'exportFixedTaskHandoff') {
-    ensure(source === 'ui', 'A fixed task handoff must be prepared in the trusted client', 403);
+    ensure(source === 'ui'||source==='local-test', 'A fixed task handoff must be prepared in the trusted client', 403);
     ensure(typeof body.authorizationId === 'string' && typeof body.revisionId === 'string' && typeof body.contentHash === 'string', 'Choose a task authorization and fixed revision', 422);
     ensure(typeof studio.connection?.file === 'string', 'The current local API connection is unavailable', 409);
     const grant = studio.tasks.get(body.authorizationId);
@@ -51,6 +51,7 @@ export async function dispatchProject(studio: Studio, method: string, body: any,
       signal,
     });
   }
+  ensure(source!=='local-test','Only fixed handoff export is available through this entry',403);
   // Discovery reveals scope and status, never a browser credential or API token.
   if (method === 'taskAuthorizations') return { instanceId: studio.instanceId, items: studio.tasks.list(body.projectId) };
   if(method==='tutorialLatest'||method==='tutorialPage')return queryTutorial(studio,method,body,signal);

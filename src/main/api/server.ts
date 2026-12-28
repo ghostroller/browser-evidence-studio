@@ -11,6 +11,7 @@ const BODY_LIMIT = 64 * 1024;
 const JSON_LIMIT = 32 * 1024;
 const JOB_RESULT_LIMIT = 24 * 1024;
 export interface ApiOptions {
+  localAgent?: (body:Record<string,unknown>)=>Promise<unknown>;
   root: string;
   instanceId?: string;
   dispatch: (method: string, body: Record<string, unknown>, source: 'api', context?: { signal?: AbortSignal }) => unknown | Promise<unknown>;
@@ -177,8 +178,14 @@ export async function startApi(options: ApiOptions): Promise<ApiHandle> {
       if (!timingSafeEqual(createHash('sha256').update(supplied).digest(), tokenHash)) throw new ApiError('UNAUTHORIZED', 'A valid local API bearer token is required.', 401);
       if (!request.url?.startsWith('/') || request.url.startsWith('//')) throw new ApiError('INVALID_URL', 'Only local API paths are accepted.');
       const url = new URL(request.url, address), verb = request.method ?? 'GET';
-      if (verb === 'GET' && url.pathname === '/v1/health') { json(response, 200, { status: 'ready', schemaVersion: 1, instanceId, transport: 'loopback-http', processId: process.pid }); return; }
-      if (verb === 'GET' && url.pathname === '/v1/capabilities') { json(response, 200, { schemaVersion: 1, authentication: 'Bearer token from current-user-only connection file', taskAuthorization: { issuer: 'trusted-ui', requestField: 'authorizationId', capabilities: ['materials-read','materials-edit','history-read','page-read','page-act','page-create','execute','results-read','handoff-export'] }, pageCommands:{session:{requiresRecording:false,routes:['GET /v1/sessions/:sessionId/pages','GET /v1/sessions/:sessionId/snapshot','POST /v1/sessions/:sessionId/actions','POST /v1/sessions/:sessionId/pages']},run:{requiresCurrentRecording:true,routes:['GET /v1/runs/:runId/pages','GET /v1/runs/:runId/snapshot','POST /v1/runs/:runId/actions','POST /v1/runs/:runId/pages']}}, asyncMutations: true, idempotencyHeader: 'Idempotency-Key', bodyLimitBytes: BODY_LIMIT, evidenceDefaults: { queryBytes: 8192, artifactBytes: 4096 }, nativeControl: 'Managed Puppeteer transport gate; HTTP leases alone do not control native connections.', unsupported: ['public-cdp', 'arbitrary-eval', 'websocket-control','one-time-validation-start-grant'], operations: routes.filter(({operation})=>!TRUSTED_ONLY_OPERATIONS.has(operation)).map(({ verb: method, operation }) => ({ method, operation })) }); return; }
+      if (verb === 'GET' && url.pathname === '/v1/health') { json(response, 200, { status: 'ready', ...(options.localAgent?{localAgentTest:true}:{}), schemaVersion: 1, instanceId, transport: 'loopback-http', processId: process.pid }); return; }
+      if(options.localAgent&&verb==='POST'&&url.pathname==='/v1/local-agent'){
+        if(request.headers.origin!==undefined||request.headers['sec-fetch-site']!==undefined)throw new ApiError('ORIGIN_DENIED','Native client required',403);
+        const body=await requestBody(request);
+        if(body.instanceId!==instanceId)throw new ApiError('INSTANCE_MISMATCH','Check local instance',409);
+        json(response,200,{instanceId,result:await options.localAgent(body)});return;
+      }
+      if (verb === 'GET' && url.pathname === '/v1/capabilities') { json(response, 200, { schemaVersion: 1, authentication: 'Bearer token from current-user-only connection file', taskAuthorization: { issuer: options.localAgent?'local-test':'trusted-ui', requestField: 'authorizationId', capabilities: ['materials-read','materials-edit','history-read','page-read','page-act','page-create','execute','results-read','handoff-export'] }, pageCommands:{session:{requiresRecording:false,routes:['GET /v1/sessions/:sessionId/pages','GET /v1/sessions/:sessionId/snapshot','POST /v1/sessions/:sessionId/actions','POST /v1/sessions/:sessionId/pages']},run:{requiresCurrentRecording:true,routes:['GET /v1/runs/:runId/pages','GET /v1/runs/:runId/snapshot','POST /v1/runs/:runId/actions','POST /v1/runs/:runId/pages']}}, asyncMutations: true, idempotencyHeader: 'Idempotency-Key', bodyLimitBytes: BODY_LIMIT, evidenceDefaults: { queryBytes: 8192, artifactBytes: 4096 }, nativeControl: 'Managed Puppeteer transport gate; HTTP leases alone do not control native connections.', unsupported: ['public-cdp', 'arbitrary-eval', 'websocket-control','one-time-validation-start-grant'], operations: routes.filter(({operation})=>!TRUSTED_ONLY_OPERATIONS.has(operation)).map(({ verb: method, operation }) => ({ method, operation })) }); return; }
       const jobMatch = /^\/v1\/jobs\/([a-f0-9-]+)(\/cancel)?$/.exec(url.pathname);
       if (jobMatch) {
         const job = jobs.get(jobMatch[1]);

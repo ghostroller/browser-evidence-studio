@@ -56,7 +56,11 @@ async function checkedManifest(studio: Studio, binding: Binding) {
   return 'objective' in m && typeof m.objective === 'string' ? m.objective : '';
 }
 
-export async function authorizeTutorial(studio: Studio, body: AuthorizeTaskInput) {
+export async function authorizeTutorial(
+  studio: Studio,
+  body: AuthorizeTaskInput,
+  issuer: 'human' | 'local-test' = 'human',
+) {
   ensure(
     body.capabilities.length === 1 && body.capabilities[0] === 'tutorial-read',
     'Use a separate tutorial authorization',
@@ -83,18 +87,19 @@ export async function authorizeTutorial(studio: Studio, body: AuthorizeTaskInput
     sealedAt: run.sealedAt,
   };
   await checkedManifest(studio, binding);
-  const grant = await studio.authorizeTask(body);
+  const grant = await studio.authorizeTask(body, issuer);
   try {
-    await connectionFile(
-      studio.root,
-      {
-        schemaVersion: 1,
-        ...binding,
-        authorizationId: grant.authorizationId,
-        expiresAt: grant.expiresAt,
-      },
-      'tutorial-access.json',
-    );
+    if (issuer === 'human')
+      await connectionFile(
+        studio.root,
+        {
+          schemaVersion: 1,
+          ...binding,
+          authorizationId: grant.authorizationId,
+          expiresAt: grant.expiresAt,
+        },
+        'tutorial-access.json',
+      );
     access(studio).grants.set(grant.authorizationId, binding);
     return grant;
   } catch (error) {

@@ -46,6 +46,7 @@ async function main() {
     options: {
       connection: { type: 'string' },
       output: { type: 'string' },
+      projects: { type: 'boolean' },
       inspect: { type: 'boolean' },
       project: { type: 'string' },
       run: { type: 'string' },
@@ -59,7 +60,7 @@ async function main() {
     file &&
       path.isAbsolute(file) &&
       path.basename(file) === 'agent-connection.json' &&
-      !!values.output !== !!values.inspect,
+      [values.output, values.inspect, values.projects].filter(Boolean).length === 1,
     '指定绝对路径 --connection，并选择 --inspect 或 --output 新文件',
   );
   const { address, token, instanceId } = await metadata(file);
@@ -68,9 +69,29 @@ async function main() {
       /^[A-Za-z0-9_-]{43}$/.test(token) &&
       typeof instanceId === 'string',
   );
-  const access = await metadata(path.join(path.dirname(file), 'tutorial-access.json')).catch(
-    () => null,
-  );
+  const health = await request();
+  async function local(action) {
+    const res = await fetch(address + '/v1/local-agent', {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(30000),
+      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: JSON.stringify({ instanceId, action, projectId: values.project, runId: values.run }),
+    });
+    check(res.ok, 'Local test request failed: ' + res.status);
+    const data = await res.json();
+    check(data.instanceId === instanceId);
+    return data.result;
+  }
+  if (values.projects) {
+    check(health.localAgentTest, 'Local test instance required');
+    console.log(JSON.stringify(await local('projects')));
+    return;
+  }
+  if (health.localAgentTest) check(values.project, 'Specify --project after --projects');
+  const access = health.localAgentTest
+    ? await local('tutorial')
+    : await metadata(path.join(path.dirname(file), 'tutorial-access.json')).catch(() => null);
   check(
     access?.instanceId === instanceId && Date.parse(access.expiresAt) > Date.now(),
     '请在当前项目的任务授权中授权读取最近一次已封存示范',
@@ -108,7 +129,7 @@ async function main() {
     );
     return value;
   }
-  await request();
+
   const binding = await request('tutorialLatest');
   check(binding.createdAt === access.createdAt);
   if (values.inspect) {

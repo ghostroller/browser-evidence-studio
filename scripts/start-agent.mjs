@@ -45,7 +45,7 @@ export async function startAgentDevelopment({ workspace = projectRoot, env = pro
   const handles = Object.fromEntries(['stdout', 'stderr', 'console'].map(key => [key, openSync(files[key], 'wx')]));
   const summary = {
     schemaVersion: 1, launchId, startedAt, updatedAt: startedAt, status: 'starting',
-    command: ['pnpm', 'run', 'start:agent'], workspace, dataRoot,
+    command: ['pnpm', 'run', env.BES_LOCAL_AGENT_TEST==='1'?'start:agent:test':'start:agent'], workspace, dataRoot,
     dataRootSource: env.BES_DATA ? 'BES_DATA' : 'default-development',
     launcher: { processId: process.pid, startedAt, nodeVersion: process.version },
     child: { executable, args, processId: null, startedAt: null },
@@ -137,7 +137,8 @@ export async function startAgentDevelopment({ workspace = projectRoot, env = pro
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   try {
-    if (process.argv.length > 2) throw new Error('start:agent does not accept arguments; configure the data directory with BES_DATA.');
-    process.exitCode = (await startAgentDevelopment()).exitCode;
+    const localTest = process.argv.length === 3 && process.argv[2] === '--local-test';
+    if (!localTest && process.argv.length > 2) throw new Error('start:agent does not accept arguments; configure the data directory with BES_DATA.');
+    process.exitCode = (await startAgentDevelopment({env:{...process.env,BES_LOCAL_AGENT_TEST:localTest?'1':'0',...(localTest?{BES_DATA:path.join(projectRoot,'output','local-agent-test')}:{})}})).exitCode;
   } catch (error) { console.error(error); process.exitCode = 1; }
 }

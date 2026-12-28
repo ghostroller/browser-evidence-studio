@@ -129,17 +129,17 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     try{await file.writeFile(JSON.stringify({at:now(),sessionId,type,data})+'\n');await file.sync();}finally{await file.close();}
   }
   protected pageAudit(r:SessionRuntime<I,V,S>,event:any,sessionId=this.browserSessionId){return this.active===r?r.store!.appendEvent(event):this.sessionAudit(event.type,{...event,projectId:r.projectId,profileId:r.profileId},sessionId);}
-  async authorizeTask(body:any){return this.serialized(async()=>{
+  async authorizeTask(body:any,issuer:'human'|'local-test'='human'){return this.serialized(async()=>{
     const project=this.projects.find(item=>item.id===body.projectId);ensure(project,'Unknown project',404);this.assertActivity(body.projectId,body.profileId);
     ensure(Array.isArray(body.capabilities),'Choose task capabilities');
     const browser=body.capabilities.some((value:string)=>['page-read','page-act','page-create','execute'].includes(value));
-    if(!browser)return this.tasks.issue({projectId:project.id},{origins:[],pages:[],capabilities:body.capabilities,durationMs:body.durationMs,maxOperations:body.maxOperations});
+    if(!browser)return this.tasks.issue({projectId:project.id},{issuer,origins:[],pages:[],capabilities:body.capabilities,durationMs:body.durationMs,maxOperations:body.maxOperations});
     this.assertValidationIdle();const r=this.live();ensure(r.controller==='human','Task authorization requires human ownership',409);
     ensure(body.projectId===r.projectId&&body.profileId===r.profileId&&body.sessionId===this.browserSessionId&&body.leaseEpoch===r.leaseEpoch,'Task authorization target or lease is stale',409);
     ensure(Array.isArray(body.pageIds)&&body.pageIds.length>0,'Choose the pages covered by task authorization');
     const pages=body.pageIds.map((id:string)=>{const page=r.pages.get(id);ensure(page,'Task page does not exist',409);return {pageId:page.pageId,targetId:page.targetId};});
-    const grant=await this.tasks.issue({projectId:r.projectId,sessionId:this.browserSessionId!,profileId:r.profileId,directory:project.scriptDirectory},{origins:body.origins,pages,capabilities:body.capabilities,durationMs:body.durationMs,maxOperations:body.maxOperations});
-    try {await this.sessionAudit('task-authorization-issued',grant);if(this.active===r){await r.store!.appendEvent({type:'task-authorization-issued',source:'ui',data:grant});await r.store!.flush();}if(grant.capabilities.some(value=>['page-act','page-create','execute'].includes(value))){this.browserAuthorizationId=grant.authorizationId;await this.control('agent');}}
+    const grant=await this.tasks.issue({projectId:r.projectId,sessionId:this.browserSessionId!,profileId:r.profileId,directory:project.scriptDirectory},{issuer,origins:body.origins,pages,capabilities:body.capabilities,durationMs:body.durationMs,maxOperations:body.maxOperations});
+    try {await this.sessionAudit('task-authorization-issued',grant);if(this.active===r){await r.store!.appendEvent({type:'task-authorization-issued',source:issuer==='human'?'ui':'local-test',data:grant});await r.store!.flush();}if(grant.capabilities.some(value=>['page-act','page-create','execute'].includes(value))){this.browserAuthorizationId=grant.authorizationId;await this.control('agent');}}
     catch(error){this.tasks.revoke(grant.authorizationId,'Authorization was not durably established');throw error;}
     return {...grant,leaseEpoch:r.leaseEpoch};
   });}

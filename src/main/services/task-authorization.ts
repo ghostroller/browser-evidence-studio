@@ -9,7 +9,7 @@ export interface TaskAuthorization {
   authorizationId: string; projectId: string; sessionId?: string; profileId?: string;
   directory?: string; origins: string[]; pages: Array<{ pageId: string; targetId: string }>;
   capabilities: TaskCapability[]; issuedAt: string; expiresAt: string;
-  maxOperations: number; remainingOperations: number; issuer: 'human';
+  maxOperations: number; remainingOperations: number; issuer: 'human' | 'local-test';
   status: 'active' | 'revoked' | 'expired' | 'exhausted'; reason?: string;
 }
 export interface TaskScope { projectId: string; sessionId?: string; profileId?: string; directory?: string; pageId?: string; targetId?: string; url?: string }
@@ -35,7 +35,7 @@ export class TaskAuthorizations {
   private sequence = 0;
   private events: TaskEvent[] = [];
   constructor(private readonly changed: () => void = () => {}) {}
-  async issue(scope: TaskScope, input: { origins: string[]; pages: TaskAuthorization['pages']; capabilities: TaskCapability[]; durationMs: number; maxOperations: number }): Promise<TaskAuthorization> {
+  async issue(scope: TaskScope, input: { issuer?:TaskAuthorization["issuer"]; origins: string[]; pages: TaskAuthorization['pages']; capabilities: TaskCapability[]; durationMs: number; maxOperations: number }): Promise<TaskAuthorization> {
     if (this.grants.size >= 128) reject('AUTHORIZATION_LIMIT', 'This application instance has reached its authorization limit', 429);
     if (!Array.isArray(input.capabilities) || !input.capabilities.length || input.capabilities.some(value => !TASK_CAPABILITIES.includes(value))) reject('AUTHORIZATION_CAPABILITY', 'Unknown task capability');
     const browser = input.capabilities.some(value => ['page-read', 'page-act', 'page-create', 'execute'].includes(value));
@@ -47,7 +47,7 @@ export class TaskAuthorizations {
     const directory = scope.directory ? await normalizedTaskDirectory(scope.directory) : undefined, issued = Date.now();
     const grant: TaskAuthorization = { authorizationId: randomUUID(), projectId: scope.projectId, sessionId: scope.sessionId, profileId: scope.profileId, directory,
       origins: [...new Set(input.origins.map(taskOrigin))], pages: structuredClone(input.pages), capabilities: [...new Set(input.capabilities)], issuedAt: new Date(issued).toISOString(), expiresAt: new Date(issued + input.durationMs).toISOString(),
-      maxOperations: input.maxOperations, remainingOperations: input.maxOperations, issuer: 'human', status: 'active' };
+      maxOperations: input.maxOperations, remainingOperations: input.maxOperations, issuer: input.issuer ?? 'human', status: 'active' };
     this.grants.set(grant.authorizationId, grant);
     const timer = setTimeout(() => this.revoke(grant.authorizationId, 'Task authorization expired', 'expired'), input.durationMs); timer.unref(); this.timers.set(grant.authorizationId, timer);
     this.publish(grant.projectId, 'authorization-issued', { authorizationId: grant.authorizationId });

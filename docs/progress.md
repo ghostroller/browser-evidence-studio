@@ -1,5 +1,10 @@
 # 当前进度与接续
 
+## 2026-12-29 · 独立本机 Agent 测试入口
+
+[本机 Agent 测试版](api.md#本机-agent-测试版) 用 pnpm run start:agent:test 启动。项目内 Skill 已支持 --projects 与明确 --project，普通实例仍需人工授权。独立空目录 Electron 启动、实例核对、项目列表及退出已实测。合成 HTTP 和 CLI 覆盖第二项目、绑定、分页、导出和撤销。未对真实账号、桌面录制到执行全链路或打包版做验收。
+
+
 ## 2026-12-29 · Agent 自动发现和读取示范教程
 
 基线 5304813。Electron 选项目，进入“任务授权”，核对开始时间，点“授权 Agent 读取最近一次已封存示范”。已有封存示范也可使用。独立 tutorial-read 绑定授权当时的单次人工示范，允许读取讲解文字、附近动作、样值来源与缺口。无需打开登录环境、发布资料、手动预览或下载。见[本机 API](api.md)及[Skill 操作说明](../skills/browser-evidence-studio/SKILL.md)。语音语义校正与业务澄清已登记为[待办 05](next-iteration.md)，本轮不做校正。

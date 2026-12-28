@@ -1,3 +1,4 @@
+import { localAgent } from './services/local-agent';
 import { connectMaterialChanges } from './workbench/material-changes';
 import { ReplayDocumentServer } from './workbench/replay-document';
 import { createBrowserReplayPort } from './workbench/replay-port';
@@ -89,7 +90,7 @@ else app.whenReady().then(async()=>{
     }
     if(!quitting&&!window.window.isDestroyed())window.window.webContents.send('studio:changed');
   };
-  const dispatch=makeDispatch(studio);api=await startApi({root:dataRoot,instanceId:studio.instanceId,dispatch});studio.connection={address:api.address,file:api.connectionFile,skillDirectory:path.join(app.isPackaged?process.resourcesPath:path.join(app.getAppPath(),'skills'),'browser-evidence-studio')};
+  const dispatch=makeDispatch(studio);api=await startApi({root:dataRoot,instanceId:studio.instanceId,dispatch,localAgent:!app.isPackaged&&process.env.BES_LOCAL_AGENT_TEST==='1'&&dataRoot===path.join(app.getAppPath(),'output','local-agent-test')?localAgent(studio):undefined});studio.connection={address:api.address,file:api.connectionFile,skillDirectory:path.join(app.isPackaged?process.resourcesPath:path.join(app.getAppPath(),'skills'),'browser-evidence-studio')};
   protocol.handle('bes-artifact',async request=>{try{
     const u=new URL(request.url),reader=studio!.reader(u.hostname),id=u.pathname.slice(1),metadata=await reader.artifactMetadata(id);
     if(metadata.kind!=='screenshot'||metadata.mediaType!=='image/png'||metadata.captureStatus!=='complete'||metadata.capturedBytes>16*1024*1024)return new Response('Only saved PNG screenshots can be displayed',{status:403});
