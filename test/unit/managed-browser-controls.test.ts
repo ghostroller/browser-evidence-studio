@@ -32,3 +32,18 @@ it('a retained empty human session can create another tab without a task grant o
 it('shortcuts consume only one keyDown with correct Shift+T and no Alt alias',()=>{expect(browserShortcut({type:'keyDown',key:'T',control:true,shift:true})).toBe('reopen');expect(browserShortcut({type:'keyUp',key:'w',control:true})).toBeUndefined();expect(browserShortcut({type:'keyDown',key:'w',control:true,alt:true})).toBeUndefined();});
 
 it('navigation beforeunload remains visible until an explicit dialog response',async()=>{const f=fixture(),page=await f.studio.addPage(f.runtime,undefined,f.native),dialog={type:()=> 'beforeunload',message:()=> 'Leave unsaved changes?',defaultValue:()=> '',accept:vi.fn(),dismiss:vi.fn()};f.observed.emit('dialog',dialog);expect(page.dialog.value).toBe(dialog);expect(dialog.accept).not.toHaveBeenCalled();expect(dialog.dismiss).not.toHaveBeenCalled();});
+it('keeps permission checks silent and reports actual denied requests', () => {
+  const { studio, old, wc } = fixture();
+  old.webContentsId = wc.id;
+  const setPermissionCheckHandler = vi.fn(), setPermissionRequestHandler = vi.fn();
+  studio.configurePermissions({ setPermissionCheckHandler, setPermissionRequestHandler });
+  studio.browserNotice = '原提示';
+  expect(setPermissionCheckHandler.mock.calls[0][0](wc, 'media', wc.getURL())).toBe(false);
+  expect(studio.browserNotice).toBe('原提示');
+  expect(studio.onChanged).not.toHaveBeenCalled();
+  const callback = vi.fn();
+  setPermissionRequestHandler.mock.calls[0][0](wc, 'media', callback, {});
+  expect(callback).toHaveBeenCalledWith(false);
+  expect(studio.browserNotice).toContain('网站权限已拒绝：media');
+  expect(studio.onChanged).toHaveBeenCalledTimes(1);
+});

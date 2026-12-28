@@ -128,3 +128,33 @@ test('slow overlapping polls still publish completed progress while newer polls 
   expect(screen.getByText('latest-progress', { selector: 'code' })).toBeTruthy();
   expect(screen.queryByText('middle-progress')).toBeNull();
 });
+
+test('a recovered poll clears its warning and refreshes expanded datasets', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  let round = 0;
+  const call = vi.fn(async (method: string, body: { collection?: string; cursor?: string }) => {
+    if (method === 'execution') {
+      if (++round === 2) throw new Error('temporary failure');
+      return snapshot('head', 0).execution;
+    }
+    if (body?.collection === 'datasets') {
+      if (body.cursor) return snapshot('later-data', round).datasets;
+      return { ...snapshot('initial-data', 0).datasets, nextCursor: 'more' };
+    }
+    return { items: [] };
+  });
+  setTestWorkbenchClient({ call, bounds: vi.fn() });
+  render(<ResultCenter projectId="project" executionId="execution" />);
+  const more = await screen.findByText('后续数据集');
+  await act(async () => more.click());
+  expect(screen.getByText('later-data')).toBeTruthy();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(screen.getByRole('alert').textContent).toContain('temporary failure');
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText('later-data').closest('.result-row')?.textContent).toContain('3 条');
+});

@@ -61,7 +61,7 @@ export class Studio extends StudioCore<ElectronPageIdentity,WebContentsView,Sess
     browserSession.setPermissionRequestHandler((wc,permission,callback,details)=>{
       callback(false);this.browserNotice=`网站权限已拒绝：${permission}（${details.requestingUrl||wc?.getURL()||'未知来源'}）。此权限暂未支持，未改变环境安全设置。`;this.onChanged();
     });
-    browserSession.setPermissionCheckHandler((wc,permission,origin)=>{if(wc&&this.browser?.runtime.pages.size&&[...this.browser.runtime.pages.values()].some(page=>page.webContentsId===wc.id)){this.browserNotice=`网站权限已拒绝：${permission}（${origin}）。此权限暂未支持。`;this.onChanged();}return false;});
+    browserSession.setPermissionCheckHandler(()=>false);
   }
 
   protected async ensureDownloads(){

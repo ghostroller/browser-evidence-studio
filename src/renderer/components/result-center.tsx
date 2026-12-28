@@ -17,7 +17,7 @@ const sourceOf = (detail:RecordCheck):ResultSourceLocation => ({
   detail:`${detail.interpretation}：原文 ${valueText(detail.rawText)}，应得 ${valueText(detail.expected)}，实际 ${valueText(detail.actual)}；${detail.identity.datasetId} / ${detail.identity.attemptId} / ${detail.batchId} / 记录 ${detail.recordIndex} / ${detail.outputPath}`,
 });
 
-type Page<T> = { items: T[]; nextCursor?: string; outputTruncated?: boolean };
+type Page<T> = { depth?: number; items: T[]; nextCursor?: string; outputTruncated?: boolean };
 type Dataset = { executionId: string; attemptId: string; datasetId: string; status: string; committedBatches: number; committedRecords: number; diagnostic?: { code: string; message: string } };
 type Batch = { batchId: string; contentHash: string; recordCount: number; durableAt: string };
 type Step = { identity: { stepId: string; attemptId: string; entityKey?: string }; state: string; error?: { message: string }; diagnostics?: unknown };
@@ -68,6 +68,7 @@ function ResultCenterView({ projectId, executionId, onOpenSource, client, native
   const reportRequest = useRef(0);
   const sourceRequest = useRef(0);
   const selectionVersion = useRef(0);
+  const [pollError, setPollError] = useState('');
   const [readFailure, setReadFailure] = useState('');
   const resultRoot = useRef<HTMLDivElement>(null);
   const reviewRequest = useRef(0);
@@ -95,7 +96,7 @@ function ResultCenterView({ projectId, executionId, onOpenSource, client, native
     const token = ++request.current;
     ++dataRequest.current; ++recordRequest.current; ++reportRequest.current; ++reviewRequest.current;
     datasetRef.current = ''; batchRef.current = ''; reportRef.current = '';
-    setReadFailure(''); setLoadedScope(''); setExecution(null); setSteps(empty()); setDatasets(empty()); setSelected({});
+    setPollError(''); setReadFailure(''); setLoadedScope(''); setExecution(null); setSteps(empty()); setDatasets(empty()); setSelected({});
     setActiveDataset(null); setBatches(empty()); setBatch(null); setRecords(empty());
     setAssessment(null); setReport(null); setSavedReports(empty()); setRequirements(empty()); setReportDatasets(empty()); setError(''); setNotice(''); setReviewError(''); setPending(''); pendingWrite.current = null;
     setReviewId(''); setDecision('accept'); setReason('');
@@ -105,6 +106,7 @@ function ResultCenterView({ projectId, executionId, onOpenSource, client, native
     }).catch(failure => { if (token === request.current && current(scope)) { setError(String(failure)); setLoadedScope(scope); } });
     return invalidateReads;
   }, [call, readItems, readable, retry, client, scope, current, invalidateReads]);
+  const stepDepth = steps.depth ?? 1, datasetDepth = datasets.depth ?? 1;
   const executionStatus = execution?.status;
   const uniqueScope = useMemo(() => {
     if (!nativeCall || executionStatus !== 'completed' || !execution.workflowAttemptId || execution.datasetCatalogIssues?.length ||
@@ -123,18 +125,28 @@ function ResultCenterView({ projectId, executionId, onOpenSource, client, native
     if (!readable || !client.canRead() || !executionStatus || !['starting', 'running', 'waiting-human'].includes(executionStatus)) return;
     let cancelled = false, nextPoll = 0, completedPoll = 0;
     const token = request.current;
+    const refreshPages = async <T,>(read: (cursor?: string) => Promise<Page<T>>, depth: number) => {
+      let page: Page<T> = await read();
+      let loaded = 1;
+      while (!cancelled && loaded < depth && page.nextCursor) {
+        const next: Page<T> = await read(page.nextCursor);
+        page = { ...next, items: [...page.items, ...next.items] };
+        loaded++;
+      }
+      return { ...page, depth: loaded };
+    };
     const timer = setInterval(() => {
       const poll = ++nextPoll;
-      void Promise.all([call('execution'), readItems('steps'), readItems('datasets')]).then(([head, stepPage, datasetPage]) => {
+      void Promise.all([call('execution'), refreshPages<Step>(cursor => readItems('steps', cursor), stepDepth), refreshPages<Dataset>(cursor => readItems('datasets', cursor), datasetDepth)]).then(([head, stepPage, datasetPage]) => {
         if (cancelled || poll <= completedPoll || token !== request.current || !current(scope)) return;
-        completedPoll = poll;
+        completedPoll = poll; setPollError('');
         setExecution(head); setSteps(stepPage); setDatasets(datasetPage);
       }).catch(failure => {
-        if (!cancelled && poll > completedPoll && token === request.current && current(scope)) { completedPoll = poll; setError(String(failure)); }
+        if (!cancelled && poll > completedPoll && token === request.current && current(scope)) { completedPoll = poll; setPollError(String(failure)); }
       });
     }, 2000);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [executionStatus, call, readItems, readable, client, scope, current]);
+  }, [stepDepth, datasetDepth, executionStatus, call, readItems, readable, client, scope, current]);
   const readReport = async (id: string, token: number) => {
     setReadFailure('');
     try {
@@ -226,10 +238,10 @@ function ResultCenterView({ projectId, executionId, onOpenSource, client, native
     try {
       if (collection === 'steps') {
         const page = await readItems('steps', cursor);
-        if (current(scope) && token === request.current) setSteps(previous => previous.nextCursor === cursor ? { ...page, items: [...previous.items, ...page.items] } : previous);
+        if (current(scope) && token === request.current) setSteps(previous => previous.nextCursor === cursor ? { ...page, depth: (previous.depth ?? 1) + 1, items: [...previous.items, ...page.items] } : previous);
       } else {
         const page = await readItems('datasets', cursor);
-        if (current(scope) && token === request.current) setDatasets(previous => previous.nextCursor === cursor ? { ...page, items: [...previous.items, ...page.items] } : previous);
+        if (current(scope) && token === request.current) setDatasets(previous => previous.nextCursor === cursor ? { ...page, depth: (previous.depth ?? 1) + 1, items: [...previous.items, ...page.items] } : previous);
       }
     } catch (failure) { if (current(scope) && token === request.current) setError(String(failure)); }
   };
@@ -292,6 +304,7 @@ function ResultCenterView({ projectId, executionId, onOpenSource, client, native
       '执行未完整结束，请核对步骤和已提交的数据。'}
     </div>}
     {!nativeCall && <p className="hint">只读查看已保存执行、批次与报告。来源引用保留，可在获授权的资料工作区查验历史节点。</p>}
+    {pollError && <p className="error-inline" role="alert">刷新执行结果失败：{pollError}</p>}
     {error && <p className="error-inline" role="alert">{error}</p>}
     {!execution ? <div className="action-stack"><p>执行身份或结果读取失败，未将它当作空执行。</p><Button disabled={!readable || !client.canRead()} onClick={() => setRetry(value => value + 1)}>重新读取执行结果</Button></div> : <>
       {execution.datasetCatalogIssues?.map((issue: { entry: string; code: string; message: string }, index: number) =>
