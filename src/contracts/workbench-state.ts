@@ -74,6 +74,7 @@ export interface WorkbenchActiveRun {
 export interface WorkbenchValidationSummary extends Omit<ValidationRecord, 'result'> {
   executionId?: string;
   executionBinding?: WorkflowRunResult['executionBinding'];
+  daily?: ReturnType<typeof import('../runner/result-archive').dailySummary>;
   validation?: WorkflowRunResult['validation'];
 }
 export interface WorkbenchState {

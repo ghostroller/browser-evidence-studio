@@ -22,6 +22,7 @@ export type RunnerHooks = Omit<WorkflowReporter, 'signal' | 'requestHuman' | 'ch
   checkpoint(key: string, details?: CheckpointDetails, signal?: AbortSignal, scope?: CheckpointHostScope): Promise<CheckpointReceipt>;
 };
 export interface StartWorkflowOptions {
+  archive?: Pick<import("./result-archive").ArchiveScope,"root"|"task"|"attempt"|"environment">;
   directory: string;
   manifest?: string;
   expectedFingerprint?:string;
@@ -151,7 +152,7 @@ export async function startWorkflow(options: StartWorkflowOptions): Promise<Work
   options.startupSignal?.throwIfAborted();
   const worker = new Worker(options.workerPath ?? path.join(import.meta.dirname, 'runner-worker.js'), {
     ...(options.workerEnvironment?{env:options.workerEnvironment,execArgv:[]}:{}),
-    workerData: { entryPath, directPopups:options.directPopups, standalone: !!loaded.standalone, exportName: manifest.exportName, input: options.input, targetId: options.targetId, snapshot, selection, ...(executionBinding ? { execution: { binding: executionBinding, attemptId: workflowAttemptId } } : {}) },
+    workerData: { archive:options.archive && { ...options.archive,version:fingerprintBefore.sha256,inputHash:inputSha256 }, entryPath, directPopups:options.directPopups, standalone: !!loaded.standalone, exportName: manifest.exportName, input: options.input, targetId: options.targetId, snapshot, selection, ...(executionBinding ? { execution: { binding: executionBinding, attemptId: workflowAttemptId } } : {}) },
   });
   let status: WorkflowRunResult['status'] = 'interrupted';
   let error: string | undefined;

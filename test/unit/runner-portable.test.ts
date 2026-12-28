@@ -16,7 +16,10 @@ test('single-file helper runs outside the repository under plain Node and select
     assert.doesNotMatch(source, /(?:from|import\s*\()\s*['"](?:electron|puppeteer|vite|\.)/);
     await writeFile(path.join(root, 'login.json'), JSON.stringify({ authenticated: true, code: 'code-v1', material: 'material-v1', input: 'input-v1' }));
     await writeFile(path.join(root, 'standalone.mjs'), `
-      import { createStepRunner } from './runner-helper.mjs';
+      import { createStepRunner, runArchived, archiveHistory } from './runner-helper.mjs';
+      const scope={root:process.cwd(),task:'standalone',version:'code',inputHash:'input'};
+      await runArchived(scope,async()=>({kind:'bes.records.v1',records:[{id:'one',data:1}]}));
+      if(archiveHistory(scope.root,scope.task)[0]?.summary?.records!==1)throw Error('Missing standalone run');
       import { readFile,writeFile } from 'node:fs/promises';
       const events=[]; const save=async event=>{events.push(event);};
       const first=createStepRunner({executionId:'same-execution',signal:new AbortController().signal,save});
