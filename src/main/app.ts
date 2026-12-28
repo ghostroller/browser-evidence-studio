@@ -1,3 +1,4 @@
+import { ownerTrial } from './services/owner-trial';
 import { localAgent, tutorialTestAgent } from './services/local-agent';
 import { connectMaterialChanges } from './workbench/material-changes';
 import { ReplayDocumentServer } from './workbench/replay-document';
@@ -115,6 +116,7 @@ else app.whenReady().then(async()=>{
   try{await window.load();}
   catch(error){await lifecycle.record('ui-startup-failed',window.startupStatus());throw error;}
   await lifecycle.record('ui-ready');
+  if(process.env.BES_TRIAL_DIR&&!app.isPackaged&&!process.env.BES_TEST&&!syntheticWorkbench)void ownerTrial(studio,process.env,app.isPackaged).then(()=>console.log('Owner trial sealed'),()=>console.error('Owner trial failed'));
   if(process.env.BES_VISIBLE_EVIDENCE==='1'){ensure(!app.isPackaged&&process.env.BES_DATA&&path.isAbsolute(process.env.BES_DATA),'Visible demo evidence requires an explicit local data root');const {recordNativeWindow}=await import('../../test/desktop/native-window-evidence');visibleEvidence=await recordNativeWindow(window.window,path.join(dataRoot,'visible-evidence-'+Date.now()));console.log('VISIBLE EVIDENCE: '+visibleEvidence.directory);}
   window.window.on('close',event=>{event.preventDefault();void shutdown('window-close');});
   if(process.env.BES_TEST){

@@ -17,6 +17,12 @@ async function fixture(run: (source: string, output: string) => Promise<void>): 
     await rm(root, { recursive: true, force: true });
   }
 }
+async function declareMultiFileWorkflow(source: string) {
+  await writeFile(path.join(source, 'workflow.json'), JSON.stringify({
+    schemaVersion: 1, workflowId: 'snapshot-test', driver: 'puppeteer', entry: 'run.mjs', exportName: 'run',
+    requirements: [{ id: 'fixture', checkpointKey: 'fixture', description: 'Synthetic snapshot' }],
+  }));
+}
 async function execute(snapshot: ExecutionSnapshot, output: string): Promise<{ value?: unknown; error?: string }> {
   const entry = path.join(output, 'loader.mjs');
   await writeFile(entry, `import { installSnapshotLoader } from ${JSON.stringify(pathToFileURL(path.resolve('src/runner/snapshot-loader.ts')).href)};
@@ -35,6 +41,7 @@ async function execute(snapshot: ExecutionSnapshot, output: string): Promise<{ v
 
 test('snapshot isolates later dynamic imports and captures project-local dependency bytes', async () => fixture(async (source, output) => {
   await writeFile(path.join(source, 'run.mjs'), `export async function run(){ const {value}=await import('./lazy.mjs'); const {pkg}=await import('local-fixture'); return {value,pkg}; }`);
+  await declareMultiFileWorkflow(source);
   await writeFile(path.join(source, 'lazy.mjs'), `export const value='before';`);
   const dependency = path.join(source, 'node_modules', 'local-fixture'); await mkdir(dependency, { recursive: true });
   await writeFile(path.join(dependency, 'package.json'), JSON.stringify({ name: 'local-fixture', type: 'module', exports: './index.js' }));
@@ -50,6 +57,7 @@ test('snapshot isolates later dynamic imports and captures project-local depende
 
 test('changes during snapshot creation and tampering with a frozen lazy module are rejected before execution', async () => fixture(async (source, output) => {
   await writeFile(path.join(source, 'run.mjs'), `export async function run(){ return (await import('./lazy.mjs')).value; }`);
+  await declareMultiFileWorkflow(source);
   await writeFile(path.join(source, 'lazy.mjs'), `export const value='before';`);
   const before = await fingerprintWorkflow(source);
   await writeFile(path.join(source, 'lazy.mjs'), `export const value='changed-before-copy';`);
