@@ -12,6 +12,21 @@ function fixture(sealed=false){
   return {studio,runtime,parent,popup,store};
 }
 
+it('marks a destroyed popup before draining its recorder even when Puppeteer lags',async()=>{
+  const {studio,runtime,popup}=fixture();
+  const order:string[]=[];
+  const appendEvent=vi.fn(async()=>{order.push('persist');});
+  Object.assign(runtime,{store:{appendEvent}});
+  studio.active=runtime;
+  Object.assign(popup,{page:{isClosed:()=>false},capture:{
+    documentDestroyed:()=>order.push('gone'),stop:async()=>{order.push('stop');},
+  }});
+  studio.pageDestroyed(runtime,popup.view,popup,popup);
+  await Promise.all(studio.active.pageClosures);
+  expect(order).toEqual(['gone','stop','persist']);
+  expect(runtime.pages.has('parent')).toBe(true);
+});
+
 it.each([false,true])('switches live pages without writing a recording (sealed=%s)',async sealed=>{
   const {studio,runtime,popup,store}=fixture(sealed);
   await studio.selectPage('popup');

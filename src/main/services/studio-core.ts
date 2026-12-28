@@ -335,6 +335,8 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     r.stopDownloads=()=>this.browserDownloads!.finishRecording();
   }
   protected pageDestroyed(r:SessionRuntime<I,V,S>,view:V,identity:I,registered?:ManagedPage<I,V>){
+    // Native destruction can precede Puppeteer's isClosed transition.
+    registered?.capture?.documentDestroyed?.();
     const closedAt=now(),wasSelected=r.selectedPageId===identity.pageId,targetId=registered?.targetId;
     const checkpoint=r.checkpointTask,controllerAtClosure=r.controller;
     r.pages.delete(identity.pageId);
