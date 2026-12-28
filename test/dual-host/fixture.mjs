@@ -7,6 +7,7 @@ export async function createFixture({port=0,amountCents=1400,label='B4 same-inpu
   const pathname=new URL(req.url,'http://127.0.0.1').pathname;
   // Keep both resources, but give the inline image and CSS background distinct
   // request identities. Chromium may coalesce same-URL requests or send two.
+  if(pathname==='/jump'){res.writeHead(302,{location:'/second'});res.end();return}
   if(pathname==='/pixel.png'||pathname==='/banner.png'){res.setHeader('content-type','image/png');res.end(pixel);return}
   if(pathname==='/archived.css'){res.setHeader('content-type','text/css');res.end('.source-banner{color:rgb(12,67,89);border-left:7px solid rgb(22,140,71);padding-left:12px;background-image:url(/banner.png);background-repeat:no-repeat;background-position:right center;background-size:18px 18px}');return}
   if(pathname==='/missing.png'){res.writeHead(404,{'content-type':'text/plain'});res.end('deliberately absent synthetic resource');return}

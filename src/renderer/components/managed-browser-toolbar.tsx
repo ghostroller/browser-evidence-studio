@@ -11,20 +11,20 @@ export interface ManagedBrowserToolbarProps {
 }
 /** A projection of the current session; command receipts never replace context. */
 export function ManagedBrowserToolbar({session,call,refresh,disabled=false,onSave,onCancel}:ManagedBrowserToolbarProps){
-  const page=session?.pages.find(p=>p.pageId===session.selectedPageId),[url,setUrl]=useState(''),[editing,setEditing]=useState(false),[error,setError]=useState('');
+  const page=session?.pages.find(p=>p.pageId===session.selectedPageId),[draft,setDraft]=useState<string>(),[error,setError]=useState('');
   const [findOpen,setFindOpen]=useState(false),[query,setQuery]=useState(''),[downloadsOpen,setDownloadsOpen]=useState(false),[prompt,setPrompt]=useState('');
   const addressRef=useRef<HTMLInputElement>(null),findRef=useRef<HTMLInputElement>(null),lastAction=useRef(''),context=useRef('');
   const identity=session?`${session.sessionId}/${page?.pageId??''}`:'';context.current=identity;
   const canUse=!!session&&session.controller==='human'&&!session.locked&&!disabled;
-  useEffect(()=>{setEditing(false);setUrl(page?.url??'');setError('');setFindOpen(false);setQuery('');},[identity]);
-  useEffect(()=>{if(!editing)setUrl(page?.url??'');},[page?.url,editing]);
+  useEffect(()=>{setDraft(undefined);setError('');setFindOpen(false);setQuery('');},[identity]);
+  const url=draft??page?.url??'';
   useEffect(()=>{setPrompt(page?.dialog?.defaultValue??'');},[page?.dialog?.id]);
   const command=async(command:BrowserCommand['command'],extra:Partial<BrowserCommand>={},target:BrowserPageStatus|undefined=page)=>{
     if(!session)return;const started=context.current;
     const body:BrowserCommand={sessionId:session.sessionId,leaseEpoch:session.leaseEpoch,...(target?{pageId:target.pageId,targetId:target.targetId,generation:target.generation}:{}),...extra,command};
     setError('');try{await call('browserCommand',body);await refresh();}catch(failure){if(context.current===started)setError(String(failure));await refresh();}
   };
-  const focusAddress=()=>{setEditing(true);addressRef.current?.focus();addressRef.current?.select();};
+  const focusAddress=()=>{addressRef.current?.focus();addressRef.current?.select();};
   useEffect(()=>{
     const action=session?.uiAction;if(!action||lastAction.current===action.id)return;lastAction.current=action.id;
     if(action.action==='save'){onSave?.();return;}if(action.action==='cancel'){setFindOpen(false);onCancel?.();return;}
@@ -59,8 +59,8 @@ export function ManagedBrowserToolbar({session,call,refresh,disabled=false,onSav
       <IconButton icon={ArrowLeft} label="后退" disabled={!canUse||!page?.canGoBack} onClick={()=>void command('back')}/>
       <IconButton icon={ArrowRight} label="前进" disabled={!canUse||!page?.canGoForward} onClick={()=>void command('forward')}/>
       <IconButton icon={page?.loading?Square:RotateCw} label={page?.loading?'停止加载':'刷新'} disabled={!canUse||!page} onClick={()=>void command(page?.loading?'stop':'reload')}/>
-      <form className="flex min-w-48 flex-1 gap-1" onSubmit={event=>{event.preventDefault();setEditing(false);void command('navigate',{url});}}>
-        <Input ref={addressRef} aria-label="网页地址" value={url} disabled={!canUse||!page} onFocus={()=>setEditing(true)} onChange={event=>setUrl(event.target.value)} />
+      <form className="flex min-w-48 flex-1 gap-1" onSubmit={event=>{event.preventDefault();setDraft(undefined);void command('navigate',{url});}}>
+        <Input ref={addressRef} aria-label="网页地址" value={url} disabled={!canUse||!page} onChange={event=>setDraft(event.target.value)} onKeyDown={event=>{if(event.key==='Escape'&&!event.nativeEvent.isComposing){event.preventDefault();setDraft(undefined);}}} />
         <Button size="sm" variant="outline" type="submit" disabled={!canUse||!page}>前往</Button>
       </form>
       <Button size="sm" variant="ghost" disabled={!canUse||!page} onClick={()=>{setFindOpen(!findOpen);requestAnimationFrame(()=>findRef.current?.focus());}}>页内查找</Button>
