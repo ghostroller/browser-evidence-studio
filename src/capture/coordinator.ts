@@ -407,7 +407,26 @@ function observe(binding:string,urlPrivacy:(value:string,base?:string)=>boolean)
   const w=window as any; if(w.__besInstalled)return; w.__besInstalled=true;
   const emit=(data:Record<string,unknown>)=>{try{w[binding](JSON.stringify({...data,isTop:window===window.top}));}catch{}};
   const privateElement=(el:Element)=>{if(el.closest('select,option,optgroup')||/^(input|textarea)$/i.test(el.localName)||el.querySelector('.rr-mask,.rr-block,input,textarea,select,option,optgroup'))return true;let current:Element|null=el;while(current){if(current.matches('.rr-mask,.rr-block'))return true;const root:Node=current.getRootNode();current=current.parentElement??('host' in root?(root as ShadowRoot).host:null);}return false;};
-  const describe=(el:Element)=>{const privateText=privateElement(el);return{tag:el.tagName.toLowerCase(),role:el.getAttribute('role'),name:privateText?'[redacted]':(el.getAttribute('aria-label')||el.getAttribute('title')||el.closest('button,a,[role=button]')?.getAttribute('aria-label')||'').slice(0,160),text:privateText?'[redacted]':(el.textContent||'').trim().slice(0,400),selectors:privateText?[]:[el.id?'#'+CSS.escape(el.id):null,el.getAttribute('data-testid')?'[data-testid='+JSON.stringify(el.getAttribute('data-testid'))+']':null].filter(Boolean),rect:el.getBoundingClientRect().toJSON(),url:urlPrivacy(location.href)?'[redacted credential URL]':location.href};};
+  const describe=(el:Element)=>{const privateText=privateElement(el);
+    const hints=()=>{
+      if(privateText)return {state:'excluded'};
+      if(!el.isConnected)return {state:'detached'};
+      if(el.getRootNode()!==document)return {state:'shadow-root'};
+      const labelled=(el.getAttribute('aria-labelledby')||'').trim().split(/\s+/).slice(0,4).map(id=>id&&document.getElementById(id)).filter((node):node is HTMLElement=>!!node&&!privateElement(node)).map(node=>node.textContent?.trim().slice(0,100)).join(' ');
+      const region=el.closest('nav,section,fieldset,[role=group],form,article');
+      const heading=region?.querySelector('legend,h1,h2,h3,h4');
+      const nearby=region?.getAttribute('aria-label')||(heading&&!privateElement(heading)?heading.textContent:'');
+      const candidates=[];
+      for(const attr of ['data-testid','data-test','data-qa','id','name','aria-label']){
+        const value=el.getAttribute(attr);
+        if(!value||value.length>100)continue;
+        const css='['+attr+'="'+CSS.escape(value)+'"]';
+        const matches=document.querySelectorAll(css);
+        candidates.push({attr,value,count:matches.length});
+      }
+      return {state:'observed',implicitRole:el.matches('a[href]')?'link':el.matches('button,summary')?'button':undefined,labelled,nearby:nearby?.trim().slice(0,120),candidates};
+    };
+    return{hints:hints(),tag:el.tagName.toLowerCase(),role:el.getAttribute('role'),name:privateText?'[redacted]':(el.getAttribute('aria-label')||el.getAttribute('title')||el.closest('button,a,[role=button]')?.getAttribute('aria-label')||'').slice(0,160),text:privateText?'[redacted]':(el.textContent||'').trim().slice(0,400),selectors:privateText?[]:[el.id?'#'+CSS.escape(el.id):null,el.getAttribute('data-testid')?'[data-testid='+JSON.stringify(el.getAttribute('data-testid'))+']':null].filter(Boolean),rect:el.getBoundingClientRect().toJSON(),url:urlPrivacy(location.href)?'[redacted credential URL]':location.href};};
   const listeners=new AbortController(),options={capture:true,signal:listeners.signal};
   const sampleError=(error:unknown)=>{const message=error instanceof Error?error.message:String(error);return{name:error instanceof Error?error.name:'Error',message:urlPrivacy(message)||/password|passwd|passphrase|token|secret|authorization|cookie|credential|api[_-]?key/i.test(message)?'[redacted credential-bearing error message]':message.slice(0,4096)};};
   // CDP highlight is application-owned; never modify source element styles.

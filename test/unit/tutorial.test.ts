@@ -111,3 +111,62 @@ test('missing model preserves a clip for independent offline retry', async () =>
     await rm(root, { recursive: true, force: true });
   }
 }, 60000);
+import { buildTutorial } from '@/shared/tutorial';
+
+test('budget counts useful samples separately and preserves every late source and failure', async () => {
+  const items = Array.from({ length: 518 }, (_, i) => ({
+    id: 'evt-' + i,
+    type: 'network-body',
+    pageId: 'p',
+    occurredAt: new Date(i).toISOString(),
+    data: { requestKey: 'k' + i },
+    artifactRefs: ['art-' + String(i).padStart(12, '0')],
+  }));
+  const result = await buildTutorial({ id: 'demo', status: 'sealed' }, '', true, false, {
+    async events() {
+      return { items, outputTruncated: false, maxBytes: 32768, responseBytes: 0, elapsedMs: 0 };
+    },
+    async response(id) {
+      const i = Number(id.slice(4));
+      if (i < 257) return null;
+      if (i === 257) throw Error('private');
+      if (i === 258) return { requestKey: 'wrong', fields: [{ value: 'private' }] };
+      return { fields: [{ path: '$.amount', value: 0 }] };
+    },
+    check() {},
+    async speech() {
+      return { lines: [], unavailable: 0 };
+    },
+  });
+  expect(result.responses).toHaveLength(items.length);
+  expect(result.responses[256]).toMatchObject({ issue: 'excluded' });
+  expect(result.responses[257]).toMatchObject({ issue: 'unreadable' });
+  expect(result.responses[258]).toMatchObject({ issue: 'source-mismatch' });
+  expect(result.responses[259]).toMatchObject({ fields: [{ value: 0 }] });
+  expect(result.responses[515]).toMatchObject({ issue: 'scan-budget', eventId: 'evt-515' });
+  expect(JSON.stringify(result)).not.toContain('private');
+});
+test('legacy, stale, ambiguous and excluded controls remain distinct', () => {
+  const step = (hints?: unknown) =>
+    tutorialStep({
+      id: 'evt-1',
+      occurredAt: new Date().toISOString(),
+      type: 'action',
+      data: { action: 'click', element: { tag: 'button', selectors: ['#next'], hints } },
+    });
+  expect(step()).toMatchObject({
+    locator: { selectors: ['#next'], state: 'legacy', ambiguity: 'unknown' },
+  });
+  expect(step({ state: 'detached' })).toMatchObject({ locator: { state: 'detached' } });
+  expect(step({ state: 'excluded' })).toMatchObject({ locator: { state: 'excluded' } });
+  expect(
+    step({ state: 'observed', candidates: [{ attr: 'name', value: 'next', count: 3 }] }),
+  ).toMatchObject({ locator: { ambiguity: 'multiple' } });
+  expect(
+    orderProjection({ items: [], price: null, hasNext: false, title: '', token: 'private' }),
+  ).toMatchObject({
+    emptyContainers: ['$.items'],
+    excluded: true,
+    fields: [{ value: null }, { value: false }, { value: '' }],
+  });
+});

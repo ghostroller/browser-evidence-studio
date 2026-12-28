@@ -15,6 +15,7 @@ export const formattedFiles = [
   'src/main/services/tutorial-response.ts',
   'src/renderer/components/tutorial.tsx',
   'test/unit/tutorial.test.ts',
+  'test/unit/tutorial-browser.test.ts',
   'examples/bes-eval/candidate.mts',
   'examples/bes-eval/oracle.mts',
   'examples/bes-eval/oracle.test.mts',

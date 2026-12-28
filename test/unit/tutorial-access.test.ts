@@ -1,3 +1,5 @@
+import { buildTutorial } from '@/shared/tutorial';
+import { tutorialResponse } from '@/main/services/tutorial-response';
 import { localAgent, tutorialTestAgent } from '@/main/services/local-agent';
 import { test, expect } from 'vitest';
 import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
@@ -249,6 +251,14 @@ test.each([true, false])(
       expect(result.stdout).not.toContain('合成');
       const before = await readFile(out, 'utf8');
       expect(before).not.toContain('never-visible');
+      const reader = new EvidenceReader(runDir);
+      const ui = await buildTutorial({ id: 'demo', status: 'sealed' }, '合成目标', true, true, {
+        events: (o) => reader.events(o),
+        response: (id) => tutorialResponse(reader, 'demo', id),
+        speech: () => narration(root, 'demo'),
+        check() {},
+      });
+      expect(before).toBe(JSON.stringify(ui, null, 2));
       const parsed = JSON.parse(before);
       expect(parsed.steps).toHaveLength(162);
       expect(parsed.steps[1].kind).toBe('采集缺口');

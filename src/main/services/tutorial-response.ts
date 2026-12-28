@@ -57,28 +57,41 @@ const restricted =
 
 export function orderProjection(value: unknown) {
   const fields: Array<{ path: string; value: string | number | boolean | null }> = [];
-  let truncated = false;
+  let truncated = false,
+    excluded = false;
+  const emptyContainers: string[] = [];
   function visit(current: unknown, prefix: string, depth: number) {
-    if (depth > 8 || fields.length >= 60) {
+    if (depth > 8 || fields.length + emptyContainers.length >= 60) {
       truncated = true;
       return;
     }
     if (Array.isArray(current)) {
+      if (!current.length) emptyContainers.push(prefix);
       if (current.length > 3) truncated = true;
       current.slice(0, 3).forEach((entry, i) => visit(entry, prefix + '[' + i + ']', depth + 1));
       return;
     }
-    if (!current || typeof current !== 'object') return;
+    if (!current || typeof current !== 'object') {
+      excluded = true;
+      return;
+    }
     for (const [key, v] of Object.entries(current)) {
-      if (fields.length >= 60) {
+      if (fields.length + emptyContainers.length >= 60) {
         truncated = true;
         return;
       }
       const path = prefix + '.' + key;
       if (containers.has(key)) {
-        visit(v, path, depth + 1);
+        if (v === null) fields.push({ path, value: null });
+        else visit(v, path, depth + 1);
         continue;
       }
+      const before = fields.length;
+      if (
+        (numeric.has(key) || ['hasNext', 'hasMore', 'complete'].includes(key)) &&
+        (v === null || v === '')
+      )
+        fields.push({ path, value: v });
       if (
         numeric.has(key) &&
         ((typeof v === 'number' && Number.isFinite(v)) ||
@@ -94,15 +107,22 @@ export function orderProjection(value: unknown) {
         fields.push({ path, value: v });
       if (['hasNext', 'hasMore', 'complete'].includes(key) && typeof v === 'boolean')
         fields.push({ path, value: v });
+      if (fields.length === before) excluded = true;
     }
   }
   visit(value, '$', 0);
-  return { fields, truncated };
+  return { fields, truncated, excluded, emptyContainers };
 }
 
 export async function tutorialResponse(reader: EvidenceReader, runId: string, id: string) {
   const artifact = await reader.artifactMetadata(id);
-  if (artifact.kind !== 'response-body' || !/json/i.test(artifact.mediaType)) return null;
+  if (artifact.kind !== 'response-body') throw Error('Invalid response reference');
+  if (!/json/i.test(artifact.mediaType))
+    return {
+      id,
+      captureStatus: artifact.captureStatus,
+      issue: artifact.captureStatus === 'complete' ? 'excluded' : artifact.captureStatus,
+    };
   const source = artifact.source;
   if (
     !source ||
@@ -111,6 +131,8 @@ export async function tutorialResponse(reader: EvidenceReader, runId: string, id
     typeof source.url !== 'string'
   )
     throw Error('Response scope unavailable');
+  if (source.url === '[redacted]')
+    return { id, issue: 'excluded', captureStatus: artifact.captureStatus };
   const url = new URL(source.url);
   if (
     !/\b(orders?|purchases?|goods|products?|inventory|trade|orderList|orderDetail)\b/i.test(
@@ -133,16 +155,23 @@ export async function tutorialResponse(reader: EvidenceReader, runId: string, id
   );
   const ref = {
     id,
+    requestKey: source.requestKey,
+    pageId: source.pageId,
+    frameId: source.frameId,
+    generation: source.navigationGeneration,
     route,
     queryKeys,
     captureStatus: artifact.captureStatus,
     sha256: artifact.sha256,
   };
-  if (artifact.captureStatus !== 'complete') return ref;
+  if (artifact.captureStatus !== 'complete') return { ...ref, issue: artifact.captureStatus };
   if (artifact.capturedBytes > 2 * 1024 * 1024) return { ...ref, issue: '超过样值读取预算' };
   const checked = await reader.artifactFile(id);
   const data = await readFile(checked.path);
   if (createHash('sha256').update(data).digest('hex') !== artifact.sha256)
     throw Error('Artifact changed');
-  return { ...ref, ...orderProjection(JSON.parse(data.toString('utf8'))) };
+  return {
+    ...ref,
+    ...orderProjection(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data))),
+  };
 }
