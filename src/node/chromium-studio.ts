@@ -46,7 +46,7 @@ export class ChromiumStudio extends StudioCore<ChromiumPageIdentity,ChromiumView
   private navigationChains=new Map<string,{url:string;leaseEpoch:number}>();
   readonly executionPolicy:Readonly<NodeExecutionPolicy>;
   constructor(root:string,applicationPath:string,private readonly options:{executablePath:string;headless:boolean;devCooperativeInput?:boolean}){
-    super(root,new ChromiumPresentation(options.devCooperativeInput===true),'',applicationPath);
+    super(root,new ChromiumPresentation(options.devCooperativeInput===true,options.headless===true),'',applicationPath);
     ensure(!(options.devCooperativeInput&&options.headless),'Cooperative DEV/TEST execution requires headed Chromium');
     this.executionPolicy=Object.freeze({executionMode:options.devCooperativeInput===true?'cooperative-dev-test':'disabled',inputIsolation:'none',physicalInputExclusive:false,interferenceDetection:'partial',humanHandoff:'unsupported'});
   }
@@ -210,7 +210,9 @@ export class ChromiumStudio extends StudioCore<ChromiumPageIdentity,ChromiumView
     url=browserUrl(url);const runtime=this.live(),epoch=runtime.leaseEpoch;
     ensure(initial||runtime.controller==='human'&&!runtime.locked&&!runtime.ending,'Browser is controlled or locked',409);
     ensure(this.navigationAllowed(url),'Navigation outside authorized origins',403);
-    await page.page.goto(url,{waitUntil:'load',timeout:15000});
+    if(initial&&runtime.controller==='agent')this.noteNavigation(page,url);
+    try{await page.page.goto(url,{waitUntil:'load',timeout:15000});}
+    finally{if(initial&&this.navigationIntents.get(page.pageId)?.leaseEpoch===epoch)this.navigationIntents.delete(page.pageId);}
     ensure(this.browser?.runtime===runtime&&runtime.pages.get(page.pageId)===page&&runtime.leaseEpoch===epoch&&!runtime.ending&&!this.closing,'Navigation target or ownership changed',409);
     return {url:page.page.url()};
   }
