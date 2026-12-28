@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, promises as fs } from 'node:fs';
 import path from 'node:path';
-import { Artifact, ArtifactInput, Checkpoint, CheckpointInput, EvidenceError, EvidenceEvent, EventInput, IndexEntry, RecordKind, RunInput, RunManifest } from './contracts';
+import { ArtifactIntegrityError, Artifact, ArtifactInput, Checkpoint, CheckpointInput, EvidenceError, EvidenceEvent, EventInput, IndexEntry, RecordKind, RunInput, RunManifest } from './contracts';
 import { atomicFile, atomicJson, exists, hashBytes, jsonLines, readSlice, safeFile } from './files';
 import { EvidenceIndex, evidenceSources, rebuildIndex, type CorruptRecord } from './index';
 import { claimWriterLock, type WriterLockHandle } from './writer-lock';
@@ -349,10 +349,13 @@ export class EvidenceStore {
               if(reference.status==='captured'){await archive.read(reference.id);resources.push({id:reference.id,blobHash:reference.blobHash!});}
             }
             for (const id of (record.artifactRefs as string[] | undefined) ?? []) await this.requireArtifact(id);
-            if (source.kind === 'artifacts' && ['complete', 'empty', 'truncated'].includes(String(record.captureStatus)) && (!record.path || !record.sha256)) throw new EvidenceError('INTEGRITY_FAILED', `Artifact ${record.id} is missing captured bytes.`, 409);
+            if (source.kind === 'artifacts' && ['complete', 'empty', 'truncated'].includes(String(record.captureStatus)) && (!record.path || !record.sha256)) throw new ArtifactIntegrityError(`Artifact ${record.id} is missing captured bytes.`);
             if (source.kind === 'artifacts' && record.path) {
-              const checked = await this.hashFile(String(record.path));
-              if (checked.sha256 !== record.sha256 || checked.bytes !== record.capturedBytes) throw new EvidenceError('INTEGRITY_FAILED', `Artifact ${record.id} has changed.`, 409);
+              const checked = await this.hashFile(String(record.path)).catch((error: unknown) => {
+                if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new ArtifactIntegrityError('Missing captured artifact ' + record.id);
+                throw error;
+              });
+              if (checked.sha256 !== record.sha256 || checked.bytes !== record.capturedBytes) throw new ArtifactIntegrityError(`Artifact ${record.id} has changed.`);
               files.set(checked.path, checked);
             }
           }

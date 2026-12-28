@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { StudioCore } from '@/main/services/studio-core';
+import { ArtifactIntegrityError } from '@/evidence/contracts';
 import { EvidenceStore } from '@/evidence/store';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import path from 'node:path';
@@ -60,6 +61,46 @@ function fixture(failures: Record<string, Error> = {}) {
   };
   return { studio, steps };
 }
+
+test('sealing attempts every page and retains the first stop error', async () => {
+  const first = new Error('first stop');
+  const { studio, steps } = fixture({ 'capture-a': first, 'capture-b': new Error('second stop') });
+  const subject = Object.assign(studio as object, {
+    workflow: undefined,
+    workflowStarting: undefined,
+    workflowSettlement: undefined,
+    window: { lock() {} },
+    onChanged() {},
+    seal: StudioCore.prototype.seal,
+  });
+  await expect(subject.seal()).rejects.toMatchObject({ cause: first });
+  expect(steps).toContain('capture-b');
+  expect(studio.active?.locked).toBe(true);
+});
+
+test('artifact failure releases only after recording the gap and closing the store', async () => {
+  const { studio, steps } = fixture();
+  const subject = Object.assign(studio as object, {
+    workflow: undefined,
+    workflowStarting: undefined,
+    workflowSettlement: undefined,
+    window: { lock() {} },
+    browser: { detach: () => steps.push('detach') },
+    runs: [],
+    onChanged() {},
+    seal: StudioCore.prototype.seal,
+  });
+  Object.assign(studio.active!.store, {
+    manifest: { status: 'interrupted' },
+    seal() {
+      throw new ArtifactIntegrityError('changed artifact');
+    },
+    appendEvent: () => steps.push('gap'),
+  });
+  await expect(subject.seal()).resolves.toMatchObject({ status: 'interrupted' });
+  expect(studio.active).toBeUndefined();
+  expect(steps.slice(-5)).toEqual(['gap', 'manifest', 'store', 'download-listeners', 'detach']);
+});
 
 const order = [
   'replay',

@@ -60,7 +60,9 @@ async function main(): Promise<void> {
     const module = await import(/* @vite-ignore */ pathToFileURL(options.entryPath).href);
     const entry = module[options.exportName];
     if (typeof entry !== 'function') throw new Error(`Workflow export ${options.exportName} is not a function`);
-    const output = await entry({ page, input: options.input, reporter, steps, selection: options.selection });
+    const output = options.standalone
+      ? options.exportName === 'run' ? await entry({ page, input: options.input }) : await entry(page, options.input)
+      : await entry({ page, input: options.input, reporter, steps, selection: options.selection });
     cancellation.signal.throwIfAborted();
     if (steps?.pending()) throw new Error('Workflow returned with unawaited steps');
     if (pending.size) throw new Error('Workflow returned with unawaited reporter calls');

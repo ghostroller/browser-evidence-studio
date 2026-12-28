@@ -28,6 +28,7 @@ export async function prepareExecutionSnapshot(root: string, expected: WorkflowF
   async function copy(source: string, target: string): Promise<void> {
     for (const entry of (await readdir(source, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
       signal?.throwIfAborted();
+      if (expected.standalone && entry.name !== expected.standalone) continue;
       if (entry.name === '.git' || entry.name === '.bin') continue;
       if (entry.isSymbolicLink()) throw new Error(`Execution snapshot rejects symbolic links: ${entry.name}`);
       const sourceFile = path.join(source, entry.name), targetFile = path.join(target, entry.name);

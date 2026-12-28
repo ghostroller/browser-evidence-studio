@@ -1,3 +1,7 @@
+## 开发试跑与停止
+
+受信项目目录没有 workflow.json 时，使用唯一 collect.mjs 或 collect.js 的 collect(page,input)，也接受订单评测约定 run.mjs 的 run({page,input})。仅复制单个文件，依赖和结果不进入快照，独立启动使用 import.meta.main 分支动态导入 Puppeteer。原清单优先。所有者可同时省略版本及哈希，在线 Agent 权限不变。开发返回值不证明来源。停止时附件缺失或校验不符会记录 gap 并返回 interrupted，调用方检查 status。其他写入、停止失败仍然阻断。
+
 ## 开发资料固定（2026-12-28 修订）
 
 固定资料正文沿用原哈希。发布和读取摘要可含 sourceIssues，按 recording、checkpoint、annotation、field、example 和标识定位未核实来源，unavailable 表示读取异常。此元数据仅供提示，不作为来源证明。新绑定、具体历史读取仍查权限和来源。浏览器按项目读取已有资料正文，原件查询仍要求同项目已封存。目录跳过无法确认归属或损坏的录制，列表仅代表可用项。封存中或正在录制不能发布。原有严格发布回执恢复仍需原条件。

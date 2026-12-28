@@ -122,6 +122,7 @@ export async function startWorkflow(options: StartWorkflowOptions): Promise<Work
   }
   const validateOutput = manifest.outputSchema ? await loadSchema(manifest.outputSchema) : undefined;
   const fingerprintBefore = await fingerprintWorkflow(options.directory, options.dependencyLockPath);
+  if (loaded.standalone !== fingerprintBefore.standalone) throw new Error('Workflow mode changed before snapshot');
   const inputSha256 = fingerprintInput(options.input);
   options.startupSignal?.throwIfAborted();
   const snapshot = await prepareExecutionSnapshot(options.directory, fingerprintBefore, options.snapshotDirectory, options.startupSignal);
@@ -141,7 +142,7 @@ export async function startWorkflow(options: StartWorkflowOptions): Promise<Work
   options.startupSignal?.throwIfAborted();
   const worker = new Worker(options.workerPath ?? path.join(import.meta.dirname, 'runner-worker.js'), {
     ...(options.workerEnvironment?{env:options.workerEnvironment,execArgv:[]}:{}),
-    workerData: { entryPath, exportName: manifest.exportName, input: options.input, targetId: options.targetId, snapshot, selection, ...(executionBinding ? { execution: { binding: executionBinding, attemptId: workflowAttemptId } } : {}) },
+    workerData: { entryPath, standalone: !!loaded.standalone, exportName: manifest.exportName, input: options.input, targetId: options.targetId, snapshot, selection, ...(executionBinding ? { execution: { binding: executionBinding, attemptId: workflowAttemptId } } : {}) },
   });
   let status: WorkflowRunResult['status'] = 'interrupted';
   let error: string | undefined;

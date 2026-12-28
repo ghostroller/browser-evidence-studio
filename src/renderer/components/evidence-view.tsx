@@ -293,6 +293,7 @@ export function ValidationView({ record, onReview, checkpoints, checkpointCursor
     return metadata ? `bes-artifact://${runId}/${metadata.id}` : null;
   };
   return <div className="validation-report">
+    {report.output !== undefined && <section><h3>脚本返回值</h3><pre>{JSON.stringify(report.output, null, 2)}</pre></section>}
     <div className="verdict-summary">
       <div><span>机器总评</span><StatusBadge value={result.overall} /></div>
       <div><span>需求覆盖</span><StatusBadge value={result.coverageVerdict} /></div>

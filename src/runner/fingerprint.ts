@@ -4,6 +4,7 @@ import path from 'node:path';
 import { parseWorkflowManifest, type WorkflowManifest } from '@/contracts/workflow';
 
 export interface WorkflowFingerprint {
+  standalone?: string;
   sha256: string;
   files: { path: string; sha256: string; bytes: number }[];
   dependencyLockSha256: string | null;
@@ -40,7 +41,23 @@ export async function resolveRegisteredFile(registeredRoot: string, requestedPat
   return file;
 }
 
-export async function loadWorkflow(registeredRoot: string, manifestPath = 'workflow.json'): Promise<{ manifest: WorkflowManifest; entryPath: string; manifestPath: string }> {
+async function standaloneEntry(root: string) {
+  const entries = await readdir(root, { withFileTypes: true });
+  if (entries.some(file => file.name.toLowerCase() === 'workflow.json')) return;
+  const candidates = entries.filter(file => ['collect.mjs', 'collect.js', 'run.mjs'].includes(file.name));
+  if (!candidates.length) return;
+  if (candidates.length !== 1 || !candidates[0].isFile()) throw new Error('Choose one regular collect.mjs, collect.js or run.mjs');
+  return candidates[0].name;
+}
+
+export async function loadWorkflow(registeredRoot: string, manifestPath = 'workflow.json'): Promise<{ standalone?: string; manifest: WorkflowManifest; entryPath: string; manifestPath: string }> {
+  const standalone = manifestPath === 'workflow.json' && await standaloneEntry(registeredRoot);
+  if (standalone) {
+    const entryPath = await resolveRegisteredFile(registeredRoot, standalone);
+    const manifest = parseWorkflowManifest({ schemaVersion: 1, workflowId: 'standalone-collect', driver: 'puppeteer',
+      entry: standalone, exportName: standalone === 'run.mjs' ? 'run' : 'collect', requirements: [{ id: 'development', checkpointKey: 'development', description: '开发试跑，来源未核验' }] });
+    return { manifest, standalone, entryPath, manifestPath: entryPath };
+  }
   const file = await resolveRegisteredFile(registeredRoot, manifestPath);
   const manifest = parseWorkflowManifest(JSON.parse(await readFile(file, 'utf8')));
   const entryPath = await resolveRegisteredFile(registeredRoot, path.resolve(path.dirname(file), manifest.entry));
@@ -51,14 +68,16 @@ export async function loadWorkflow(registeredRoot: string, manifestPath = 'workf
 /** Snapshot all source/build/config files; no user-selected list can omit changed code. */
 export async function fingerprintWorkflow(registeredRoot: string, dependencyLockPath?: string): Promise<WorkflowFingerprint> {
   const root = await realpath(registeredRoot);
+  const standalone = await standaloneEntry(root);
   const files: WorkflowFingerprint['files'] = [];
   let workflowLock: string | null = null;
   let totalBytes = 0;
   async function walk(directory: string): Promise<void> {
     const entries = await readdir(directory, { withFileTypes: true });
-    if (directory === root && entries.filter(entry => lockNames.has(entry.name)).length > 1)
+    if (!standalone && directory === root && entries.filter(entry => lockNames.has(entry.name)).length > 1)
       throw new Error('Workflow contains both pnpm-lock.yaml and package-lock.json');
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (standalone && entry.name !== standalone) continue;
       if (excluded.has(entry.name)) continue;
       const filename = path.join(directory, entry.name);
       if (entry.isSymbolicLink()) throw new Error(`Workflow fingerprint rejects symbolic links: ${entry.name}`);
@@ -81,7 +100,7 @@ export async function fingerprintWorkflow(registeredRoot: string, dependencyLock
   const dependencyLockSha256 = dependencyLockPath === undefined
     ? workflowLock
     : lockHash(path.basename(dependencyLockPath), await readFile(dependencyLockPath));
-  return { sha256: hash(JSON.stringify({ files, dependencyLockSha256 })), files, dependencyLockSha256 };
+  return { ...(standalone ? { standalone } : {}), sha256: hash(JSON.stringify({ files, dependencyLockSha256 })), files, dependencyLockSha256 };
 }
 
 export function fingerprintInput(input: unknown): string {

@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import puppeteer, { type Browser, type Page, type Dialog } from 'puppeteer-core';
 import { SocketTransport } from '../browser/connection';
 import { GateTransport, type ProtocolCommand } from '@/runner/gate';
+import { ArtifactIntegrityError } from '@/evidence/contracts';
 import { EvidenceStore } from '@/evidence/store';
 import { EvidenceReader } from '@/evidence/reader';
 import { atomicJson, jsonLines, safeFile } from '@/evidence/files';
@@ -688,8 +689,23 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
   async seal(launch?:ValidationLaunch){ensure(!this.validationLaunch||this.validationLaunch===launch,'Validation startup owns the browser',409);launch?.abort.signal.throwIfAborted();const r=this.required();ensure(!this.workflow&&!this.workflowStarting&&!this.workflowSettlement&&!r.stopping&&!['running','waiting-human','finalizing','stopping'].includes(r.execution),'Stop the runner and finish saving its report before sealing',409);r.ending=true;r.locked=true;this.window.lock(true);
     r.leaseEpoch++;
     try{
-      await this.revokeOperation(r);await r.stopDownloads?.();await Promise.all([...(r.pageClosures??[])]);
-      for(const p of [...r.pages.values()])await p.capture!.stop();await r.store.seal();const manifest=r.store.manifest;await r.store.close();
+      await this.revokeOperation(r);await r.stopDownloads?.();
+      const failures: unknown[] = [];
+      for (const result of await Promise.allSettled([...(r.pageClosures ?? [])])) {
+        if (result.status === 'rejected') failures.push(result.reason);
+      }
+      for (const p of [...r.pages.values()]) {
+        try { await p.capture!.stop(); } catch (error) { failures.push(error); }
+      }
+      if (failures.length > 1) throw new AggregateError(failures, 'Recording pages failed to stop', { cause: failures[0] });
+      if (failures.length) throw failures[0];
+      try { await r.store.seal(); }
+      catch (error) {
+        if (!(error instanceof ArtifactIntegrityError) || r.store.manifest.status !== 'interrupted') throw error;
+        await r.store.appendEvent({ type: 'gap', source: 'lifecycle', data: { reason: error.message, code: error.code } });
+        await r.store.updateManifest({ capture: 'stopped' });
+      }
+      const manifest=r.store.manifest;await r.store.close();
       r.releaseDownloads?.();r.releaseDownloads=undefined;r.stopDownloads=undefined;
       this.runs=this.runs.map(x=>x.id===r.id?manifest:x);this.browser!.detach(r.id);this.active=undefined;
       r.ending=false;r.capture='stopped';r.controller='human';r.locked=false;r.selection=undefined;r.handoff=undefined;

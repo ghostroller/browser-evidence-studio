@@ -69,6 +69,17 @@ describe('project materials', () => {
     expect(await service.publish(PROJECT, draft.draftId, 1, 'human')).toMatchObject({ sourceIssues: ['recording:recording-two'] });
   });
 
+  it('loads collect.mjs without a workflow and ignores output files', async () => {
+    const { loadWorkflow, fingerprintWorkflow } = await import('@/runner/fingerprint');
+    await fs.writeFile(path.join(root, 'collect.mjs'), 'export async function collect(page) {return page.title()}');
+    expect((await loadWorkflow(root)).manifest.exportName).toBe('collect');
+    const before = await fingerprintWorkflow(root);
+    await fs.writeFile(path.join(root, 'result.json'), '[]');
+    expect(await fingerprintWorkflow(root)).toEqual(before);
+    await fs.appendFile(path.join(root, 'collect.mjs'), '// changed');
+    expect(await fingerprintWorkflow(root)).not.toEqual(before);
+  });
+
   it('keeps one project requirement shared by two demonstrations and preserves V1 across V2', async () => {
     const draft = await service.createDraft(PROJECT, 'human');
     const source = fixture();

@@ -84,7 +84,12 @@ export class NodeOwnerServer {
       case 'browserCommand':keys([...(b.command==='new'?common:pageKeys),'command'],['url']);this.identity(b,b.command!=='new');if(!['new','select','close','navigate','back','forward','reload','stop'].includes(b.command))throw new WorkbenchError('invalid_request');if(b.url!==undefined)textField(b.url,4096,true);break;
       case 'checkpoint':keys([...pageKeys,'key','title','description']);this.identity(b,true);textField(b.key,200,true);textField(b.title,1000);textField(b.description,4000);break;
       case 'seal':case 'closeSession':case 'saveProfile':case 'endInterruptedSession':keys(common);this.identity(b);break;
-      case 'startValidation':keys([...pageKeys,'materialRevisionId','materialContentHash','executionMode','input'],['startUrl']);this.identity(b,true);identifier(b.materialRevisionId);if(!/^[a-f0-9]{64}$/.test(b.materialContentHash)||!['current-page-test','from-start-validation'].includes(b.executionMode))throw new WorkbenchError('invalid_request');if(b.startUrl!==undefined)textField(b.startUrl,2048,true);break;
+      case 'startValidation':keys([...pageKeys,'executionMode','input'],['startUrl','materialRevisionId','materialContentHash']);this.identity(b,true);
+        if (b.materialRevisionId !== undefined || b.materialContentHash !== undefined) {
+          identifier(b.materialRevisionId);
+          if (typeof b.materialContentHash !== 'string' || !/^[a-f0-9]{64}$/.test(b.materialContentHash)) throw new WorkbenchError('invalid_request');
+        }
+        if (!['current-page-test','from-start-validation'].includes(b.executionMode))throw new WorkbenchError('invalid_request');if(b.startUrl!==undefined)textField(b.startUrl,2048,true);break;
       case 'stopRunner':keys(['sessionId']);identifier(b.sessionId);break;
       case 'executionDatasets':keys(['projectId','executionId']);project();identifier(b.executionId);break;
       case 'assessExecution':keys(['projectId','executionId','datasetIdentities']);project();identifier(b.executionId);if(!Array.isArray(b.datasetIdentities)||b.datasetIdentities.length>64)throw new WorkbenchError('invalid_request');for(const identity of b.datasetIdentities){const item=record(identity);exactKeys(item,['executionId','attemptId','datasetId']);identifier(item.executionId);identifier(item.attemptId);identifier(item.datasetId);if(item.executionId!==b.executionId)throw new WorkbenchError('forbidden');}break;

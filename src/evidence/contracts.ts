@@ -126,3 +126,7 @@ export interface ArtifactReadOptions { cursor?: string; maxBytes?: number; jsonP
 export class EvidenceError extends Error {
   constructor(public readonly code: string, message: string, public readonly statusCode = 400) { super(message); this.name = 'EvidenceError'; }
 }
+
+export class ArtifactIntegrityError extends EvidenceError {
+  constructor(message: string) { super('INTEGRITY_FAILED', message, 409); }
+}
