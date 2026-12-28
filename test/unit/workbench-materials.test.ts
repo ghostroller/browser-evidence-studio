@@ -210,6 +210,22 @@ async function interruptSource(root: string, id: string) {
   expect(JSON.parse(await readFile(path.join(directory, 'manifest.json'), 'utf8')).status).toBe('interrupted');
 }
 
+test('scoped text keeps its project boundary after a prior seal fails integrity', async () => {
+  const f = await fixture();
+  await recording(f);
+  const draft = await f.materials.service.createDraft(f.project.id, 'human');
+  await f.materials.service.updateDraft(f.project.id, draft.draftId, 0, { ...draft.content, recordingRefs: ['recording'] }, 'human');
+  await interruptSource(f.root, 'recording');
+  expect((await f.call('materialDraft', { draftId: draft.draftId })).draftRevision).toBe(1);
+  await expect(f.call('recordingStreams', { recordingId: 'recording' })).rejects.toMatchObject({ code: 'conflict' });
+  await expect(f.materials.service.publish(f.project.id, draft.draftId, 1, 'human')).rejects.toMatchObject({code:'RECORDING_NOT_SEALED'});
+  const source = path.join(f.root, 'runs', 'recording', 'manifest.json');
+  const manifest = JSON.parse(await readFile(source, 'utf8'));
+  await fs.writeFile(source, JSON.stringify({ ...manifest, projectId: f.other.id }));
+  await expect(f.call('materialDrafts')).rejects.toMatchObject({code:'forbidden'});
+  await expect(f.call('materialDraft', { draftId: draft.draftId })).rejects.toMatchObject({code:'forbidden'});
+});
+
 test.each(['create', 'copy'] as const)('browser %s receipt recovery rechecks native unsealed snapshots before manifest restoration', async kind => {
   const f = await fixture();
   await recording(f, 'interrupted-source');

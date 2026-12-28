@@ -115,6 +115,7 @@ export interface MaterialSourceVerifier {
  * domain writer is acquired, immediately before invoking the real operation. */
 export interface MaterialAccessScope {
   authorize(): void;
+  verifyMaterialReference?(projectId: string, recordingId: string): Promise<void>;
   verifyRecording(projectId: string, recordingId: string): Promise<void>;
 }
 type CollectionKey = Exclude<keyof MaterialContent,'taskBrief'>;
@@ -127,13 +128,16 @@ export class FileMaterialService implements MaterialService {
   withAccess<T>(scope: MaterialAccessScope, operation: () => Promise<T>): Promise<T> {
     return this.access.run(scope, operation);
   }
-  private async checkScopedSources(projectId: string, content: MaterialContent): Promise<void> {
+  private async checkScopedSources(projectId: string, content: MaterialContent, reading = false): Promise<void> {
     const scope = this.access.getStore();
     if (!scope) return;
     const refs = new Set([...content.recordingRefs, ...content.checkpoints.map(card => card.anchor.recordingId),
       ...content.annotations.flatMap(note => note.target ? [note.target.position.recordingId] : []),
       ...content.fields.flatMap(field => [...(field.target ? [field.target.position.recordingId] : []), ...(field.examples ?? []).map(example => example.target.position.recordingId)])]);
-    for (const recordingId of refs) await scope.verifyRecording(projectId, recordingId);
+    for (const recordingId of refs) {
+      if (reading && scope.verifyMaterialReference) await scope.verifyMaterialReference(projectId, recordingId);
+      else await scope.verifyRecording(projectId, recordingId);
+    }
   }
   constructor(private readonly dataRoot: string, private readonly sourceVerifier?: MaterialSourceVerifier) {}
 
@@ -370,6 +374,7 @@ export class FileMaterialService implements MaterialService {
       (raw.baseRevisionId !== undefined && typeof raw.baseRevisionId !== 'string') ||
       typeof raw.updatedAt !== 'string') throw new MaterialError('INVALID_RECORD', 'Draft identity or schema is damaged.', 500);
     const content = validateContent(raw.content);
+    await this.checkScopedSources(projectId, content, true);
     return { schemaVersion: 1, projectId, draftId, draftRevision: raw.draftRevision as number,
       ...(raw.baseRevisionId === undefined ? {} : { baseRevisionId: id(raw.baseRevisionId, 'baseRevisionId') }),
       author: authorOf(raw.author), updatedAt: raw.updatedAt, content };
@@ -384,6 +389,7 @@ export class FileMaterialService implements MaterialService {
     const content = validateContent(raw.content);
     const contentHash = checkHash(raw.contentHash);
     if (materialContentHash(content) !== contentHash) throw new MaterialError('HASH_MISMATCH', 'Revision content differs from its immutable hash.', 409);
+    await this.checkScopedSources(projectId, content, true);
     return { schemaVersion: 1, projectId, revisionId,
       ...(raw.parentRevisionId === undefined ? {} : { parentRevisionId: id(raw.parentRevisionId, 'parentRevisionId') }),
       ...(Array.isArray(raw.sourceIssues) && raw.sourceIssues.every(item => typeof item === 'string') ? { sourceIssues: raw.sourceIssues } : {}),
@@ -512,7 +518,8 @@ export class FileMaterialService implements MaterialService {
         throw new MaterialError('INVALID_SOURCE', 'Recording identity or project mismatch.', 403);
       }
       const { status, sealedAt } = manifest;
-      if (((preparing || development) && status === 'interrupted') || (preparing && (status === 'recording' || status === 'sealing'))) {
+      // Recovery retains sealedAt when a prior seal fails integrity checks.
+      if (((preparing || development) && status === 'interrupted' && sealedAt === undefined) || (preparing && (status === 'recording' || status === 'sealing'))) {
         recordings.push({ id: recordingId, status });
         continue;
       }

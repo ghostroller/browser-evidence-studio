@@ -29,9 +29,13 @@ export function createBrowserMaterialPort(root: string, materials: ProjectMateri
     if (!result || typeof result !== 'object' || Array.isArray(result)) throw new WorkbenchError('unavailable');
     return result as Record<string, unknown>;
   }
-  async function sealed(projectId: string, recordingId: string): Promise<void> {
+  async function owned(projectId: string, recordingId: string) {
     const source = await manifest(recordingId);
     if (source.id !== recordingId || source.projectId !== projectId) throw new WorkbenchError('forbidden');
+    return source;
+  }
+  async function sealed(projectId: string, recordingId: string): Promise<void> {
+    const source = await owned(projectId, recordingId);
     if (source.status !== 'sealed' || typeof source.sealedAt !== 'string' || !Number.isFinite(Date.parse(source.sealedAt))) throw new WorkbenchError('conflict');
   }
   async function recordings(projectId: string, budget: ReadBudget): Promise<BoundedPage<BrowserRecordingSummary>> {
@@ -77,7 +81,9 @@ export function createBrowserMaterialPort(root: string, materials: ProjectMateri
       access.authorize();
       const { method, body } = request;
       const service = materials.service;
-      const result = await service.withAccess({ authorize: () => access.authorize(), verifyRecording: sealed }, async () => {
+      const result = await service.withAccess({ authorize: () => access.authorize(), verifyRecording: sealed,
+        verifyMaterialReference: async (project, recording) => { await owned(project, recording); },
+      }, async () => {
         const budget = materialBudget(body as { maxBytes?: number; limit?: number; cursor?: string }, method === 'materialCollection');
         switch (method) {
           case 'materialCatalog': return service.workspaceCatalog(body.projectId);
