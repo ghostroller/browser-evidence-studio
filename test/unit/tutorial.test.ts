@@ -1,6 +1,10 @@
 import { alignSpeech } from '@/renderer/components/tutorial';
 import { orderProjection } from '@/main/services/tutorial-response';
-import { expect, test } from 'vitest';
+import { mkdtemp, mkdir, readFile, readdir, writeFile, rm } from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { narration } from '@/main/services/narration';
+import { expect, test, vi } from 'vitest';
 import { decodeSpeech } from '@/main/services/narration';
 import { tutorialStep, safeText } from '@/renderer/components/tutorial';
 
@@ -65,3 +69,45 @@ test('aligns spoken intent to the nearby action without adding unrelated steps',
     { start: 5800, end: 6500, text: '这里是实付金额', nearby: ['evt-1'] },
   ]);
 });
+
+test('missing model preserves a clip for independent offline retry', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'bes-spoken-'));
+  try {
+    const at = Date.now();
+    const file = process.env.BES_TEST_SYNTHETIC;
+    const bytes = file ? await readFile(file) : Buffer.from('dummy');
+    const audio = new Uint8Array(bytes).buffer;
+    const run = path.join(root, 'runs', 'demo');
+    await mkdir(run, { recursive: true });
+    await writeFile(
+      path.join(run, 'manifest.json'),
+      JSON.stringify({ kind: 'demonstrate', id: 'demo', createdAt: new Date(at).toISOString() }),
+    );
+    vi.stubEnv('BES_WHISPER_MODEL', '');
+    const saved = await narration(root, 'demo', { at, audio });
+    expect(saved.missing).toContain('BES_WHISPER_MODEL');
+    expect(saved.unavailable).toBe(1);
+    const dir = path.join(root, 'narration', 'demo');
+    const clip = path.join(dir, (await readdir(dir))[0]);
+    expect((await narration(root, 'demo', undefined, true)).unavailable).toBe(1);
+    vi.unstubAllEnvs();
+    if (file) {
+      const result = await narration(root, 'demo', undefined, true);
+      expect(result.unavailable).toBe(0);
+      expect(result.lines.map((l) => l.text).join('')).toMatch(/订单|訂單/);
+    } else {
+      await writeFile(
+        path.join(clip, 'speech.json'),
+        JSON.stringify({ transcription: [{ text: '旧转写', offsets: { from: 1, to: 2 } }] }),
+      );
+    }
+    const before = await readdir(clip);
+    const reread = await narration(root, 'demo', undefined, true);
+    expect(reread.lines.length).toBeGreaterThan(0);
+    expect(await readdir(clip)).toEqual(before);
+    expect(await readFile(path.join(clip, 'original.webm'))).toEqual(bytes);
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 60000);

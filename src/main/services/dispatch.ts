@@ -1,5 +1,5 @@
 import { tutorialResponse } from './tutorial-response';
-import { narration } from './narration';
+import { narration,speechTools } from './narration';
 import { readFile, stat } from 'node:fs/promises';
 import type { Studio } from './studio';
 import { ensure } from '@/shared/errors';
@@ -15,9 +15,13 @@ export function makeDispatch(studio:Studio){
       ensure(source === 'ui' && studio.runs.some(run => run.id === body.runId && run.kind === 'demonstrate' && ['sealed','interrupted'].includes(run.status)), 'Stopped demonstration required', 403);
       return tutorialResponse(studio.reader(body.runId),body.runId,body.id);
     }
+    if(method==='speechStatus'){
+      ensure(source==='ui','Trusted desktop only',403);
+      return (await speechTools()).missing;
+    }
     if (method === 'narration') {
       ensure(source === 'ui', 'Trusted desktop only', 403);
-      return narration(studio.root,body.runId,body.clip);
+      return narration(studio.root,body.runId,body.clip,body.retry===true&&studio.runs.some(run=>run.id===body.runId&&['sealed','interrupted'].includes(run.status)));
     }
     if(method==='action')context={...context,signal:context.signal?AbortSignal.any([context.signal,AbortSignal.timeout(15_000)]):AbortSignal.timeout(15_000)};
     if(source==='api'&&['control','startRun','seal','pauseOperations','pauseCapture','saveProfile','replyHuman','releaseHuman','review','authorizeValidationStart','revokeValidationStart','inspect','navigate','navigateHistory','closePage','closeSession','syntheticSite','replay','createProject','updateProject','createProfile','registerWorkflow','validationStartGrant'].includes(method))ensure(false,method==='validationStartGrant'?'Use a current task authorization; one-time startup grants are retired from the HTTP API':'This operation requires the trusted client UI',403);

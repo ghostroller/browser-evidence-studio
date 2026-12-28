@@ -13,3 +13,15 @@ it('a late old-session error cannot overwrite a newly selected session context',
 
 
 it('navigation and close actions are accessible SVG icons with matching tooltips',()=>{render(<ManagedBrowserToolbar session={session()} call={vi.fn(async()=>{})} refresh={()=>{}}/>);for(const name of ['后退','前进','关闭标签 Example']){const button=screen.getByRole('button',{name});expect(button.querySelector('svg')).toBeTruthy();expect(button.getAttribute('title')).toBe(name);expect(button.textContent).not.toMatch(/[←→×]/);}});
+
+it('tracks the selected location on focus and restores the latest commit on Escape',()=>{
+  const state=session(),props={call:vi.fn(async()=>{}),refresh:vi.fn()};
+  const view=render(<ManagedBrowserToolbar session={state} {...props}/>);
+  const input=screen.getByRole('textbox',{name:'网页地址'}) as HTMLInputElement;
+  const update=(url:string,id='page')=>view.rerender(<ManagedBrowserToolbar {...props} session={{...state,selectedPageId:id,pages:[{...state.pages[0],url:'https://background.test/',pageId:'bg'},{...state.pages[0],url}]}}/>);
+  fireEvent.focus(input);update('https://redirect.test/');expect(input.value).toBe('https://redirect.test/');
+  fireEvent.change(input,{target:{value:'draft'}});update('https://redirect.test/#route');expect(input.value).toBe('draft');
+  fireEvent.keyDown(input,{key:'Escape'});expect(input.value).toBe('https://redirect.test/#route');
+  update('https://later.test/','bg');expect(input.value).toBe('https://background.test/');
+  expect(props.call).not.toHaveBeenCalled();
+});

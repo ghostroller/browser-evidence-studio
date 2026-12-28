@@ -85,6 +85,7 @@ export class Studio extends StudioCore<ElectronPageIdentity,WebContentsView,Sess
     wc.on('will-redirect',(event,url)=>{if(!this.navigationAllowed(url)){event.preventDefault();denied(url);}});
     wc.on('did-start-loading',()=>{if(registered)registered.loadError=undefined;this.onChanged();});
     wc.on('did-stop-loading',()=>this.onChanged());wc.on('page-title-updated',()=>this.onChanged());
+    wc.on('did-navigate-in-page',(_event,url,isMainFrame)=>{if(isMainFrame&&registered){registered.lastUrl=url;this.onChanged();}});
     wc.on('did-navigate',(_event,url)=>{if(registered)registered.lastUrl=url;this.onChanged();});
     wc.on('did-fail-load',(_event,code,message,url,main)=>{if(registered&&main&&code!==-3){registered.loadError={kind:message.includes('CERT')?'certificate':'network',url,message,code};this.onChanged();}});
     wc.on('found-in-page',(_event,result)=>{if(registered){registered.find={requestId:result.requestId,activeMatchOrdinal:result.activeMatchOrdinal,matches:result.matches};this.onChanged();}});

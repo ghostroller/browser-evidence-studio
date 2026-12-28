@@ -90,7 +90,13 @@ export async function recordFixture(c,fixture){
   if(c.host==='electron'){
     await click(ui,'新建项目');await fill(ui,'项目名称','B4 同输入双宿主验收');await fill(ui,'目录简介','精确历史金额与运行时采样分离');await click(ui,'创建项目');
     await click(ui,'添加环境');await fill(ui,'环境名称','B4 无账号合成来源');await fill(ui,'登录入口',fixture.url);await click(ui,'创建登录环境');await click(ui,'打开环境');
-    c.live=await c.eb.waitForTarget(t=>t.url().startsWith(fixture.url)).then(t=>t.page());await c.live.waitForSelector('#amount');await ui.waitForFunction(()=>!document.querySelector('.statusbar').textContent.includes('正在处理'));await click(ui,'开始录制');
+    c.live=await c.eb.waitForTarget(t=>t.url().startsWith(fixture.url)).then(t=>t.page());await c.live.waitForSelector('#amount');
+    const address=async suffix=>ui.waitForFunction(expected=>document.querySelector('[aria-label="网页地址"]')?.value===expected,{},fixture.url+suffix);
+    await ui.focus('[aria-label="网页地址"]');await c.live.goto(fixture.url+'/jump');await address('/second');
+    await c.live.evaluate(()=>history.pushState({},'', '#route'));await address('/second#route');
+    await click(ui,'后退');await address('/second');await click(ui,'前进');await address('/second#route');
+    await c.live.goto(fixture.url);await address('/');await c.live.waitForSelector('#amount');report.addressSync=true;
+    await ui.waitForFunction(()=>!document.querySelector('.statusbar').textContent.includes('正在处理'));await click(ui,'开始录制');await hasText(ui,'录制讲解');await ui.waitForFunction(()=>/离线转写文件已就绪|可先录音，稍后补转/.test(document.body.innerText));
     const workspace=await readJson(c.launch.dataRoot+'/workspace.json');assert.equal(workspace.projects.length,1);assert.equal(workspace.profiles.length,1);c.projectId=workspace.projects[0].id;c.profileId=workspace.profiles[0].id;report.profile=workspace.profiles[0];
   }else{
     assert.equal(c.ownerState.projects.length,0);await disclose(ui,'新建项目');await fill(ui,'项目名称','B4 同输入双宿主验收');await fill(ui,'项目说明','精确历史金额与运行时采样分离');await click(ui,'创建项目');await observedState(c,s=>s.projects.length===1);c.projectId=c.ownerState.projects[0].id;
@@ -108,7 +114,7 @@ export async function recordFixture(c,fixture){
   const runs=await fs.readdir(c.launch.dataRoot+'/runs');assert.equal(runs.length,1);c.recordingId=runs[0];c.runRoot=c.launch.dataRoot+'/runs/'+c.recordingId;
   const manifest=await until(()=>readJson(c.runRoot+'/manifest.json'),m=>m.status==='sealed','sealed original');assert.equal(manifest.projectId,c.projectId);assert.equal(manifest.profileId,c.profileId);assert.equal(!!manifest.versions.electron,c.host==='electron');
   if(c.host==='electron'){
-    await click(ui,'导出示范教程');await click(ui,'预览教程');
+    await click(ui,'导出示范教程');await click(ui,'补转未完成的讲解');await hasText(ui,'未找到已保存的讲解片段');await click(ui,'预览教程');
     await hasText(ui,'下载已预览的教程 JSON');
     const folder=path.join(c.root,'tutorial-download');await fs.mkdir(folder);
     const devtools=await ui.createCDPSession();

@@ -53,7 +53,8 @@ export interface WorkbenchMethods extends WorkbenchProjectMethods {
   navigate: WorkbenchOperation<{ url: string }, ResultOf<'navigate'>>;
   syntheticSite: WorkbenchOperation<Empty, { url: string }>;
   tutorialResponse: WorkbenchOperation<{runId:string;id:string}, Awaited<ReturnType<typeof import('@/main/services/tutorial-response').tutorialResponse>>>;
-  narration: WorkbenchOperation<{runId:string;clip?:{at:number;audio:ArrayBuffer}}, Awaited<ReturnType<typeof import('@/main/services/narration').narration>>>;
+  speechStatus: WorkbenchOperation<Record<string,never>,string[]>;
+  narration: WorkbenchOperation<{runId:string;retry?:boolean;clip?:{at:number;audio:ArrayBuffer}}, Awaited<ReturnType<typeof import('@/main/services/narration').narration>>>;
   pauseOperations: WorkbenchOperation<{ paused: boolean }, ResultOf<'pauseOperations'>>;
   pauseCapture: WorkbenchOperation<{ paused: boolean }, ResultOf<'pauseCapture'>>;
   control: WorkbenchOperation<{ controller: 'human' | 'agent' }, ResultOf<'control'>>;
