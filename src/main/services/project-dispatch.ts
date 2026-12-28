@@ -55,7 +55,7 @@ export async function dispatchProject(studio: Studio, method: string, body: any,
   const capability: TaskCapability = EDIT.has(method) ? 'materials-edit' : HISTORY.has(method) ? 'history-read' : RESULTS.has(method) ? 'results-read' : 'materials-read';
   const perform = async (operationSignal?: AbortSignal) => {
     operationSignal?.throwIfAborted();
-    const service = studio.materials.service, budget = materialBudget(body);
+    const service = studio.materials.service, budget = materialBudget(body, source === 'ui' && method === 'materialCollection');
     switch (method) {
       case 'execution': return studio.executions.summary(body.projectId,body.executionId);
       case 'executionItems': return studio.executions.items(body.projectId,body.executionId,body.collection,budget);

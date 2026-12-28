@@ -5,7 +5,8 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { BoundedPage, HistoricalTarget, ReadBudget, ReplayPosition } from '@/contracts/recording';
 import type { DraftUpdateResult, MaterialAuthor, MaterialContent, MaterialDifference, MaterialService, TaskMaterialDraft, TaskMaterialRevision } from '@/contracts/materials';
-import { atomicJson, safeFile } from '@/evidence/files';
+import { atomicFile, safeFile } from '@/evidence/files';
+import { readWorkspaceManifest } from '@/shared/workspace-storage';
 import { claimWriterLock, WriterLockError } from '@/evidence/writer-lock';
 import { MaterialConflictError, MaterialError, MaterialPartialPublishError } from './errors';
 import { id, validateContent } from './validate';
@@ -13,6 +14,21 @@ import { measured } from './paging';
 import type { MaterialCatalog } from '@/contracts/workspace';
 
 const MAX_FILE_BYTES = 3 * 1024 * 1024;
+// The old writer indented each nested array item. Only those material records
+// may use this bounded compatibility path, never run manifests or source logs.
+const MAX_INDENTED_BYTES = 16 * 1024 * 1024;
+const tooLarge = () => new MaterialError('MATERIAL_TOO_LARGE', 'Material record exceeds its storage budget.', 413);
+function encodedRecord(value: unknown): Buffer {
+  const bytes = Buffer.from(JSON.stringify(value) + '\n');
+  if (bytes.length > MAX_FILE_BYTES) throw tooLarge();
+  return bytes;
+}
+function writeRecord(file: string, value: unknown): Promise<void> {
+  return atomicFile(file, encodedRecord(value));
+}
+const UNAVAILABLE_RECORD_CODES = new Set(['INVALID_RECORD', 'INVALID_MATERIAL', 'INVALID_AUTHOR', 'INVALID_HASH', 'HASH_MISMATCH', 'NOT_FOUND', 'MATERIAL_TOO_LARGE']);
+/** Only persisted record corruption is isolatable; authority, paths and I/O fail closed. */
+const unavailableRecord = (error: unknown): error is MaterialError => error instanceof MaterialError && UNAVAILABLE_RECORD_CODES.has(error.code);
 const EMPTY: MaterialContent = { requirements: [], fields: [], checkpoints: [], annotations: [], recordingRefs: [] };
 const clone = <T>(value: T): T => structuredClone(value);
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -43,24 +59,35 @@ async function directory(parent: string, segment: string): Promise<string> {
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new MaterialError('INVALID_PATH', 'Material directory is not a regular directory.');
   return result;
 }
-async function readJson(file: string, root: string): Promise<unknown> {
-  let resolved: string;
-  try { resolved = await safeFile(root, path.relative(root, file).replaceAll('\\', '/')); }
-  catch (error) {
+async function readJson(file: string, root: string, allowIndented = false): Promise<unknown> {
+  let bytes: string;
+  try {
+    const resolved = await safeFile(root, path.relative(root, file).replaceAll('\\', '/'));
+    if ((await fs.stat(resolved)).size > (allowIndented ? MAX_INDENTED_BYTES : MAX_FILE_BYTES)) throw tooLarge();
+    bytes = await fs.readFile(resolved, 'utf8');
+  } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new MaterialError('NOT_FOUND', 'Material record does not exist.', 404);
     throw error;
   }
-  const stat = await fs.stat(resolved);
-  if (stat.size > MAX_FILE_BYTES) throw new MaterialError('MATERIAL_TOO_LARGE', 'Material record exceeds its read budget.', 413);
-  try { return JSON.parse(await fs.readFile(resolved, 'utf8')) as unknown; }
+  if (Buffer.byteLength(bytes) > MAX_FILE_BYTES) {
+    // Retain the original bytes and enforce the same compact size as a new write.
+    if (!allowIndented || !bytes.startsWith('{\n  "')) throw tooLarge();
+    try {
+      const value: unknown = JSON.parse(bytes);
+      encodedRecord(value);
+      return value;
+    } catch { throw tooLarge(); }
+  }
+  try { return JSON.parse(bytes) as unknown; }
   catch { throw new MaterialError('INVALID_RECORD', 'Material record is unreadable or damaged.', 500); }
 }
 async function createJson(file: string, value: unknown): Promise<void> {
+  const bytes = encodedRecord(value);
   const temporary = `${file}.${randomUUID()}.tmp`;
   const handle = await fs.open(temporary, 'wx');
   let failure: unknown;
   try {
-    try { await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`); await handle.sync(); } finally { await handle.close(); }
+    try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
     await fs.link(temporary, file);
   } catch (error) { failure = error; }
   try { await fs.unlink(temporary); }
@@ -73,7 +100,7 @@ async function createJson(file: string, value: unknown): Promise<void> {
   if (failure) throw failure;
 }
 
-interface ProjectPaths { projectId: string; material: string; drafts: string; revisions: string }
+interface ProjectPaths { projectId: string; objective: string; material: string; drafts: string; revisions: string }
 export type DraftSummary = { draftId: string; status: 'available'; draftRevision: number; updatedAt: string; author: MaterialAuthor; baseRevisionId?: string; name?: string; hidden?: boolean; current?: boolean } |
   { draftId: string; status: 'unavailable'; reason: string };
 export type RevisionSummary = { revisionId: string; status: 'available'; contentHash: string; createdAt: string; author: MaterialAuthor; parentRevisionId?: string; name?: string; hidden?: boolean; displayNumber?: number } |
@@ -109,7 +136,7 @@ export class FileMaterialService implements MaterialService {
 
   private async readCatalog(root: string, paths: ProjectPaths): Promise<MaterialCatalog> {
     try {
-      const value = await readJson(path.join(paths.material, 'catalog.json'), root);
+      const value = await readJson(path.join(paths.material, 'catalog.json'), root, true);
       if (!isRecord(value) || value.schemaVersion !== 1 || !Number.isSafeInteger(value.catalogRevision) || !isRecord(value.drafts) || !isRecord(value.revisions) || !isRecord(value.recordings)) throw new MaterialError('INVALID_CATALOG', 'Material directory is damaged; original content was retained.', 500);
       for (const entries of [value.drafts, value.revisions, value.recordings]) for (const [key, entry] of Object.entries(entries)) {
         id(key, 'catalog identity');
@@ -125,7 +152,7 @@ export class FileMaterialService implements MaterialService {
     }
   }
   private async saveCatalog(paths: ProjectPaths, catalog: MaterialCatalog) {
-    await atomicJson(path.join(paths.material, 'catalog.json'), { ...catalog, catalogRevision: catalog.catalogRevision + 1 });
+    await writeRecord(path.join(paths.material, 'catalog.json'), { ...catalog, catalogRevision: catalog.catalogRevision + 1 });
     this.changed(paths.projectId);
   }
   private async fileIds(folder: string) {
@@ -144,7 +171,7 @@ export class FileMaterialService implements MaterialService {
     const missing: Array<{ id: string; at: string }> = [];
     for (const revisionId of await this.fileIds(paths.revisions)) if (!catalog.revisions[revisionId]) {
       try { missing.push({ id: revisionId, at: (await this.storedRevision(projectId, revisionId, root, paths)).createdAt }); }
-      catch (error) { if (!(error instanceof MaterialError) || !['INVALID_RECORD', 'HASH_MISMATCH', 'NOT_FOUND', 'MATERIAL_TOO_LARGE'].includes(error.code)) throw error; }
+      catch (error) { if (!unavailableRecord(error)) throw error; }
     }
     let number = Math.max(0, ...Object.values(catalog.revisions).map(entry => entry.displayNumber ?? 0));
     for (const value of missing.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))) {
@@ -191,7 +218,7 @@ export class FileMaterialService implements MaterialService {
       id(operationId,'operationId');revisionNumber(expectedDraftRevision);
       const receiptFile=path.join(paths.material,`copy-${operationId}.receipt`);
       let receipt:{sourceId:string;revision:number;draftId:string;copy?:TaskMaterialDraft;name?:string}|undefined;
-      try{receipt=await readJson(receiptFile,root) as typeof receipt;}
+      try{receipt=await readJson(receiptFile,root,true) as typeof receipt;}
       catch(error){if(!(error instanceof MaterialError)||error.code!=='NOT_FOUND')throw error;}
       if(receipt){
         if(receipt.sourceId!==draftId||receipt.revision!==expectedDraftRevision)throw new MaterialError('OPERATION_CONFLICT','Copy operation belongs to another source.',409);
@@ -205,7 +232,7 @@ export class FileMaterialService implements MaterialService {
         receipt={sourceId:draftId,revision:expectedDraftRevision,draftId:copy.draftId,copy,name};
         // Persist the source snapshot before allocating a copy. Lost replies and
         // failed manifest writes recover this exact operation after restart.
-        await atomicJson(receiptFile,receipt);
+        await writeRecord(receiptFile,receipt);
       }
       let copy:TaskMaterialDraft;
       try{copy=await this.storedDraft(projectId,receipt.draftId,root,paths);}
@@ -291,16 +318,25 @@ export class FileMaterialService implements MaterialService {
   }
   private async project(root: string, projectId: string): Promise<ProjectPaths> {
     id(projectId, 'projectId');
-    const workspace = await readJson(path.join(root, 'workspace.json'), root);
-    if (!isRecord(workspace) || workspace.schemaVersion !== 1 || !Array.isArray(workspace.projects) ||
-      workspace.projects.filter(item => isRecord(item) && item.id === projectId).length !== 1) {
+    let workspace: unknown;
+    try { workspace = await readWorkspaceManifest(root); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new MaterialError('NOT_FOUND', 'Workspace does not exist.', 404);
+      if (error instanceof SyntaxError) throw new MaterialError('INVALID_RECORD', 'Workspace is unreadable or damaged.', 500);
+      throw error;
+    }
+    const matches = isRecord(workspace) && workspace.schemaVersion === 1 && Array.isArray(workspace.projects)
+      ? workspace.projects.filter((item: unknown): item is Record<string, unknown> => isRecord(item) && item.id === projectId) : [];
+    if (matches.length !== 1) {
       throw new MaterialError('UNKNOWN_PROJECT', 'Project is not registered in this data root.', 404);
     }
+    const objective = matches[0].objective ?? '';
+    if (typeof objective !== 'string') throw new MaterialError('INVALID_RECORD', 'Invalid project objective.', 500);
     this.access.getStore()?.authorize();
     const projects = await directory(root, 'projects');
     const project = await directory(projects, projectId);
     const material = await directory(project, 'materials');
-    return { projectId, material, drafts: await directory(material, 'drafts'), revisions: await directory(material, 'revisions') };
+    return { projectId, objective, material, drafts: await directory(material, 'drafts'), revisions: await directory(material, 'revisions') };
   }
   private async withProject<T>(projectId: string, operation: (root: string, paths: ProjectPaths) => Promise<T>): Promise<T> {
     this.access.getStore()?.authorize();
@@ -325,7 +361,7 @@ export class FileMaterialService implements MaterialService {
   }
   private async storedDraft(projectId: string, draftId: string, root: string, paths: ProjectPaths): Promise<TaskMaterialDraft> {
     id(draftId, 'draftId');
-    const raw = await readJson(path.join(paths.drafts, `${draftId}.json`), root);
+    const raw = await readJson(path.join(paths.drafts, `${draftId}.json`), root, true);
     if (!isRecord(raw) || raw.schemaVersion !== 1 || raw.projectId !== projectId || raw.draftId !== draftId ||
       !Number.isSafeInteger(raw.draftRevision) || Number(raw.draftRevision) < 0 ||
       (raw.baseRevisionId !== undefined && typeof raw.baseRevisionId !== 'string') ||
@@ -338,7 +374,7 @@ export class FileMaterialService implements MaterialService {
   }
   private async storedRevision(projectId: string, revisionId: string, root: string, paths: ProjectPaths): Promise<TaskMaterialRevision> {
     id(revisionId, 'revisionId');
-    const raw = await readJson(path.join(paths.revisions, `${revisionId}.json`), root);
+    const raw = await readJson(path.join(paths.revisions, `${revisionId}.json`), root, true);
     if (!isRecord(raw) || raw.schemaVersion !== 1 || raw.projectId !== projectId || raw.revisionId !== revisionId ||
       (raw.parentRevisionId !== undefined && typeof raw.parentRevisionId !== 'string') || typeof raw.createdAt !== 'string') {
       throw new MaterialError('INVALID_RECORD', 'Revision identity or schema is damaged.', 500);
@@ -400,7 +436,7 @@ export class FileMaterialService implements MaterialService {
     let receipt:TaskMaterialDraft|undefined;
     const receiptFile=operationId?path.join(paths.material,`create-${operationId}.receipt`):undefined;
     if(receiptFile){
-      try{receipt=await readJson(receiptFile,root) as TaskMaterialDraft;}
+      try{receipt=await readJson(receiptFile,root,true) as TaskMaterialDraft;}
       catch(error){if(!(error instanceof MaterialError)||error.code!=='NOT_FOUND')throw error;}
       if(receipt){
         if(receipt.schemaVersion!==1||receipt.draftRevision!==0||typeof receipt.updatedAt!=='string')throw new MaterialError('INVALID_RECORD','Creation receipt is damaged.',409);
@@ -412,11 +448,10 @@ export class FileMaterialService implements MaterialService {
       }
     }
     const base = baseRevisionId === undefined ? undefined : await this.storedRevision(projectId, baseRevisionId, root, paths);
-    const workspace = await readJson(path.join(root, 'workspace.json'), root) as { projects: Array<{ id: string; objective?: string }> };
     const draft: TaskMaterialDraft = { schemaVersion: 1, projectId, draftId: operationId?`create-${operationId}`:randomUUID(), draftRevision: 0,
       ...(base ? { baseRevisionId: base.revisionId } : {}), author, updatedAt: new Date().toISOString(),
-      content: clone(base?.content ?? { ...EMPTY, taskBrief: { objective: workspace.projects.find(p => p.id === projectId)?.objective ?? '', scope: '' } }) };
-    if(receiptFile)await atomicJson(receiptFile,draft);
+      content: clone(base?.content ?? { ...EMPTY, taskBrief: { objective: paths.objective, scope: '' } }) };
+    if(receiptFile)await writeRecord(receiptFile,draft);
     await createJson(path.join(paths.drafts, `${draft.draftId}.json`), draft);
     this.changed(projectId);
     return draft;
@@ -436,20 +471,35 @@ export class FileMaterialService implements MaterialService {
       if (current.draftRevision !== expectedDraftRevision) return { status: 'conflict', current, expectedDraftRevision };
       await this.checkRecordingRefs(root, projectId, validated, current.content);
       const draft: TaskMaterialDraft = { ...current, draftRevision: current.draftRevision + 1, author, updatedAt: new Date().toISOString(), content: validated };
-      await atomicJson(path.join(paths.drafts, `${draftId}.json`), draft);
+      await writeRecord(path.join(paths.drafts, `${draftId}.json`), draft);
       this.changed(projectId);
       return { status: 'saved', draft };
     });
   }
+  private async archiveSources(root: string, projectId: string, content: MaterialContent, preparing = false) {
+    const recordings: Array<{id:string; status:string}> = [];
+    for (const recordingId of content.recordingRefs) {
+      const manifest = await readJson(path.join(root, 'runs', recordingId, 'manifest.json'), root);
+      if (!isRecord(manifest) || manifest.projectId !== projectId || manifest.id !== recordingId ||
+          (manifest.schemaVersion !== 1 && manifest.schemaVersion !== 2)) {
+        throw new MaterialError('INVALID_SOURCE', 'Recording identity or project mismatch.', 403);
+      }
+      const { status, sealedAt } = manifest;
+      if (preparing && (status === 'recording' || status === 'sealing')) {
+        recordings.push({ id: recordingId, status });
+        continue;
+      }
+      if (status !== 'sealed' || typeof sealedAt !== 'string' || !Number.isFinite(Date.parse(sealedAt))) {
+        throw new MaterialError('RECORDING_NOT_SEALED', `录制 ${recordingId} 未确认封存，无法保存存档版本。请检查来源，工作副本已保留。`, 409);
+      }
+      recordings.push({ id: recordingId, status });
+    }
+    return recordings;
+  }
   async prepareArchive(projectId: string, draftId: string) {
     return this.withProject(projectId, async(root, paths) => {
       const draft = await this.storedDraft(projectId, draftId, root, paths);
-      const recordings: Array<{id:string;status:string}> = [];
-      for(const recordingId of draft.content.recordingRefs) {
-        const manifest = await readJson(path.join(root,'runs',recordingId,'manifest.json'),root) as {projectId:string;status?:string};
-        if(manifest.projectId!==projectId)throw new MaterialError('INVALID_SOURCE','Recording belongs to another project.',403);
-        recordings.push({id:recordingId,status:manifest.status??'legacy'});
-      }
+      const recordings = await this.archiveSources(root, projectId, draft.content, true);
       return {draftId,draftRevision:draft.draftRevision,recordings};
     });
   }
@@ -457,7 +507,7 @@ export class FileMaterialService implements MaterialService {
     id(operationId,'operationId');
     return this.withProject(projectId,async(root,paths)=>{
       let journal:{draftId:string;expectedDraftRevision:number;revision:TaskMaterialRevision};
-      try { journal=await readJson(path.join(paths.material,`publish-${operationId}.receipt`),root) as typeof journal; }
+      try { journal=await readJson(path.join(paths.material,`publish-${operationId}.receipt`),root,true) as typeof journal; }
       catch(error){if(error instanceof MaterialError&&error.code==='NOT_FOUND')return {stage:'not-started' as const};throw error;}
       const identity={draftId:journal.draftId,expectedDraftRevision:journal.expectedDraftRevision,revisionId:journal.revision.revisionId,contentHash:journal.revision.contentHash};
       try{await this.storedRevision(projectId,journal.revision.revisionId,root,paths);return {stage:'manifest-saved' as const,...identity};}
@@ -471,33 +521,44 @@ export class FileMaterialService implements MaterialService {
       const draft = await this.storedDraft(projectId, draftId, root, paths);
       const journalFile = operationId ? path.join(paths.material,`publish-${operationId}.receipt`) : undefined;
       let revision:TaskMaterialRevision|undefined;
+      let manifestSaved = false;
       if(journalFile) {
         try {
-          const journal=await readJson(journalFile,root) as {draftId:string;expectedDraftRevision:number;author:MaterialAuthor;revision:TaskMaterialRevision};
+          const journal=await readJson(journalFile,root,true) as {draftId:string;expectedDraftRevision:number;author:MaterialAuthor;revision:TaskMaterialRevision};
           if(journal.draftId!==draftId||journal.expectedDraftRevision!==expectedDraftRevision||journal.author!==author)throw new MaterialError('OPERATION_CONFLICT','Archive operation belongs to a different draft snapshot.',409);
           revision=journal.revision;
           if(revision.projectId!==projectId||materialContentHash(revision.content)!==revision.contentHash)throw new MaterialError('INVALID_RECORD','Archive operation receipt is damaged.',409);
+          id(revision.revisionId, 'revisionId');
         } catch(error) { if(!(error instanceof MaterialError)||error.code!=='NOT_FOUND')throw error; }
       }
-      if(!revision) {
+      if (revision) {
+        // A committed revision remains readable after source recovery. Only a
+        // prepared receipt needs to establish a new seal before creating it.
+        let stored: TaskMaterialRevision | undefined;
+        try { stored = await this.storedRevision(projectId, revision.revisionId, root, paths); }
+        catch (error) { if (!(error instanceof MaterialError) || error.code !== 'NOT_FOUND') throw error; }
+        if (stored) {
+          if (stable(stored) !== stable(revision)) throw new MaterialError('OPERATION_CONFLICT','Saved archive manifest differs from its operation receipt.',409);
+          manifestSaved = true;
+        } else {
+          await this.checkRecordingRefs(root, projectId, revision.content);
+          await this.archiveSources(root, projectId, revision.content);
+        }
+      } else {
         if (draft.draftRevision !== expectedDraftRevision) throw new MaterialConflictError(draft, expectedDraftRevision);
         await this.checkRecordingRefs(root, projectId, draft.content);
-        for(const recordingId of draft.content.recordingRefs) {
-          const manifest=await readJson(path.join(root,'runs',recordingId,'manifest.json'),root) as {status?:string};
-          if(manifest.status==='recording'||manifest.status==='sealing')throw new MaterialError('RECORDING_NOT_SEALED','End the referenced recording explicitly before saving an archive version; working edits remain saved.',409);
-        }
+        await this.archiveSources(root, projectId, draft.content);
         revision={schemaVersion:1,projectId,revisionId:randomUUID(),...(draft.baseRevisionId?{parentRevisionId:draft.baseRevisionId}:{}),contentHash:materialContentHash(draft.content),createdAt:new Date().toISOString(),author,content:clone(draft.content)};
-        if(journalFile)await atomicJson(journalFile,{draftId,expectedDraftRevision,author,revision});
+        if(journalFile)await writeRecord(journalFile,{draftId,expectedDraftRevision,author,revision});
       }
-      // Recovery uses the original journal snapshot, but a narrower browser
-      // grant must recheck that snapshot before restoring a missing manifest.
-      await this.checkScopedSources(projectId, revision.content);
-      try { await createJson(path.join(paths.revisions,`${revision.revisionId}.json`),revision); this.changed(projectId); }
-      catch(error) { if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;const stored=await this.storedRevision(projectId,revision.revisionId,root,paths);if(stable(stored)!==stable(revision))throw new MaterialError('OPERATION_CONFLICT','Saved archive manifest differs from its operation receipt.',409); }
+      if (!manifestSaved) {
+        await createJson(path.join(paths.revisions, `${revision.revisionId}.json`), revision);
+        this.changed(projectId);
+      }
       try {
         if(draft.draftRevision===expectedDraftRevision) {
           if(materialContentHash(draft.content)!==revision.contentHash)throw new MaterialError('OPERATION_CONFLICT','Draft content differs from the saved archive operation.',409);
-          await atomicJson(path.join(paths.drafts,`${draftId}.json`),{...draft,draftRevision:draft.draftRevision+1,baseRevisionId:revision.revisionId,updatedAt:new Date().toISOString(),author} satisfies TaskMaterialDraft);
+          await writeRecord(path.join(paths.drafts,`${draftId}.json`),{...draft,draftRevision:draft.draftRevision+1,baseRevisionId:revision.revisionId,updatedAt:new Date().toISOString(),author} satisfies TaskMaterialDraft);
           this.changed(projectId);
         } else if(!journalFile)throw new MaterialConflictError(draft,expectedDraftRevision);
         // On retry after later edits, only complete the directory. Never rewind a draft.
@@ -582,7 +643,7 @@ export class FileMaterialService implements MaterialService {
             entries.push({ revisionId: key, status: 'available', contentHash: value.contentHash, createdAt: value.createdAt, author: value.author, parentRevisionId: value.parentRevisionId, ...catalog.revisions[key] });
           }
         } catch (error) {
-          if (!(error instanceof MaterialError) || !['INVALID_RECORD', 'HASH_MISMATCH', 'NOT_FOUND', 'MATERIAL_TOO_LARGE'].includes(error.code)) throw error;
+          if (!unavailableRecord(error)) throw error;
           entries.push(kind === 'draft' ? { draftId: key, status: 'unavailable', reason: error.code } : { revisionId: key, status: 'unavailable', reason: error.code });
         }
       }

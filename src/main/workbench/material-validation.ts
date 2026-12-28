@@ -1,4 +1,4 @@
-import { BROWSER_MATERIAL_BUDGET, BROWSER_MATERIAL_METHODS, type BrowserMaterialRequest } from '../../contracts/browser-materials';
+import { BROWSER_MATERIAL_BUDGET, BROWSER_MATERIAL_METHODS, EDITOR_COLLECTION_BYTES, type BrowserMaterialRequest } from '../../contracts/browser-materials';
 import { parseReplayPosition } from '../../contracts/recording';
 import { WorkbenchError } from './errors';
 import { checkJsonBudget, exactKeys, identifier, record, revision, textField } from './validation';
@@ -126,7 +126,7 @@ export function parseMaterialRequest(value: unknown): BrowserMaterialRequest {
   for (const key of ['expectedDraftRevision', 'expectedCatalogRevision']) if (body[key] !== undefined) revision(body[key]);
   if (body.contentHash !== undefined && (typeof body.contentHash !== 'string' || !/^[a-f0-9]{64}$/.test(body.contentHash))) throw new WorkbenchError('invalid_request');
   if (body.limit !== undefined) integer(body.limit, 1, 100);
-  if (body.maxBytes !== undefined) integer(body.maxBytes, 1024, 28672);
+  if (body.maxBytes !== undefined) integer(body.maxBytes, 1024, method === 'materialCollection' ? EDITOR_COLLECTION_BYTES : 28672);
   if (body.cursor !== undefined) textField(body.cursor, 4096, true);
   if (method === 'editMaterialDraft') edits(body.edits);
   // Detach the caller's object after validation so an awaited authorization

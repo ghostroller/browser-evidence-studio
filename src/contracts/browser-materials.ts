@@ -23,5 +23,7 @@ export const BROWSER_MATERIAL_WRITE_METHODS: readonly BrowserMaterialMethod[] = 
   'workingMaterialDraft', 'materialCatalog', 'materialDrafts', 'materialRevisions', // Existing catalog migration/repair semantics.
   'manageMaterialCatalog', 'setWorkingMaterialDraft', 'createMaterialDraft', 'copyMaterialDraft', 'editMaterialDraft', 'publishMaterialDraft',
 ];
-/** Independent bounded JSON envelope; collection budgets remain 1–28 KiB. */
+/** Independent bounded JSON envelope. Other paged reads retain their 1–28 KiB budget. */
 export const BROWSER_MATERIAL_BUDGET = Object.freeze({ requestBytes: 65_536, responseBytes: 262_144, depth: 24, nodes: 8_192 });
+/** Only the editor's materialCollection reads may request this larger budget. */
+export const EDITOR_COLLECTION_BYTES = 128 * 1024;

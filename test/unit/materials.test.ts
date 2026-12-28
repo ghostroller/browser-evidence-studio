@@ -35,7 +35,7 @@ beforeEach(async () => {
   for (const [recordingId, projectId] of [['recording-one', PROJECT], ['recording-two', PROJECT], ['foreign', 'project-other']]) {
     const run = path.join(root, 'runs', recordingId);
     await fs.mkdir(run, { recursive: true });
-    await fs.writeFile(path.join(run, 'manifest.json'), JSON.stringify({ schemaVersion: 1, id: recordingId, projectId }));
+    await fs.writeFile(path.join(run, 'manifest.json'), JSON.stringify({ schemaVersion: 1, id: recordingId, projectId, status: 'sealed', sealedAt: '2026-09-26T12:00:00.000Z' }));
   }
   service = new FileMaterialService(root, { position: async () => 'reliable', target: async () => true });
 });

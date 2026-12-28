@@ -16,7 +16,8 @@ import { WorkbenchPairing } from '@/main/workbench/pairing';
 import { createProjectMetadataPort } from '@/main/workbench/project-port';
 import { createBrowserMaterialPort } from '@/main/workbench/material-port';
 import { parseMaterialRequest } from '@/main/workbench/material-validation';
-import { ProjectMaterials } from '@/main/services/project-materials';
+import { ProjectMaterials, materialBudget } from '@/main/services/project-materials';
+import { EDITOR_COLLECTION_BYTES } from '@/contracts/browser-materials';
 import { WorkspaceManagement, type WorkspaceManagementHost } from '@/main/services/workspace-management';
 
 const cleanup: Array<() => void | Promise<void>> = [];
@@ -46,6 +47,33 @@ async function recording(f: Awaited<ReturnType<typeof fixture>>, id = 'recording
   if (seal) await store.seal(); await store.close();
   return position;
 }
+test('a large Unicode checkpoint remains readable in the working copy and fixed version without raising other budgets', async () => {
+  const f = await fixture(), anchor = await recording(f);
+  const { draftId } = await f.call('workingMaterialDraft');
+  const notes = '测'.repeat(16000), at = new Date(anchor.sourceTimeMs).toISOString();
+  const card = { id: 'first', kind: 'observation' as const, anchor, capturedAt: at, createdAt: at, title: 'Long note', notes, requirementIds: [], annotationIds: [] };
+  for (const [index,id] of ['first','second','third'].entries()) {
+    const saved = await f.call('editMaterialDraft', { draftId, expectedDraftRevision: index, edits: [
+      ...(index ? [] : [{ operation: 'recordings' as const, recordingRefs: [anchor.recordingId] }]),
+      { operation: 'upsert', collection: 'checkpoints', item: { ...card, id } },
+    ] });
+    expect(saved.status).toBe('saved');
+  }
+  const source = { kind: 'draft', draftId, collection: 'checkpoints', maxBytes: EDITOR_COLLECTION_BYTES } as const;
+  const first = await f.call('materialCollection', source);
+  expect(first.items).toEqual([card, { ...card, id:'second' }]);
+  expect(first.nextCursor).toBeTruthy();
+  const next = await f.call('materialCollection', { ...source, cursor:first.nextCursor });
+  expect(next.items).toEqual([{ ...card, id:'third' }]);
+  const {revisionId,contentHash} = await f.call('publishMaterialDraft', { draftId, expectedDraftRevision:3, operationId:'long-note' });
+  const fixedSource = { kind:'revision',revisionId,contentHash,collection:'checkpoints',maxBytes:EDITOR_COLLECTION_BYTES } as const;
+  const fixed = await f.call('materialCollection', fixedSource);
+  expect(fixed.items).toEqual(first.items);
+  expect(() => parseMaterialRequest(f.request('materialCollection',{ ...source,maxBytes:EDITOR_COLLECTION_BYTES+1 }))).toThrow('invalid_request');
+  expect(() => parseMaterialRequest(f.request('materialRevisions',{ maxBytes:EDITOR_COLLECTION_BYTES }))).toThrow('invalid_request');
+  expect(() => materialBudget(source)).toThrow('28 KiB');
+});
+
 test('pairing explicitly binds a new materials grant; default and old metadata sessions cannot expand it', async () => {
   const f = await fixture(), pairing = new WorkbenchPairing(f.sessions, f.management, 'http://127.0.0.1:43210');
   const ticket = await pairing.begin({ projectId: f.project.id }, () => {});
@@ -171,15 +199,28 @@ test('HTTP material budget is independent, metadata defaults stay bounded, and p
 });
 
 
+// A synthetic, once-sealed source loses its integrity ledger. Native recovery
+// records the broken seal and preserves the original recording and receipts.
+async function interruptSource(root: string, id: string) {
+  const directory = path.join(root, 'runs', id);
+  const ledger = path.join(directory, 'integrity.json');
+  await fs.rename(ledger, ledger + '.retained');
+  const recovered = await EvidenceStore.open(directory);
+  await recovered.close();
+  expect(JSON.parse(await readFile(path.join(directory, 'manifest.json'), 'utf8')).status).toBe('interrupted');
+}
+
 test.each(['create', 'copy'] as const)('browser %s receipt recovery rechecks native unsealed snapshots before manifest restoration', async kind => {
   const f = await fixture();
-  await recording(f, 'interrupted-source', f.project.id, false);
-  // Normal native recovery records interrupted state; no receipt or content file
-  // is hand-written to manufacture the security condition.
-  const recovered = await EvidenceStore.open(path.join(f.root, 'runs', 'interrupted-source')); await recovered.close();
+  await recording(f, 'interrupted-source');
   const original = await f.materials.service.createDraft(f.project.id, 'human');
   await f.materials.service.updateDraft(f.project.id, original.draftId, 0, { ...original.content, recordingRefs: ['interrupted-source'] }, 'human');
   const base = kind === 'create' ? await f.materials.service.publish(f.project.id, original.draftId, 1, 'human', 'native-publish') : undefined;
+  await interruptSource(f.root, 'interrupted-source');
+  if (base) {
+    expect(await f.materials.service.revision(f.project.id, base.revisionId, base.contentHash)).toEqual(base);
+    expect(await f.materials.service.publish(f.project.id, original.draftId, 1, 'human', 'native-publish')).toEqual(base);
+  }
   const operationId = `native-${kind}`, id = `${kind}-${operationId}`;
   const target = path.join(f.root, 'projects', f.project.id, 'materials', 'drafts', `${id}.json`);
   const link = fs.link.bind(fs);
@@ -225,17 +266,17 @@ test.each(['create', 'copy'] as const)('browser %s receipt recovery preserves th
 });
 
 test.each([false, true])('publication journal recovery rechecks the original snapshot (sealed=%s) after a later clean native edit', async sealed => {
-  const f = await fixture(); await recording(f, 'journal-source', f.project.id, sealed);
-  if (!sealed) { const recovered = await EvidenceStore.open(path.join(f.root, 'runs', 'journal-source')); await recovered.close(); }
+  const f = await fixture(); await recording(f, 'journal-source');
   const original = await f.materials.service.createDraft(f.project.id, 'human');
   await f.materials.service.updateDraft(f.project.id, original.draftId, 0, { ...original.content, recordingRefs: ['journal-source'] }, 'human');
   const link = fs.link.bind(fs);
   const failure = vi.spyOn(fs, 'link').mockImplementation(async (source, destination) => {
-    if (path.dirname(String(destination)).endsWith('/materials/revisions')) throw Object.assign(new Error('Synthetic fixed-manifest failure'), { code: 'ENOSPC' });
+    if (path.dirname(String(destination)).endsWith(path.join('materials', 'revisions'))) throw Object.assign(new Error('Synthetic fixed-manifest failure'), { code: 'ENOSPC' });
     return link(source, destination);
   });
   await expect(f.materials.service.publish(f.project.id, original.draftId, 1, 'human', 'native-publication')).rejects.toThrow('Synthetic fixed-manifest failure');
   failure.mockRestore();
+  if (!sealed) await interruptSource(f.root, 'journal-source');
   await f.materials.service.updateDraft(f.project.id, original.draftId, 1, original.content, 'human');
   const status = await f.materials.service.publicationStatus(f.project.id, 'native-publication');
   if (status.stage === 'not-started') throw new Error('Expected journal identity');
@@ -243,6 +284,7 @@ test.each([false, true])('publication journal recovery rechecks the original sna
   const result = f.call('publishMaterialDraft', { draftId: original.draftId, expectedDraftRevision: 1, operationId: 'native-publication' });
   if (!sealed) {
     await expect(result).rejects.toMatchObject({ code: 'conflict' });
+    await expect(f.materials.service.publish(f.project.id, original.draftId, 1, 'human', 'native-publication')).rejects.toMatchObject({ code: 'RECORDING_NOT_SEALED' });
     await expect(fs.stat(path.join(f.root, 'projects', f.project.id, 'materials', 'revisions', `${status.revisionId}.json`))).rejects.toMatchObject({ code: 'ENOENT' });
     expect(f.changed).not.toHaveBeenCalled();
   } else {

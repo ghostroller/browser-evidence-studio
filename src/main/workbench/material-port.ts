@@ -76,7 +76,7 @@ export function createBrowserMaterialPort(root: string, materials: ProjectMateri
       const { method, body } = request;
       const service = materials.service;
       const result = await service.withAccess({ authorize: () => access.authorize(), verifyRecording: sealed }, async () => {
-        const budget = materialBudget(body as { maxBytes?: number; limit?: number; cursor?: string });
+        const budget = materialBudget(body as { maxBytes?: number; limit?: number; cursor?: string }, method === 'materialCollection');
         switch (method) {
           case 'materialCatalog': return service.workspaceCatalog(body.projectId);
           case 'manageMaterialCatalog': if (body.kind === 'recordings') await sealed(body.projectId, body.id); return service.manageCatalog(body.projectId, body);

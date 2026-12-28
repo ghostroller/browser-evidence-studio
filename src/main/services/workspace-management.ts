@@ -4,6 +4,7 @@ import { lstat, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { atomicJson, safeFile } from '@/evidence/files';
 import { ensure, now, StudioError } from '@/shared/errors';
+import { ManagementReceipts, readWorkspaceManifest, type ReceiptDirectory } from '@/shared/workspace-storage';
 
 export interface Project {
   id: string; name: string; objective: string; scriptDirectory?: string; createdAt: string;
@@ -35,9 +36,8 @@ export interface WorkspaceManagementHost {
   taskAuthorizations?(projectId: string): Array<{ authorizationId: string; profileId?: string; status: string }>;
   onChanged?(): void;
 }
-interface Workspace {
+interface Workspace extends ReceiptDirectory {
   schemaVersion: 1; projects: Project[]; profiles: Profile[]; workspaceRevision?: number;
-  managementOperations?: Record<string, { fingerprint: string; result: unknown }>;
   [key: string]: unknown;
 }
 interface Command { operationId?: string; expectedRevision?: number; [key: string]: unknown }
@@ -74,11 +74,14 @@ function bump<T extends { revision?: number; updatedAt?: string }>(item: T): T {
  * browser check/save results. No material, original, partition or history is edited. */
 export class WorkspaceManagement {
   private tail: Promise<unknown> = Promise.resolve();
-  constructor(private readonly host: WorkspaceManagementHost, private readonly write = atomicJson) {}
+  private readonly receipts: ManagementReceipts;
+  constructor(private readonly host: WorkspaceManagementHost, private readonly write = atomicJson) {
+    this.receipts = new ManagementReceipts(host.root);
+  }
   private get file() { return path.join(this.host.root, 'workspace.json'); }
   private async read(): Promise<Workspace> {
     let value: unknown;
-    try { value = JSON.parse(await readFile(await safeFile(this.host.root, 'workspace.json'), 'utf8')); }
+    try { value = await readWorkspaceManifest(this.host.root); }
     catch (error: any) { if (error.code === 'ENOENT') return { schemaVersion: 1, projects: clone(this.host.projects), profiles: clone(this.host.profiles) }; throw error; }
     ensure(record(value) && value.schemaVersion === 1 && Array.isArray(value.projects) && Array.isArray(value.profiles), 'Workspace directory is damaged; retained without changes', 500);
     for (const [items, kind] of [[value.projects, 'project'], [value.profiles, 'profile']] as const) {
@@ -101,11 +104,11 @@ export class WorkspaceManagement {
     const operationId = key(body.operationId ?? randomUUID());
     const fingerprint = createHash('sha256').update(canonical({ method, ...body, operationId })).digest('hex');
     const execute = async () => {
-      const current = await this.read(), prior = current.managementOperations?.[operationId];
+      const current = await this.read(), prior = await this.receipts.find(current, operationId);
       if (prior) { ensure(prior.fingerprint === fingerprint, 'Operation ID was already used for another management request', 409); this.publish(current); return clone(prior.result) as T & { operationId: string }; }
       const candidate = clone(current), result = { ...await apply(candidate), operationId };
       candidate.workspaceRevision = (current.workspaceRevision ?? 0) + 1;
-      candidate.managementOperations = { ...current.managementOperations, [operationId]: { fingerprint, result } };
+      await this.receipts.append(candidate, operationId, fingerprint, result);
       await this.write(this.file, candidate);
       this.publish(candidate); this.host.onChanged?.(); return clone(result);
     };

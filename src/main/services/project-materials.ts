@@ -7,6 +7,7 @@ import { FileMaterialService, copyCheckpoint, moveCheckpoint, removeCheckpoint }
 import { ArchiveReplayService } from '@/replay/service';
 import { safeFile } from '@/evidence/files';
 import { ensure } from '@/shared/errors';
+import { EDITOR_COLLECTION_BYTES } from '@/contracts/browser-materials';
 
 export const MATERIAL_COLLECTIONS = ['requirements', 'fields', 'checkpoints', 'annotations', 'recordingRefs'] as const;
 export type MaterialEdit = { operation: 'upsert'; collection: Exclude<keyof MaterialContent, 'recordingRefs' | 'taskBrief'>; item: MaterialContent[Exclude<keyof MaterialContent, 'recordingRefs' | 'taskBrief'>][number] }
@@ -18,9 +19,10 @@ export type MaterialEdit = { operation: 'upsert'; collection: Exclude<keyof Mate
   | { operation: 'recordings'; recordingRefs: string[] }
   | { operation: 'copy-checkpoint' | 'remove-checkpoint'; checkpointId: string }
   | { operation: 'move-checkpoint'; checkpointId: string; position: ReplayPosition };
-export function materialBudget(body: { maxBytes?: number; limit?: number; cursor?: string } = {}): ReadBudget {
+export function materialBudget(body: { maxBytes?: number; limit?: number; cursor?: string } = {}, editorCollection = false): ReadBudget {
   const maxBytes = body.maxBytes ?? 24576, limit = body.limit ?? 50;
-  ensure(Number.isSafeInteger(maxBytes) && maxBytes >= 1024 && maxBytes <= 28672 && Number.isSafeInteger(limit) && limit >= 1 && limit <= 100, 'Use a 1–28 KiB budget and one to 100 items');
+  const maximum = editorCollection ? EDITOR_COLLECTION_BYTES : 28672;
+  ensure(Number.isSafeInteger(maxBytes) && maxBytes >= 1024 && maxBytes <= maximum && Number.isSafeInteger(limit) && limit >= 1 && limit <= 100, `Use a 1–${maximum / 1024} KiB budget and one to 100 items`);
   return { maxBytes, limit, ...(body.cursor ? { cursor: body.cursor } : {}) };
 }
 export function materialSummary<T extends TaskMaterialDraft | TaskMaterialRevision>(value: T): Omit<T, 'content'> & { taskBrief?:MaterialContent['taskBrief']; counts: Record<string, number>; materialStatus: 'candidate' } {
