@@ -12,6 +12,8 @@
 
 ## 下一轮需求收集
 
+[需求 04 · ChatGPT 桌面内置浏览器能力对标](desktop-browser-benchmark.md)列出官方依据、BES 现状、用户反馈和分阶段验收建议。长期规划，尚未排期。
+
 [下一轮修改需求](next-iteration.md) 记录实施顺序、Skill 注册指引、初期移除脱敏、登录管理需求及 HTTP、MCP 与客户端 SDK 选型讨论。当前重点是从人工示范生成独立 Puppeteer 固定任务脚本并试跑核验。
 
 [登录环境与账号授权管理工作台设计](login-environment-design.md) 对应需求 03，低优先级，后置，尚未实施。文中区分现有能力、已确认目标、候选方案和拟议验收。
