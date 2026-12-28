@@ -72,6 +72,7 @@ export interface WorkbenchActiveRun {
   selection?: unknown;
 }
 export interface WorkbenchValidationSummary extends Omit<ValidationRecord, 'result'> {
+  loginNotice?: string;
   executionId?: string;
   executionBinding?: WorkflowRunResult['executionBinding'];
   validation?: WorkflowRunResult['validation'];

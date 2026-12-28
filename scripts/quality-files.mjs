@@ -1,5 +1,10 @@
 // Incremental formatting adoption: complete files, never edited line fragments.
 export const formattedFiles = [
+  'src/shared/login-binding.ts',
+  'src/runner/login-check.ts',
+  'src/renderer/components/login-binding.tsx',
+  'test/unit/login-binding.test.ts',
+  'test/renderer/login-binding.test.tsx',
   'src/main/services/debug-stream.ts',
   'test/unit/debug-stream.test.ts',
   'examples/bes-eval/collect.mjs',

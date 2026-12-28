@@ -6,7 +6,9 @@ import { atomicJson, safeFile } from '@/evidence/files';
 import { ensure, now, StudioError } from '@/shared/errors';
 import { ManagementReceipts, readWorkspaceManifest, type ReceiptDirectory } from '@/shared/workspace-storage';
 
+import {bindLogin,type LoginBinding} from '@/shared/login-binding';
 export interface Project {
+  loginBinding?:LoginBinding;
   id: string; name: string; objective: string; scriptDirectory?: string; createdAt: string;
   revision?: number; lifecycle?: 'active' | 'archived'; updatedAt?: string;
 }
@@ -128,6 +130,12 @@ export class WorkspaceManagement {
       if (body.name !== undefined) project.name = text(body.name, 'Project name', 200, true);
       if (body.objective !== undefined) project.objective = text(body.objective, 'Project description', 4000);
       if (body.scriptDirectory !== undefined) project.scriptDirectory = body.scriptDirectory === null || body.scriptDirectory === '' ? undefined : path.resolve(text(body.scriptDirectory, 'Script directory', 4096));
+      if(body.loginBinding!==undefined){
+        const state=this.host.state();
+        ensure(!state.validationStarting&&!state.active&&!this.host.taskAuthorizations?.(project.id).some(g=>g.status==='active'&&g.profileId),'请先结束录制、执行及浏览器任务授权，再修改登录绑定',409);
+        if(body.loginBinding===null)delete project.loginBinding;
+        else project.loginBinding=bindLogin(project,value.profiles,body.loginBinding);
+      }
       return bump(project);
     }, gate);
   }
@@ -196,6 +204,7 @@ export class WorkspaceManagement {
     const projectId = key(projectValue), profileId = profileValue === undefined ? undefined : key(profileValue);
     const result = this.activeDependencies(projectId, profileId), state = this.host.state();
     const add = (kind: ManagementDependency['kind'], id: string, label: string) => result.push({ kind, id, label, active: false });
+    if(profileId&&this.host.projects.find(p=>p.id===projectId)?.loginBinding?.profileId===profileId)add('profile',profileId,'已绑定项目脚本，请先解除绑定');
     const unreadable = (id: string) => add('unreadable', id, '无法核对的资料；不能视为空对象');
     const entries = async (relative: string) => {
       const directory = path.join(this.host.root, relative);
