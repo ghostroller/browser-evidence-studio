@@ -68,13 +68,13 @@ export interface WorkbenchMethods extends WorkbenchProjectMethods {
   checkpoints: WorkbenchOperation<QueryOptions & { runId: string }, QueryPage>;
   artifact: WorkbenchOperation<ArtifactReadOptions & { runId: string; id: string }, Awaited<ReturnType<EvidenceReader['artifact']>> & { url: string }>;
   validation: WorkbenchOperation<{ id: string }, ResultOf<'validation'>>;
-  validate: WorkbenchOperation<ProjectInput & { profileId: string; input: unknown; executionMode: 'current-page-test' | 'from-start-validation'; startUrl?: string; pageId?: string; generation?: number; materialRevisionId?: string; materialContentHash?: string }, { id: string; executionId?: string; runId: string; status: string }>;
+  validate: WorkbenchOperation<ProjectInput & { profileId: string; input: unknown; scriptFingerprint?:string; executionMode: 'current-page-test' | 'from-start-validation'; startUrl?: string; pageId?: string; generation?: number; materialRevisionId?: string; materialContentHash?: string }, { id: string; executionId?: string; runId: string; status: string }>;
   review: WorkbenchOperation<{ id: string; verdict: HumanReview['verdict']; reason: string; scope?: string }, HumanReview>;
   reviews: WorkbenchOperation<ReviewQuery & { id: string }, ReviewPage>;
   inspectRunRecovery: WorkbenchOperation<{ runId: string }, Awaited<ReturnType<typeof inspectRunRecovery>>>;
   recoverRun: WorkbenchOperation<{ runId: string; expectedFingerprint: WriterLockInspection['lockFingerprint'] }, Awaited<ReturnType<typeof recoverRun>>>;
   recoverRunIndexes: WorkbenchOperation<{ runId: string; expectedFingerprint: WriterLockInspection['lockFingerprint'] }, Awaited<ReturnType<typeof recoverRunIndexes>>>;
-  workflowInputSchema: WorkbenchOperation<ProjectInput, { schema: JsonValue }>;
+  workflowInputSchema: WorkbenchOperation<ProjectInput, { schema: JsonValue; scriptFingerprint?:string; protocol?:number; name?:string }>;
   taskAuthorizations: WorkbenchOperation<ProjectInput, { instanceId: string; items: TaskAuthorization[] }>;
   authorizeTask: WorkbenchOperation<AuthorizeTaskInput, TaskAuthorizationResult>;
   revokeTask: WorkbenchOperation<ProjectInput & { authorizationId: string }, TaskAuthorization>;

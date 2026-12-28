@@ -14,7 +14,7 @@ const workspace = fileURLToPath(new URL('../', import.meta.url));
 const operation = process.argv[2],
   extra = process.argv.slice(3);
 const writers = new Set(['start', 'build', 'build-node', 'package', 'make', 'startup-dev']);
-const readers = new Set(['start-workbench', 'start-node', 'desktop']);
+const readers = new Set(['start-workbench', 'start-node', 'desktop', 'script-inputs']);
 if (!writers.has(operation) && !readers.has(operation))
   throw new Error('Unknown guarded toolchain operation.');
 const lease = await acquireToolchainLease(workspace, {
@@ -80,7 +80,7 @@ try {
       }
       const configs =
         operation === 'build-node'
-          ? ['vite.node.config.ts']
+          ? ['vite.node.config.ts', 'vite.standalone.config.ts']
           : [
               'vite.main.config.ts',
               'vite.preload.config.ts',
@@ -103,7 +103,10 @@ try {
     ]);
   else if (operation === 'start-workbench')
     await run([path.join(workspace, 'scripts/start-workbench.mjs'), ...extra]);
-  else if (operation === 'start-node')
+  else if (operation === 'script-inputs') {
+    verifyBuildManifest(workspace, { target: 'node' });
+    await run(['--test', path.join(workspace, 'test/release/script-inputs.test.mjs')]);
+  } else if (operation === 'start-node')
     await run([path.join(workspace, '.vite/node/node-studio.js'), ...extra]);
   else {
     if (!extra.some((value) => value.startsWith('--executable=')))

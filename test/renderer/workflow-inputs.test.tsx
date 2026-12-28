@@ -46,3 +46,20 @@ test.each([false,true])('cleared strings remain subject to minLength validation 
  expect(validate(cleared)).toBe(false);
  expect(validate.errors?.map(error=>error.keyword)).toEqual(['minLength']);
 });
+
+test('numeric year round trip and stale schema responses',async()=>{
+ let finish!:(value:unknown)=>void;
+ const old=new Promise(resolve=>{finish=resolve});
+ const schema={type:'object',required:['year'],properties:{year:{title:'下单年份',type:'integer',enum:[2024,2025]}}};
+ setTestWorkbenchClient({bounds:vi.fn(),call:vi.fn().mockReturnValueOnce(old).mockResolvedValue({schema,scriptFingerprint:'new'})});
+ function Form(){const [value,set]=useState('{}');return <WorkflowInputs projectId="project" directory="same" value={value} onChange={set}/>;}
+ render(<Form/>);
+ fireEvent.click(screen.getByText('刷新参数'));
+ const select=await screen.findByLabelText('下单年份（必填）');
+ finish({schema:null});
+ fireEvent.change(select,{target:{value:'2025'}});
+ const json=screen.getByLabelText('输入 JSON') as HTMLTextAreaElement;
+ expect(JSON.parse(json.value)).toEqual({year:2025});
+ fireEvent.change(json,{target:{value:'{"year":2024}'}});
+ await waitFor(()=>expect((screen.getByLabelText('下单年份（必填）') as HTMLSelectElement).value).toBe('2024'));
+});

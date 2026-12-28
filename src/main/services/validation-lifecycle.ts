@@ -82,6 +82,10 @@ function validateResult(value: unknown): asserts value is WorkflowRunResult {
   check(['completed', 'failed', 'cancelled', 'interrupted'].includes(value.status), 'Unknown execution status');
   check(typeof value.startedAt === 'string' && Number.isFinite(Date.parse(value.startedAt)) && typeof value.finishedAt === 'string' && Number.isFinite(Date.parse(value.finishedAt)), 'Report execution times are invalid');
   check(typeof value.entryPath === 'string' && path.isAbsolute(value.entryPath) && sha(value.inputSha256), 'Report execution identity is invalid');
+  if(value.parameters!==undefined){
+    const p=value.parameters;
+    check(object(p)&&p.protocol===1&&p.source==='BES'&&object(p.input)&&p.inputSha256===value.inputSha256&&hashBytes(JSON.stringify(p.input))===value.inputSha256&&Array.isArray(p.defaulted)&&p.defaulted.every((key:unknown)=>typeof key==='string'&&Object.hasOwn(p.input,key)), 'Report parameters do not match execution input');
+  }
   parseWorkflowManifest(value.manifest);
   for (const fingerprint of [value.fingerprintBefore, value.fingerprintAfter]) {
     check(object(fingerprint) && Array.isArray(fingerprint.files), 'Report fingerprint is missing');

@@ -2,6 +2,13 @@
 export const formattedFiles = [
   'src/main/services/debug-stream.ts',
   'test/unit/debug-stream.test.ts',
+  'vite.standalone.config.ts',
+  'src/shared/input-json.ts',
+  'src/runner/script-inputs.ts',
+  'src/runner/standalone.ts',
+  'src/renderer/components/workflow-inputs.tsx',
+  'test/unit/script-inputs.test.ts',
+  'test/release/script-inputs.test.mjs',
   'examples/bes-eval/collect.mjs',
   'examples/bes-eval/run-private.mjs',
   'examples/bes-eval/archive.mjs',
