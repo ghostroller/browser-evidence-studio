@@ -1,5 +1,15 @@
 # 当前进度与接续
 
+## 2026-12-29 · 第二批参数与日常归档集成
+
+合入 531d90b、d79a452。保留第一批调试能力，统一执行快照、参数指纹与按次 SQLite 归档。见[参数契约](script-inputs.md)、[日常记录](daily-results.md)和[生成指导](../skills/browser-evidence-studio/SKILL.md#参数化与日常执行)。独立 Node 的 bes.records.v1 返回值也会归档。旧脚本无需迁移。
+
+空目录可见 Electron 通过界面登记合成脚本，填写 2024，取消 2026，再核对参数改为 2025 重试。新进程恢复三次历史，已核对报告实参、取消记录及两次成功归档的业务值、输入摘要和截图关联。Node 24 用同一合成文件重跑成功年度。定向 81 项、独立运行 2 项、pnpm run check、受保护双端构建通过。复验用 pnpm run build、pnpm run build:node、pnpm run test:script-inputs 和 node scripts/toolchain.mjs desktop --product-daily，另需 Chrome 和 ffmpeg。
+
+本轮未验浏览器工作台可见表单、多站点分页详情全链、异常断电或真实账号。下一批单独审查 03 登录工作台，保留 PARAM-01 第五项扩展验收。真实订单暂停，不以本轮合成数据替代。
+
+以下各节为此前阶段记录。
+
 ## 2026-12-29 · 首批 Agent 能力集成
 
 合入 ea5aab1、6118501、c650e7a。[教程来源](tutorial-evidence.md)覆盖定位线索、导航、网络来源及缺口。[调试](agent-live-debug.md)修复 Electron 网络事件缺失、弹窗注册期间发现失败、长事件分页和重复步骤。[讲解校正](../skills/browser-evidence-studio/references/review.md)按教程摘要及证据路径校验，盲测隔离。

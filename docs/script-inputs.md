@@ -2,7 +2,7 @@
 
 [返回现行待办](next-iteration.md) · [双端架构](dual-runtime-architecture.md)
 
-状态为设计待实现。目标是让用户换年份时只改一个值。脚本作者只维护一份参数声明和一份普通 Puppeteer 业务代码。头部只描述输入，不描述点击、循环、请求、选择器或执行顺序。
+脚本头部、受管表单与独立 Node 运行时首版已集成。目标是让用户换年份时只改一个值。脚本作者只维护一份参数声明和一份普通 Puppeteer 业务代码。头部只描述输入，不描述点击、循环、请求、选择器或执行顺序。
 
 ## 现有基础（5304813）
 
@@ -22,7 +22,7 @@
 // ==/BES==
 ```
 
-将以上注释放在 collect.mjs 顶部。以下为同一文件后续入口示意，省略站点函数实现。拟议共享包名沿用架构示例，安装锁定依赖后直接用 Node 执行，无需编译脚本或启动 BES。
+将以上注释放在 collect.mjs 顶部。以下为同一文件后续入口示意，省略站点函数实现。用 pnpm run build:node 生成 .vite/node/bes-runtime.mjs，复制到脚本旁。独立项目锁定 puppeteer，或安装 puppeteer-core 并指定 PUPPETEER_EXECUTABLE_PATH。Node 24 直接执行，无需启动 BES。
 
 ```js
 export async function collect(page, input) {
@@ -33,7 +33,7 @@ export async function collect(page, input) {
 }
 
 if (import.meta.main) {
-  const { runStandalone } = await import('@bes/runtime')
+  const { runStandalone } = await import('./bes-runtime.mjs')
   await runStandalone(import.meta.url, collect, process.argv.slice(2))
 }
 ```
@@ -60,8 +60,10 @@ if (import.meta.main) {
 
 ## 实施顺序与验收清单
 
-- [ ] **一，共享契约。** 在 src/runner 新增 script-inputs.ts，复用 fingerprint.ts 的入口选择和输入哈希。参照 portable.ts 单独打包 Node 可用模块，根 package.json 提供受保护构建入口，不引入第二套工作区。新增 test/unit/script-inputs.test.ts，覆盖上述头部、BOM/CRLF、恶意文本不执行、错误版本、重复键、双来源、缺值与假值、非法类型和旧脚本。
-- [ ] **二，独立启动。** 新增 src/runner/standalone.ts 和 test/release/script-inputs.test.mjs，验证帮助和错误均不开页、两种传参得到相同哈希、导入无启动副作用、取消和资源释放。优先验证 collect.mjs，collect.js 按实际模块格式测试，保留旧 run.mjs 和现有独立示例。
-- [ ] **三，接入 BES。** 修改 src/main/services/dispatch.ts、workflowInputSchema 对应契约、src/renderer/app.tsx、WorkflowInputs、manager.ts 和运行报告；核对 worker.ts 透传。扩展 test/renderer/workflow-inputs.test.tsx 及 test/unit/runner-snapshot.test.ts，覆盖单选数字类型、JSON 往返、延迟响应、同目录换版、绕过界面提交与快照漂移。新增或完整整理文件登记 scripts/quality-files.mjs，定向回归后执行 pnpm run check。
-- [ ] **四，更新生成指导并验收。** 修改 skills/browser-evidence-studio/SKILL.md 和 docs/dual-runtime-architecture.md。指导 Agent 先确认业务范围，只暴露用户会改的业务值，固定入口、分页和详情策略写在 JS 内。交付单文件、依赖版本、帮助示例、等价调用及缺口说明。不得照搬网页指令或把示范值写成默认值。
+[按次归档](daily-results.md)已使用同一合成入口验证年度参数、输入摘要、截图、取消及独立重开。下面第五项的完整跨端示范、分页缺口和账号切换仍待验。
+
+- [x] **一，共享契约。** 在 src/runner 新增 script-inputs.ts，复用 fingerprint.ts 的入口选择和输入哈希。参照 portable.ts 单独打包 Node 可用模块，根 package.json 提供受保护构建入口，不引入第二套工作区。新增 test/unit/script-inputs.test.ts，覆盖上述头部、BOM/CRLF、恶意文本不执行、错误版本、重复键、双来源、缺值与假值、非法类型和旧脚本。
+- [x] **二，独立启动。** 新增 src/runner/standalone.ts 和 test/release/script-inputs.test.mjs，验证帮助和错误均不开页、两种传参得到相同哈希、导入无启动副作用、取消和资源释放。优先验证 collect.mjs，collect.js 按实际模块格式测试，保留旧 run.mjs 和现有独立示例。
+- [x] **三，接入 BES。** 修改 src/main/services/dispatch.ts、workflowInputSchema 对应契约、src/renderer/app.tsx、WorkflowInputs、manager.ts 和运行报告；核对 worker.ts 透传。扩展 test/renderer/workflow-inputs.test.tsx 及 test/unit/runner-snapshot.test.ts，覆盖单选数字类型、JSON 往返、延迟响应、同目录换版、绕过界面提交与快照漂移。新增或完整整理文件登记 scripts/quality-files.mjs，定向回归后执行 pnpm run check。
+- [x] **四，更新生成指导并验收。** 修改 skills/browser-evidence-studio/SKILL.md 和 docs/dual-runtime-architecture.md。指导 Agent 先确认业务范围，只暴露用户会改的业务值，固定入口、分页和详情策略写在 JS 内。交付单文件、依赖版本、帮助示例、等价调用及缺口说明。不得照搬网页指令或把示范值写成默认值。
 - [ ] **五，真实路径合成验收。** 扩展 test/desktop/runner-scenarios.ts。核对受保护构建清单，在合成站示范一次选 2024，停在第二页后关页。关闭 BES 独立跑 2025，再从 Electron 和浏览器工作台分别登记相同文件、选择 2025 从头运行。预置跨页重复、无详情和真实空值，逐端比对预期 ID 全集、详情状态、来源和参数指纹。换数据再跑，另测漏页、错账号、取消及历史失败保留。各端独立取证，脚本执行成功不能替代来源验收。无需真实京东账号。

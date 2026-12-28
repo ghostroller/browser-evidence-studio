@@ -1,5 +1,7 @@
 # 同一份 Puppeteer 业务脚本的双端运行架构
 
+当前可用版本见[脚本头部与独立入口](script-inputs.md)和[日常归档](daily-results.md)。使用旁置 bes-runtime.mjs 和 runStandalone，以下 defineCollector 包示例仍为设计。
+
 2026-12-28 修订。本文区分已经能运行的功能和下一步推荐的契约。轻量 npm 运行时尚未发布，示例中的包名和命令参数只用于说明设计。
 
 单平台只有一个任务时，优先评估[在订单入口直接判断登录](login-environment-design.md#单平台单任务的首版建议)。首版建议退出并提示本人登录后从头重跑，长期交互方案才考虑持有会话等待。两种方案均不接手示范现场。

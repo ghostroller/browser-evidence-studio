@@ -60,6 +60,23 @@ export async function runProductJourney(studio:Studio,reopen=false){
   const draft=async()=>{if(knownDraftId)return studio.materials.service.getDraft(studio.projects[0].id,knownDraftId);const project=studio.projects[0];const page=await studio.materials.service.listDrafts(project.id,{limit:100,maxBytes:28672});assert(page.items.length===1);knownDraftId=page.items[0].draftId;return studio.materials.service.getDraft(project.id,page.items[0].draftId);};
   try{
     await wait(async()=>frames.length,n=>n>0,'visible native-window capture');
+    if(reopen&&process.env.BES_TEST_PHASE==='product-daily-reopen'){
+      const rows=studio.state().validations;
+      assert.deepEqual(rows.map(v=>v.status),['completed','cancelled','completed']);
+      assert.equal(rows[1].daily,undefined);
+      assert.notEqual(rows[0].daily?.file,rows[2].daily?.file);
+      for(const [index,year] of [2025,2026,2024].entries()){
+        const record=await studio.validation(rows[index].id);
+        assert.equal(record.result?.parameters?.input.year,year);
+        assert.equal(record.result?.inputSha256,createHash('sha256').update(JSON.stringify({year})).digest('hex'));
+      }
+      await click('实现与结果');
+      await wait(()=>read<boolean>("document.querySelector('[aria-label=日常运行]')?.innerText.includes('3 次')"),Boolean,'recovered history');
+      await click('查看本次结果');
+      await wait(()=>read<boolean>("document.querySelector('[aria-label=运行参数] pre')?.innerText.includes('2025')"),Boolean,'recovered input');
+      report.passed=true;
+      return report;
+    }
     if(reopen&&authoringFault){
       await wait(()=>read<boolean>("!!document.querySelector('.material-card-list button')"),Boolean,'restored interrupted editor');
       const text=await read<string>('document.body.innerText');
@@ -90,6 +107,48 @@ export async function runProductJourney(studio:Studio,reopen=false){
     await wait(async()=>studio.projects.length,n=>n===1,'UI-created project');
     await click('添加环境');await fill('环境名称','合成账户环境');await fill('登录入口',site.url+'/orders');await fill('登录说明','点击登录合成账户一');await disclose('高级登录检查（可选）');await fill('登录完成标记（CSS）','#logged-in');await click('创建登录环境');
     await click('打开环境');await wait(async()=>studio.state().session,Boolean,'environment page');assert.equal(studio.runs.length,0);assert.equal(studio.active,undefined);await wait(()=>read<boolean>("!document.querySelector('.statusbar').textContent.includes('正在处理')"),Boolean,'environment navigation ready');
+    if(process.env.BES_TEST_PHASE==='product-daily'){
+      const script=path.join(studio.root,'daily-script');
+      await mkdir(script);
+      await writeFile(path.join(script,'collect.mjs'),await readFile('test/fixtures/daily-collect.txt'));
+      await click('实现与结果');await fill('脚本目录',script);await click('登记脚本目录');
+      for(const year of [2024,2026,2025]){
+        if(year!==2024)await click('核对参数后重试');
+        await fill('采集年度',String(year));
+        const before=studio.state().validations.length;
+        await click('运行脚本');
+        await wait(async()=>studio.state().validations.length,n=>n===before+1,'new daily execution');
+        const id=studio.state().validations[0].id;
+        if(year===2026){
+          await wait(async()=>{
+            const state=studio.state(),record=state.validations.find(v=>v.id===id);
+            if(!record||state.validationStarting||state.active?.execution!=='running')return false;
+            const events=await studio.reader(record.runId).events({types:['validation-running'],fields:['data'],limit:10,maxBytes:8192});
+            return events.items.some(e=>!!e&&typeof e==='object'&&'data' in e&&!!e.data&&typeof e.data==='object'&&'id' in e.data&&e.data.id===id);
+          },Boolean,'worker started with this attempt');
+          await click('停止并接管');
+          await wait(async()=>studio.active?.execution,v=>v==='cancelled','cancelled');
+        }else{
+          const item=await wait(async()=>studio.state().validations.find(v=>v.id===id),v=>!!v?.daily,'archive');
+          assert.equal(item?.daily?.records,1);assert.equal(item?.daily?.images,1);
+          assert(item?.daily);
+          const {DatabaseSync}=process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
+          const db=new DatabaseSync(path.join(studio.root,'daily-results',item.daily.file),{readOnly:true});
+          try{
+            const row=db.prepare('SELECT content,length(png) bytes,input_hash FROM records JOIN images ON image=sha256 CROSS JOIN run').get();
+            assert(row&&Number(row.bytes)>8);
+            assert.equal(JSON.parse(String(row.content)).year,year);
+            assert.equal(row.input_hash,item.daily.inputHash);
+          }finally{db.close();}
+          await wait(()=>read<boolean>("document.querySelector('[aria-label=日常运行]')?.innerText.includes('截图关联 1')"),Boolean,'visible daily summary');
+        }
+        await click('结束并封存');
+        await wait(async()=>studio.active,v=>!v,'sealed');
+        await click('实现与结果');
+      }
+      report.passed=true;
+      return report;
+    }
     if(numeric){
       await clickExpression("[...document.querySelectorAll('button')].find(el=>el.textContent==='尝试错误的合成凭据')",studio.current().view.webContents);
       await click('检查登录状态');assert.notEqual(studio.profiles[0].loginStatus,'verified');

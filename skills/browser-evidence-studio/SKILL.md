@@ -30,6 +30,26 @@ node scripts/tutorial.mjs --connection "<当前连接文件绝对路径>" --outp
 
 交付一个 collect.mjs，导出 async collect(page,input) 返回普通 JSON。在 import.meta.main 分支动态导入 puppeteer，独立启动、输出 JSON 并关闭自己启动的浏览器。BES 调用导出函数时沿用传入 Page，不另开或关闭浏览器。订单基准按其约定交付 run.mjs 的 run({page,input})。独立运行、BES 试跑和来源核验分列；换订单仍用同一份代码。缺失与真实空值分开。
 
+## 参数化与日常执行
+
+对会重复运行的固定任务，只把用户要改的业务值写入 collect.mjs 顶部。先按讲解和确认记录确定参数范围，示范年份不自动成为默认值。入口、翻页、停止条件与证据核验写在 JS。禁用凭据类参数，运行报告保留实际输入。
+
+```js
+// ==BES==
+// @version 1
+// @param year {"title":"下单年份","type":"integer","required":true}
+// ==/BES==
+export async function collect(page, input) {
+  // 在此调用已实现的业务函数，按实际结果构建 records。
+  return await collectRecords(page, input.year);
+}
+if (import.meta.main) await (await import('./bes-runtime.mjs')).runStandalone(import.meta.url, collect);
+```
+
+上面只示意契约。交付完整业务函数、pnpm run build:node 生成的 .vite/node/bes-runtime.mjs（与脚本同目录）、锁定的 Puppeteer 依赖和 Node 24 用法。用 node collect.mjs --help、--year 2025 或 --input 文件分别核验。BES 直接调用 collect，换版后刷新参数。旧脚本保留原入口。
+
+需要按次入库时返回 {kind:'bes.records.v1',records:[{id,data,pngBase64}]}。id 为非空字符串，截图可选。仅有独立完整清单时传 expectedIds。错误、重复、漏项、真实空值和未核验分开。核对本次数据库的记录、图像关联与输入摘要，取消后从新页核对参数再跑。报告、数据库、预览均留在用户私有目录。
+
 ## 教程来源与受控调试
 
 定位时先核对步骤 pageId、frameId、generation 和前后导航，再参考 locator.nameHint、nearby 与 candidates。在新页复查唯一性和可见性，不能照搬旧索引。按同次导出的 networkId 找请求与响应，按 eventId、id、sha256 和 fields[].path 回查样值。校正记录可引用 /steps/0/locator/nameHint 或 /responses/0/fields/0/value，索引按本次实际证据填写。来源冲突、截断和缺口保留原状态。

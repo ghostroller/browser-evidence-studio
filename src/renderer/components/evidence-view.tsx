@@ -293,6 +293,11 @@ export function ValidationView({ record, onReview, checkpoints, checkpointCursor
     return metadata ? `bes-artifact://${runId}/${metadata.id}` : null;
   };
   return <div className="validation-report">
+    {report.parameters && <section aria-label="运行参数"><h3>本次运行参数</h3>
+      <p>以下为实际执行值。重试前请在执行面板核对当前输入。</p>
+      <pre>{JSON.stringify(report.parameters.input, null, 2)}</pre>
+      <p>使用默认值的字段 · {items(report.parameters.defaulted).join('、') || '无'}</p>
+    </section>}
     {report.output !== undefined && <section><h3>脚本返回值</h3><pre>{JSON.stringify(report.output, null, 2)}</pre></section>}
     <div className="verdict-summary">
       <div><span>机器总评</span><StatusBadge value={result.overall} /></div>

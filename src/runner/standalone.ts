@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { Browser, Page } from 'puppeteer-core';
 import { parseHeader, resolveInputs, type Header } from './script-inputs';
 import { inputObject } from '../shared/input-json';
+import { archiveResult, isDailyResult } from './result-archive';
 
 async function argumentsFor(header: Header, args: string[]) {
   if (args[0] === '--input') {
@@ -128,7 +129,23 @@ export async function runStandalone(
     if (cancelled) throw Error('取消');
     page = await browser.newPage();
     if (cancelled) throw Error('取消');
-    result = JSON.stringify(await collect(page, resolved.input));
+    const returned = await collect(page, resolved.input);
+    if (cancelled) throw Error('取消');
+    if (isDailyResult(returned)) {
+      const archive = archiveResult(
+        {
+          root: path.resolve('daily-results'),
+          task: digest(Buffer.from(path.resolve(file))),
+          version: digest(bytes),
+          attempt: id,
+          environment: 'standalone',
+          inputHash: resolved.inputSha256,
+        },
+        returned,
+      );
+      report.archive = archive;
+      result = JSON.stringify(archive);
+    } else result = JSON.stringify(returned);
     if (result === undefined) throw Error('缺少 JSON 结果');
     code = 0;
   } catch (e) {

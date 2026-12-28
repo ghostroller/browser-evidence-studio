@@ -112,8 +112,13 @@ async function main() {
     process.exitCode = summary.passed ? 0 : 1;
     return;
   }
-  if(process.argv.includes('--product-debug')){
-    const result=await launchPhase('product-debug',120000);
+  if(process.argv.includes('--product-debug')||process.argv.includes('--product-daily')){
+    let result=await launchPhase(process.argv.includes('--product-daily')?'product-daily':'product-debug',120000);
+    if(result.passed&&result.phase==='product-daily'){
+      const previous=result.pid;
+      result=await launchPhase('product-daily-reopen',120000);
+      assert.notEqual(result.pid,previous);
+    }
     console.log(JSON.stringify({output:root,passed:result.passed,error:result.error||result.result?.error}));
     if(!result.passed)process.exitCode=1;
     return;

@@ -1,12 +1,56 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, writeFile, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 
 const runtime = new URL('../../.vite/node/bes-runtime.mjs', import.meta.url);
+test('same daily script archives independent runs with matching input and PNG', async (t) => {
+  await mkdir(path.resolve('output'), { recursive: true });
+  const cwd = await mkdtemp(path.resolve('output/daily-cli-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await writeFile(path.join(cwd, 'bes-runtime.mjs'), await readFile(runtime));
+  await writeFile(
+    path.join(cwd, 'collect.mjs'),
+    await readFile(new URL('../fixtures/daily-collect.txt', import.meta.url)),
+  );
+  const attempts = new Set();
+  for (const year of [2024, 2025]) {
+    const p = spawnSync(process.execPath, ['collect.mjs', '--year', String(year)], {
+      cwd,
+      encoding: 'utf8',
+      env: { ...process.env, PUPPETEER_EXECUTABLE_PATH: chrome },
+      timeout: 30000,
+    });
+    assert.equal(p.status, 0, p.stderr);
+    const summary = JSON.parse(p.stdout);
+    const report = JSON.parse(
+      await readFile(path.join(cwd, summary.attempt + '.bes-report'), 'utf8'),
+    );
+    assert.equal(report.inputSha256, summary.inputHash);
+    assert.equal(
+      summary.inputHash,
+      createHash('sha256').update(JSON.stringify({ year })).digest('hex'),
+    );
+    assert.deepEqual(report.archive, summary);
+    const db = new DatabaseSync(path.join(cwd, 'daily-results', summary.file), { readOnly: true });
+    try {
+      const row = db
+        .prepare('SELECT content,length(png) bytes FROM records JOIN images ON image=sha256')
+        .get();
+      assert.ok(row && Number(row.bytes) > 8);
+      assert.equal(JSON.parse(String(row.content)).year, year);
+      attempts.add(summary.attempt);
+    } finally {
+      db.close();
+    }
+  }
+  assert.equal(attempts.size, 2);
+});
 const chrome =
   process.env.PUPPETEER_EXECUTABLE_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 test('standalone JS and MJS, year filtering, diagnostics and fingerprints', async (t) => {

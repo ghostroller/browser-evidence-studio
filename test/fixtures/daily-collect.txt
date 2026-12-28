@@ -1,0 +1,13 @@
+// ==BES==
+// @version 1
+// @name 合成日常记录
+// @param year {"type":"integer","title":"采集年度","required":true,"minimum":2024,"maximum":2026}
+// ==/BES==
+export async function collect(page,{year}){
+  if(year===2026) await new Promise(resolve=>setTimeout(resolve,30000));
+  const id=String(year);
+  return {kind:'bes.records.v1',expectedIds:[id],records:[{
+    id,data:{year},pngBase64:await page.screenshot({type:'png',encoding:'base64'})
+  }]};
+}
+if(import.meta.main)await (await import('./bes-runtime.mjs')).runStandalone(import.meta.url,collect);
