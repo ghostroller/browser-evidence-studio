@@ -4,17 +4,18 @@
 
 先独立准备登录环境 → 人工示范并创建统一保存点 → 绑定字段、说明需求并固定任务版本 → Agent 读取该版资料、提出普通 Puppeteer 代码与实现映射 → 确认后执行并检查同版数据与来源。
 
-**当前为可运行的开发版本。** 本轮按 [产品主线纠偏](docs/refactor/08-product-realignment.md) 与 [用户旅程验收](docs/refactor/09-user-journey-acceptance.md) 实施 M0/M1。历史录放、安全、执行与发布证据保留各自版本和范围，不能代替新产品路径。最新候选、独立复走结果与尚未完成项见 [验证记录](docs/verification.md) 和 [进度与接续](docs/progress.md)。核心交互确认前不自动展开后续全面长测与打包。
+**当前为可运行的开发版本。** 产品基线和当前交付以 [文档入口](docs/README.md) 为准。历史录放、安全、执行与发布证据保留各自版本和范围，不能代替新产品路径。最新候选、独立复走结果与尚未完成项见 [验证记录](docs/verification.md) 和 [进度与接续](docs/progress.md)。核心交互确认前不自动展开后续全面长测与打包。
 
 ## 开发启动
 
-后续开发固定使用 `D:\workspace\browser-evidence-studio`。自行安装或选择 Node 24.21.0 / npm 11.19.0，项目不限制安装方式或版本管理器。在 PowerShell 中核对版本后运行：
+在实际开发工作树的根目录执行命令；主目录为 `D:\workspace\browser-evidence-studio`，独立工作树使用各自路径。自行安装或选择 Node 24.21.0 / npm 11.19.0，项目不限制安装方式或版本管理器。在 PowerShell 中核对版本后运行：
 
 ```powershell
 Set-Location D:\workspace\browser-evidence-studio
 node --version
 npm.cmd --version
 npm.cmd ci
+npm.cmd run setup:electron
 npm.cmd start
 ```
 
@@ -54,7 +55,7 @@ npm.cmd start
 | `npm.cmd run demo:product` | 启动空隔离数据的可见合成演示（先 build） |
 | `npm.cmd run test:journey` | 从空数据经可见 UI 完成同版任务与退出重开验证 |
 | `npm.cmd run typecheck` | TypeScript 类型检查 |
-| `npm.cmd test` | 单元测试与合成站点测试 |
+| `npm.cmd test` | 单元、renderer 组件与合成站点测试 |
 | `npm.cmd run test:integration` | 构建后执行真实 Electron 场景、profile 重启、五种强杀恢复与再次重开，以及退出诊断 |
 | `npm.cmd run test:desktop` | `test:integration` 的别名 |
 | `npm.cmd run test:soak` | 在桌面场景中加入 30 分钟固定合成负载、性能与证据重开检查；追加 `-- --soak=1` 可做短预检 |

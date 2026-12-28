@@ -1,5 +1,44 @@
 # 验证记录
 
+## 2026-12-13 拼多多首屏订单独立采集
+
+- 在 `3876433` 基线上新增[独立订单示例](../examples/pdd-recent/README.md)，参考 `pinduoduo-plugin` 的 `91271ac` 首屏结构，未运行其全量采集流程。使用本机 Node 24.22.1 / npm 11.19.1，与项目推荐的 24.21.0 / 11.19.0 有补丁版本差异。
+- `node --test examples/pdd-recent/orders.test.mjs` 通过 3 项，`npm.cmd run check` 通过。受保护的 `npm.cmd run build` 通过，存在构建体积和 sourcemap 警告。Electron 构建清单 SHA-256 为 `95998263c2d7cc40a9e32eb8ede91d403abe7a008a659b40a8dd4bfccaa6c833`。另运行 `npm.cmd run build:node` 更新匹配的 Node 构建，清单 SHA-256 为 `506d7656168e008fd9261f44eb6c0b727861f9003caea671cb56f1e426e5c4d3`。
+- 账户所有者明确选择只读最近几单并自行登录后，`npm.cmd run example:pdd-recent` 使用经核验的 portable runner 和独立 Chrome，无痕上下文关闭，退出码 0。3 条记录的下单时间按降序排列，首件商品、数量、状态及展示金额均有值。两次页面投影一致，步骤身份、条数和文件 SHA-256 回读一致。私有结果仅在本机忽略目录内保留。
+- 无跨页完整性、详情或实付金额结论。未进行桌面工作台的录制、固定版来源核验、全量测试或双宿主回归。
+
+## 2026-12-13 示范与核验交互改版
+
+`33a3806` 的 `npm run check`、定向测试和隔离桌面 9 步操作通过。Electron 与 Node 分别生成并经配对工作台读取通过、失败、证据不足三份报告。两端语义比较一致，测试前后源码和构建匹配。首次配对失效的失败记录、复验目录、构建清单与未测范围见[交接](refactor-handoffs/WORKFLOW-UX-20261213.md)。
+
+## 2026-12-13 项目审查修复与 Windows 双宿主验收
+
+源码 `7651b2c` 修复编辑归属与例证恢复、长备注和大资料回读、封存校验、交接及执行取消、数值与版本核验、选择控件脱敏。`npm run check` 通过。首次全量 1,051/1,054，三个失败项在 4 文件 41 项复验中全部通过，未再跑第二轮全量。最终 Electron 与 Node 实际界面验收及跨端比较通过，两个启动器均正常退出。构建身份、修前失败、未测范围和启动方法见[本轮交接](refactor-handoffs/PROJECT-REVIEW-20261213.md)。
+
+## 2026-10-03 项目审查后的非脱敏问题修复
+
+按用户指定范围修复慢状态刷新、需求归属／恢复、action取消、损坏资料隔离与证据关闭首错。main冻结源码 `4d031a0` 的 check、141文件1023／1023全量、Electron／Node双构建和新Electron workspace-layout／结果恢复真实UI通过，两个实例exit0／shutdown-complete。Node合成路径在创建业务资料前被Windows缺少Unix ps的验收脚本阻断，失败与清理记录保留，不计业务通过；脱敏、完整兼容矩阵、长测和发行包未覆盖。实际身份、修前反例、证据和启动方法见[本轮交接](refactor-handoffs/PROJECT-REVIEW-FIXES-20261003.md)。
+
+## 2026-10-03 代码实现规范修复
+
+独立工作树冻结源码 `71dfe1d` 后136文件960／960通过，已合回main。缓存版本化校验／原文保留／旧CAS迁移及发送前完整快照、轮询完成顺序、逐项资源关闭与首错、独立state DTO、关键checkJs和lint／Promise／渐进格式／React同步门禁已完成。主目录npm ci／check／双构建及新实例workspace-layout、结果恢复真实UI路径通过，两个实例exit0／shutdown-complete，官方audit为0。保留修前失败、历史DPI问题与未测Forge四阶段／完整B4／Node真实窗口／长测／发行包范围；源码、实际构建与完整证据见[本轮交接](refactor-handoffs/CODE-STANDARDS-20261003.md)。
+
+## 2026-10-03 工具链与前端合并验证
+
+用户授权将工具链修复 `6fbab6e` 合入主分支前端 `a2d54b4`，保留共享宽度与分割线实现。代码无冲突，三个文档摘要冲突已按两侧历史事实解决；合并回归另修正字段保存测试的真实写入／回读同步，未改业务或增加超时。最终 typecheck、124 文件／887 项全量测试、三入口真实 HMR、Forge 四阶段启动、Electron／Node 双构建、原生 workspace-layout 与结果恢复真实旅程通过，官方 npm audit 为0；新 renderer JS/CSS 与原前端候选逐字节相同。首次全量886／887及管理精确尺寸历史失败保留。完整管理／B4、Node真实窗口、长测与合并后发行包未重跑，实际构建身份及证据见[本轮交接](refactor-handoffs/TOOLCHAIN-MERGE-20261003.md)。
+
+## 2026-10-03 工具链保护与开发热更新
+
+本轮在从 `aead5cf` 创建的独立工作树实施，范围为 React Fast Refresh／CSP、构建租约、源码／产物对应、启动实例归属、发布资源依赖闭包与 Forge 开发依赖安全修复。最终 typecheck、124 文件／887 项全量测试、三入口真实 HMR、Forge 与打包 EXE 四阶段启动、两个宿主身份／构建保护／正常 UI 退出、make／实际 ASAR 闭包均通过；官方 npm audit 为 0 项。完整 B4 业务旅程、长测和并行前端改动未在本轮验收。实际验证与未测范围统一见[本轮交接](refactor-handoffs/TOOLCHAIN-HARDENING-20261003.md)；最新进度入口为[docs/README](README.md)。以下记录保留各自候选身份，不外推为本构建通过。
+
+## 2026-10-03 分割线与页签共享宽度补修
+
+typecheck、build、28文件184项renderer通过；原生workspace-layout和最终结果恢复旅程通过。专项实测分割条1px、透明命中区8px，hover无框；1100／1450模拟视口下材料结构横线左右误差不足1px，三页签同宽且重载保留，无横向溢出。保留首次原生焦点超时、专项探针误等按钮及既有录制启动竞态；完整管理旅程仍因Windows窗口内容1087≠1100失败，未降低断言。构建身份、真实窗口与模拟视口的区别、截图范围和未测矩阵见[本轮交接](refactor-handoffs/UI-DIVIDERS-SHARED-LAYOUT-20261003.md)。
+
+## 2026-10-03 UI 间距与文字选择补修
+
+typecheck、build、28文件184项renderer、新构建workspace-layout、结果恢复旅程以及正常UI创建版本后的间距／拖选检查通过。1100／1450视口按钮组实测约8px；正文、连接代码和输入全选保留。完整管理旅程仍因Windows外窗／内容尺寸及175%缩放断言失败，原脚本和全部失败记录保留。源码／构建身份、真实窗口与模拟视口的区别、截图范围及未测矩阵见[本轮交接](refactor-handoffs/UI-SPACING-SELECTION-20261003.md)。
+
 ## 2026-10-01 前端贯通与交互复查
 
 完成报告／人工判定归属隔离、回放失败重试和退出、实现工作区阅读布局及五处元数据同步回填时机修复。最终51文件415项、typecheck、双构建、新结果恢复旅程、管理存档、workspace-layout及完整双宿主均通过；500项源码／测试／构建清单重核零差异。真实前端写入和磁盘回读覆盖报告、人工判定、三次立即改名以及双端浏览器项目元数据。失败过程、独立视觉操作、截图范围和未测边界见[本轮交接](refactor-handoffs/FRONTEND-INTEGRATION-UX-20261001.md)。
@@ -8,18 +47,18 @@
 
 管理与存档重设计已完成：管理采用目录／单详情、统一快捷创建与未保存离开保护；存档分版本／原件／副本目录详情并显式保存取消，布局放大／还原和滚动上下文明确；字符按钮复用已有Lucide SVG。最终48文件396项、typecheck、双构建、新15阶段桌面旅程、workspace-layout及Electron／Node三态纵向通过，原件／固定版hash不变。见[本轮交接](refactor-handoffs/MANAGEMENT-ARCHIVE-UX-20260930.md)；截图范围、失败历史和未测矩阵单列，旧native modal保持原约定。
 
-## 2026-09-30 浏览器优先重构当前入口
+## 已完成：2026-09-30 浏览器优先重构
 
 B4 双宿主兼容收口已完成：共享能力提示、Node资料SSE和跨adapter提交事件已统一；42文件326项定向测试、typecheck及双构建通过。最终真实Electron／Node同输入主链两端均得到pass／fail／inconclusive；旧B2/B3存档只读且全量hash不变，新造旧格式custom-partition通过合成登录隔离与跨进程持久化，两次原生窗口关闭正常排空。见[B4完整验收](refactor-handoffs/BROWSER-FIRST-B4-20260930.md)。Node仍是非独占协作开发模式，旧Electron对话框及未测的平台／账号迁移／长测范围保留，不宣布M1最终产品门通过。
 
-## 当前：工作区布局与历史图标补修（2026-09-30）
+## 历史：工作区布局与历史图标补修（2026-09-30）
 
 本輪规范与唯一接续入口为 [docs/README](README.md)。实施、失败记录、新构建和 IA01–IA30 实际层级集中维护在 [本轮交接](refactor-handoffs/WORKSPACE-UX-20260929.md)。T1–T3 保留已成立行为，旧桌面或长测不外推到新构建。以下均为带日期的历史记录，其暂停点、模型和范围限制不再是本轮执行指令。
 
 ## 历史记录
 
 
-## 当前：T1–T3 冻结候选与分层验收 — 2026-09-28
+## 历史：T1–T3 冻结候选与分层验收 — 2026-09-28
 
 最新代码/构建 `42ccf5486e0193b1b904b9e35aa1cf2935b7376d`。最终实施者空根 `output/desktop-1790563602107` 的数值 U01–U06 与正常重启通过，同一固定版的真实值 pass、错值 fail、缺来源 inconclusive；原生采样主段 79 帧/最大间隔 1445 ms，重启 13 帧/1435 ms，均无缺帧、编码成功。`c601ffa` 上 `output/desktop-1790560857356` 的真实 acquiring 进程强杀及恢复通过。13 文件/132 项定向回归、类型检查与构建通过。
 

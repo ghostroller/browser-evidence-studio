@@ -1,6 +1,6 @@
 # 环境与依赖
 
-更新日期：2026-09-24。开发与验收基线为 Windows x64、Node 24 LTS 和 npm。客户端源码、依赖、精确锁文件和构建入口已经落地；实际通过的场景与尚未完成的验收以 [验证记录](verification.md) 为准。
+更新日期：2026-10-03。开发与验收基线为 Windows x64、Node 24 LTS 和 npm。客户端源码、依赖、精确锁文件和构建入口已经落地；实际通过的场景与尚未完成的验收以 [验证记录](verification.md) 为准。
 
 ## 锁定的组合
 
@@ -11,13 +11,18 @@
 | Electron | 44.4.3 | 桌面窗口、WebContentsView 和内置浏览器 |
 | puppeteer-core | 25.11.0 | 连接 Electron／独立 Chromium 并执行普通脚本 |
 | rrweb | 2.1.6 | 页面录制与回放 |
-| Electron Forge / Vite 插件 | 7.11.2 | 开发启动与分发包装 |
+| Electron Forge / Vite 插件 | 8.0.1 | 开发启动与分发包装 |
 | Vite | 8.3.0 | main、preload、renderer 和 worker 构建 |
 | Vitest | 5.0.1 | 普通单元、模块及 renderer 组件测试 |
 | jsdom / React Testing Library | 29.1.1 / 16.3.3 | 按文件启用的组件行为测试环境 |
 | Testing Library DOM | 10.4.2 | React Testing Library 的 DOM 查询依赖 |
 | TypeScript | 7.0.2 | 独立类型检查 |
+| ESLint / React Hooks 插件 | 10.11.0 / 7.1.1 | 运行时导入、控制流与 Hooks 检查 |
+| Prettier | 3.9.9 | 按完整文件渐进格式化 |
+| Rolldown | 1.2.9 | 与现有 Vite 同版的 TS lint 转换，未引入另一编译器 |
+| @jridgewell/trace-mapping | 0.3.31 | lint 诊断回映原 TS 源位置 |
 | React / React DOM | 19.3.0 | 客户端界面 |
+| @vitejs/plugin-react | 6.1.1 | 开发 React Fast Refresh，同源外部初始化脚本 |
 | Ajv | 8.20.0 | 输入和输出 schema 校验 |
 | ws | 8.21.3 | CDP WebSocket 连接 |
 
@@ -29,13 +34,14 @@ Windows writer 所有权检查调用系统自带 Windows PowerShell 查询进程
 
 ## 安装和启动
 
-固定开发目录为 `D:\workspace\browser-evidence-studio`。项目仅约束 Node/npm 版本，不指定安装方式、版本管理器或本机安装路径。准备好 Node 24.21.0 / npm 11.19.0 后，在 PowerShell 中核对版本并执行：
+示例开发目录为 `D:\workspace\browser-evidence-studio`；新工作树应进入其自己的实际根目录，依赖与产物不跨目录复用。项目仅约束 Node/npm 版本，不指定安装方式、版本管理器或本机安装路径。准备好 Node 24.21.0 / npm 11.19.0 后，在 PowerShell 中核对版本并执行：
 
 ```powershell
 Set-Location D:\workspace\browser-evidence-studio
 node --version
 npm.cmd --version
 npm.cmd ci
+npm.cmd run setup:electron
 npm.cmd start
 ```
 
@@ -56,7 +62,7 @@ npm.cmd run test:startup
 
 ### 供 agent 诊断的开发启动入口
 
-需要保存开发控制台时，使用 `npm.cmd run start:agent`。原 `npm.cmd start` 保持不变；新入口仍执行同一 Forge/Vite 开发命令、使用同一数据根和 profile，不创建新的浏览器环境。`BES_DATA` 可照常指定数据根，相对路径以仓库目录解析为绝对路径后传给应用。不要同时运行两个客户端来切换此入口：先按正常方式关闭旧应用，再重新启动。
+需要保存开发控制台时，使用 `npm.cmd run start:agent`。`npm.cmd start` 和本入口均先取得工作区独占构建保护，再执行同一 Forge/Vite 开发命令、使用同一数据根和 profile，不创建新的浏览器环境。`BES_DATA` 可照常指定数据根，相对路径以仓库目录解析为绝对路径后传给应用。不要同时运行两个客户端来切换此入口：先按正常方式关闭旧应用，再重新启动。
 
 每次启动创建 `output/dev/<时间-PID-随机标识>/`，保存 `stdout.log`、`stderr.log`、按接收顺序带时间和流名称的 `console.jsonl`，同时将原始输出显示在终端；stdin 直接继承，交互终端中 Forge 的 `rs` 仍可使用。`launch.json` 保存启动命令、时间、launcher/Forge 进程身份、退出码/信号、数据根和日志路径。记录的是 Forge 子进程生命周期，不把它的 `running` 状态当作应用已就绪。应用进程的实际身份、启动及退出阶段应继续检查摘要指向的 `diagnostics/latest.json` 和 `lifecycle-*.jsonl`。
 
@@ -76,13 +82,31 @@ agent 的固定发现入口是仓库下的 **`output/dev/latest.json`**。先读
 
 同目录的 `launch.json` 记录实际浏览器／后端地址、实例、两个子进程、源码HEAD／dirty及主进程bundle hash；不含票据。源码dirty须结合测试源码清单解释，不能只凭HEAD把未提交构建当作干净版本。`status: ready` 表示当次启动检查完成，不是永久存活证明；独立核对进程与生命周期。终端输出未由此launcher自动保存，需要日志时由测试运行器显式捕获且避免泄露凭据。
 
-浏览器页面与 Electron 共享项目表单、资料编辑器及结果中心。Vite 支持前端 HMR；main/preload 修改仍需重建并重启。Browser grant 与能力范围见 [API](api.md#浏览器工作台连接b12026-09-30)。B2在同一synthetic launcher中另外启动不同origin的固定回放文档服务，discovery／launch.json增加无凭据replayOrigin；选择显式project-replay后可读取sealed来源回放。必须用新main/preload构建重启，旧launcher没有该端口。独立Node／Chromium provider尚不由此入口提供。实际通过、失败和未验部分见 [当前重构计划](browser-first-refactor-plan.md)。
+浏览器页面与 Electron 共享项目表单、资料编辑器及结果中心。CSS 原位热更新；React 组件通过 Fast Refresh 保留可保持的交互状态，混合导出／入口变化仍可能回退整页刷新。该入口的 companion 是固定生产构建，main/preload 修改须重建并重启。Browser grant 与能力范围见 [API](api.md#浏览器工作台连接b12026-09-30)。B2在同一synthetic launcher中另外启动不同origin的固定回放文档服务，discovery／launch.json增加无凭据replayOrigin；选择显式project-replay后可读取sealed来源回放。必须用新main/preload构建重启，旧launcher没有该端口。独立Node／Chromium provider尚不由此入口提供。实际通过、失败和未验部分见 [当前重构计划](browser-first-refactor-plan.md)。
 
+
+### 热更新与构建保护（2026-10-03）
+
+`npm.cmd start` 使用 Forge/Vite 开发服务器：CSS 原位更新，React 组件由 `@vitejs/plugin-react` 提供 Fast Refresh；组件边界或混合导出等变化仍可能整页刷新。三个可信 HTML 入口继续使用原 CSP。官方插件的开发初始化被转换成同源外部模块，不开放内联脚本；生产构建不注入开发初始化。main/preload 的开发构建由 Forge watcher 更新，当前保留默认手动 `rs` 重启应用，刷新前端不等于更新宿主进程。
+
+Forge 会清除工作区共享的 `.vite`，因此独立数据根与 Vite 缓存不能单独保证构建隔离。所有固定 npm 构建、开发启动和验收入口先取得当前真实工作区的租约：开发 watcher／build／package／make 持有独占写租约；固定产物 runtime 持有可共享的读租约。不同合成 runtime 可以并存，同一工作区有运行中的读租约时构建会在删除产物前拒绝。并行开发和验收使用独立工作树；不要直接调用 Forge/Vite 绕过受保护入口。已有 `browser:baseline` 的另目录构建保留自己的隔离输出边界。
+
+`npm.cmd run build` 与 `npm.cmd run build:node` 分别只清理自己的目标目录，完成后写入 `.vite/build-manifest-electron.json`／`build-manifest-node.json`。清单记录源码、参与构建的脚本／配置／锁文件／桌面夹具，以及目标产物树的 SHA-256；构建期间发生源码变化则不签发清单。固定 runtime 与验收入口拒绝源码或产物陈旧的构建。普通 workbench 允许仅 renderer 源码变化以供 HMR，宿主／配置／锁文件仍必须与产物匹配；正式双宿主验收严格要求全部源码匹配。Node 产物被 Forge 清理后，Node 启动会明确要求重建。
+
+`test:dual-host` 使用本次 launcher 显式指定的清单路径，校验随机 launchId、launcher PID、宿主 PID 和预飞构建身份。其他并行实例的 output 目录不能代替本次启动。发布资源检查从可信 HTML、main／worker／preload 入口递归检查 JS／CSS／动态分包，缺失、空文件、非法脚本或路径逃逸均失败。 Forge 排除 node_modules/.vite、.vite-temp 和根 .vite/vitest 开发缓存；发布检查同时扫描整个 archive，未被入口引用的缓存也会失败。普通生产包模板中的同名目录仍保留。
+
+`npm.cmd run test:hmr -- --chromium="C:\Program Files\Google\Chrome\Application\chrome.exe"` 使用指定 Chromium、新建合成 profile 和纯 headless 模式，验证三个入口的组件状态／未保存输入与 CSS 更新。它验证实际 CSP 下的开发链路，不代替业务 UI 旅程或用户交互认可。
+
+### 依赖安全核验（2026-10-03）
+
+Forge CLI、ZIP maker 和 Vite 插件统一升级到官方支持的 8.0.1；React 插件固定为 6.1.1，其余直接运行时依赖未作无关升级。没有通过 overrides 强行跨主版本覆盖旧传递依赖。此时锁文件的官方 npm 审计为 0 项；后续变化须重新审计，不能把历史通过当作当前安全状态。
+
+执行 `npm.cmd run audit:dependencies`，明确访问 npm 官方审计服务。镜像仓库不实现 audit endpoint 时，应报告核验不可用并换官方服务，不把 404 当作零漏洞。必要时另运行 `npm.cmd audit --omit=dev --registry=https://registry.npmjs.org` 区分随应用分发的运行时依赖与开发／打包工具。Electron 44 npm 包通过 `npm.cmd run setup:electron` 显式安装对应二进制；`npm ci` 成功不自动证明可执行文件已就绪。
 ## ESM 与 Vite 构建边界
 
 按用户的实施要求，项目已从最初的 Webpack 方案改为 Electron Forge + Vite；旧 Webpack 配置和依赖已移除。
 
-2026-09-23 将根包定为 `"type": "module"`，项目源码、配置和直接执行的 Node 脚本统一使用 ESM 写法。`forge.config.ts` 使用带类型的默认导出，三个 Vite 配置使用 `defineConfig`。Forge 从 7.8.1 起内置通过 jiti 加载 TS 配置；Vite 8 支持 TS 配置并默认先用 Rolldown 打包加载，无需另加 `ts-node`，本项目不要求切换 `--configLoader native`。配置依据见 [Forge TypeScript 配置](https://www.electronforge.io/config/typescript-configuration) 和 [Vite 8 配置](https://v8.vite.dev/config/)。
+2026-09-23 将根包定为 `"type": "module"`，项目源码、配置和直接执行的 Node 脚本统一使用 ESM 写法。`forge.config.ts` 使用带类型的默认导出，各 Vite 配置使用 `defineConfig`。Forge 从 7.8.1 起内置通过 jiti 加载 TS 配置；Vite 8 支持 TS 配置并默认先用 Rolldown 打包加载，无需另加 `ts-node`，本项目不要求切换 `--configLoader native`。配置依据见 [Forge TypeScript 配置](https://www.electronforge.io/config/typescript-configuration) 和 [Vite 8 配置](https://v8.vite.dev/config/)。
 
 开发服务器只监听 `127.0.0.1`，使用 `server.port: 0` 让系统分配可用端口；Forge 将实际地址注入 Electron，无需固定为 `5173`。Windows 的 TCP 排除范围可能覆盖默认端口，此时即使没有进程占用也会报 `listen EACCES`。可用 `netsh interface ipv4 show excludedportrange protocol=tcp` 检查；使用本配置后直接重新执行 `npm.cmd start`，无需修改系统端口排除项。
 
@@ -90,13 +114,23 @@ agent 的固定发现入口是仓库下的 **`output/dev/latest.json`**。先读
 - `vite.preload.config.ts` 将 TS ESM 源码打包为单文件 `.vite/build/preload.cjs`。
 - `vite.renderer.config.ts` 构建浏览器 ESM 到 `.vite/renderer/main_window/`。
 - `test/desktop/launch.js` 按根包 ESM 执行；普通独立示例保留 `.mjs`，仍是 ESM，无需为了统一扩展名改名。
-- Vite 负责客户端转译，Vitest 负责普通测试转译；`npm run typecheck` 单独运行 `tsc --noEmit`，覆盖源码、TS 测试以及根目录 Forge/Vite/Vitest 配置。构建或测试成功不等于类型检查通过。
+- Vite 负责客户端转译，Vitest 负责普通测试转译；`npm run typecheck` 单独运行 `tsc --noEmit`，覆盖源码、TS 测试、scripts 下 TS 工具以及根目录 Forge/Vite/Vitest 配置。构建或测试成功不等于类型检查通过。
 
 preload 的 CJS 产物是 Electron sandbox 的运行边界。sandboxed preload 不支持 ESM imports，并且忽略包级 `"type": "module"`；本项目保留 `sandbox` 和 `contextIsolation`，不为了统一扩展名关闭它们。preload 源码照常使用 `import` / `export`，本地依赖由 Vite 打包；运行时不要求加载额外 ESM 文件。[Electron 官方说明](https://www.electronjs.org/docs/latest/tutorial/esm)
 
 `tsconfig.json` 使用 `module: "preserve"` / `moduleResolution: "bundler"`：客户端由 Vite 构建，普通 TS 测试由 Vitest 加载；显式启动的原生 Node 子进程仍按其入口使用 tsx，不把所有 TS 文件都当作 Node 原生可执行入口。Node 内置模块使用 `node:`；运行时相邻文件通过 `import.meta.url` / `import.meta.dirname` 解析。模块迁移时的依赖版本和结果属于历史记录；当前测试框架迁移后的组合与验证范围见 [验证记录](verification.md)。
 
 Forge Vite 插件为锁定的非预发布版本；其官方集成说明的成熟度提示仍需结合本项目开发启动、生产构建、桌面测试和包装结果判断。初期 TS7 与 ts-loader 的编译接口不兼容已通过改用 Vite 的构建方案消除，不保留双构建链。配置依据见 [Forge Vite 插件文档](https://www.electronforge.io/config/plugins/vite)。
+
+## 实现规范检查
+
+Prettier 保留当前工作树的 LF／CRLF 风格并统一单文件换行，兼容仓库现有 Windows Git autocrlf；不修改本机或全局 Git 配置。
+
+执行 `npm.cmd run check` 依次运行主 typecheck、typecheck:tooling、lint、format:check；行为测试另执行 `npm.cmd test`。`npm.cmd run format` 只格式化 scripts/quality-files.mjs 登记的完整文件，不默认改写全部历史源码。
+
+TypeScript 固定7.0.2；typescript-eslint 8.71.0 的 peer 为 `<6.1.0`，因此未引入或降级编译器。lint 用现有 Vite 的同版 Rolldown 擦除类型／保留 JSX，source map 映射原源码；真实 tsc 保证类型。Promise／any 检查用固定 TS7 原生 API，成功或失败都关闭所属分析器；升级须重验 API／源位置／门禁反例。
+
+关键 `.mjs` 通过独立 tsconfig.tooling.json strict/checkJs/noEmit。JSDoc 参数、返回值及 JSON unknown 校验对照公开声明，检查实现而非只约束调用者；范围含租约状态／broker／工具链入口及本轮新检查器。其他历史 JS 入口修改时继续登记，不宣称全部 JavaScript 已覆盖。
 
 ## 源码导入别名与 shadcn
 
@@ -132,7 +166,9 @@ HTTP 服务只供本机访问，地址和连接文件路径可在客户端“连
 
 | 命令 | 检查范围 |
 | --- | --- |
-| `npm.cmd run typecheck` | 全项目类型检查 |
+| `npm.cmd run check` | 主TS检查、登记JS的checkJs、lint／Promise／any与渐进格式检查 |
+| `npm.cmd run typecheck` | tsconfig.json所列TS／TSX及其依赖检查 |
+| `npm.cmd run format` | 格式化scripts/quality-files.mjs登记的完整文件 |
 | `npm.cmd run browser:baseline` | 独立无采集 Electron 对照窗口，默认打开京东；每次使用全新 profile |
 | `npm.cmd run browser:baseline -- --verify` | 仅访问本机合成站点，验证无调试端口的首次导航/刷新/iframe/弹窗、隔离和关闭 |
 | `npm.cmd run browser:baseline -- --recording` | 独立构建普通客户端并使用全新数据目录，作为开启采集的对照；项目/profile/run 仍通过原 UI/HTTP 创建 |
@@ -196,7 +232,7 @@ Node/Electron/Puppeteer/rrweb 升级至少复跑目标身份、导航/弹窗、�
 
 ## 双宿主兼容回归入口（B4）
 
-在具备原生 Linux 桌面、匹配 Node/npm 与已安装 Chromium 的环境运行：
+在原生桌面上准备匹配的 Node/npm 和已安装的 Chromium。Linux 使用以下命令。Windows 可按[双宿主说明](../test/dual-host/README.md)给出带引号的绝对路径，授权读取本次启动的进程树。独立的旧 profile 测试保留原验证范围。
 
 ```sh
 npm run typecheck
@@ -224,4 +260,4 @@ node test/desktop/launch.js --result-recovery-journey
 
 此入口在既有BES_TEST隔离数据根运行真实生产界面，项目／环境／录制／副本都通过正常UI建立。内部可访问实际BrowserWindow以设置1100×760和1450×935，不新增生产RPC。一次性提交前拒绝／延迟属于明确测试故障注入，都会恢复原方法，不冒称自然故障。
 
-输出记录每个阶段、布局、身份和原件／固定版hash。需可用的原生桌面与匹配Node/npm；命令上下文无法获取OS writer guard时在获授权桌面上下文运行，不绕锁。截图明确区分renderer与独立native surface，整窗捕获失败不能包装成整窗通过。相关共享浏览器兼容另用 `npm run test:dual-host -- --chromium=/absolute/path/to/chromium`；具体结果见[交接](refactor-handoffs/MANAGEMENT-ARCHIVE-UX-20260930.md)。
+输出记录每个阶段、布局、身份和原件／固定版hash。需可用的原生桌面与匹配Node/npm；命令上下文无法获取OS writer guard时在获授权桌面上下文运行，不绕锁。截图明确区分renderer与独立native surface，整窗捕获失败不能包装成整窗通过。相关共享浏览器兼容另用 `npm run test:dual-host -- --chromium=/absolute/path/to/chromium`；具体结果以[当前验证](verification.md)及[唯一进度入口](README.md)为准。10-03 前端候选的完整管理旅程曾因 Windows 外窗／内容尺寸和 175% DPI 断言未通过，旧 09-30 通过记录仅对应其历史构建。

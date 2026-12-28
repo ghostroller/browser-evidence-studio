@@ -1,6 +1,13 @@
 # 技术架构与协议
 
-状态：2026-09-30。当前产品契约为 docs/README 中的13/14，旧录放与 T1–T3 语义保留。新验证见本轮交接，历史长测不自动覆盖当前构建。
+更新于 2026-12-13。当前产品契约为 docs/README 中的13/14，旧录放与 T1–T3 语义保留。新验证见本轮交接，历史长测不自动覆盖当前构建。
+
+### 资料、原件和核验边界
+
+- 资料内容限 2 MiB。工作副本、固定版本、目录和操作回执写入前检查实际紧凑 JSON 字节，单文件限 3 MiB。旧缩进记录可在 16 MiB 内读取并复核紧凑大小，不自动改写。工作区清单由管理与资料服务共用读取。管理回执达到 512 KiB 后在下一次写入时按内容哈希归档，清单原子提交历史指针和新操作结果。
+- 新发布与缺失固定清单的回执恢复均须确认每个来源身份、同项目、`sealed` 和有效 `sealedAt`。准备时仍可提示封存活动录制。中断或状态不明的录制不能当作已封存。已提交的固定版本保留原件、哈希和既有访问边界。
+- 新采集的 HTML 及 rrweb 初始、增量事件屏蔽选择控件的选项文本、值及显示标签，来源模型将选择控件文本标为已脱敏。该规则不追溯改写旧录制，也不保证任意业务响应或截图均已脱敏。
+- 已持久化的批次即使遇到取消也计入执行摘要，取消不补写完成声明。当前脚本匹配以运行快照的 `fingerprintBefore` 为准，保留结束时指纹用于诊断。核验使用 JSON 数字原词法检查往返精度。遇到不安全整数、精度丢失或无法确认的数字时，该来源不可用于证明字段或分页完整性，字符串形式的标识仍按原文核验。
 
 工作区目录采用项目 materials/catalog.json sidecar：当前副本、目录 CAS 修订、生命周期标签和稳定版本号受现有 writer 锁保护。固定 revision/hash 与原件不改。复制和发布先持久化操作快照再写清单，重启重试恢复同 ID；manifest 已落盘后的草稿推进失败显式报告部分发布。实体按 ID 独立读取，不以加载列表充当关系数据库。
 
@@ -26,9 +33,9 @@ B1采用同一React入口及共享项目表单／MaterialWorkbench／ResultCente
 
 `MaterialArchivePanel`负责共享版本／副本目录及详情呈现；`RecordingArchive`负责原件目录侧栏信息，均明确保存／取消。目录名称备注还是现有sidecar，不写固定内容或原件。异步响应按项目编辑会话／generation限制，项目切换不继承旧catalog或发布确认。来源目录和工作副本bootstrap完成前不提供短暂可点窗口。
 
-存档使用现有SplitPane的imperative layout，保持编辑器挂载；`workspace-archive`保存存档拖动比例，`workspace`继续保存普通工作区比例。偏好白名单仅接受明确的有界布局key，未知key仍拒绝，其他原件／资料／profile schema未迁移。返回工作区或查看来源恢复普通比例，原生bounds沿现有通知链更新。图标复用已有lucide-react，不新增依赖或UI平台。
+保存点工作区、存档、实现与结果共用同一SplitPane与`workspace`比例，切页签及查看／关闭来源保持用户调整的宽度和编辑器挂载。旧`workspace-archive`、`workspace-implementation`偏好仍可读取兼容，但界面不再使用或改写它们；未知key仍拒绝，其他原件／资料／profile schema未迁移。分割条本体仅1px，透明命中区保留8px（触屏20px），悬停／焦点只改变线色；结构横线位于无外层内边距的容器，正文自行保留内边距。原生bounds沿现有通知链更新。图标复用已有lucide-react，不新增依赖或UI平台。
 
-2026-10-01前端恢复补充：同一SplitPane另以可选`workspace-implementation`保存实现与结果阅读比例，明确来源查看恢复普通比例。ResultCenter将报告读取token与在途写入归属分开，执行初始化代次隔离旧响应；人工判定输入／反馈属于当前报告。ReplayWorkspace初始读取失败可重读或退出，退出继续使迟到host失效并关闭。管理表单项目／环境回填在paint前完成，保留原有对象身份、dirty与CAS检查，避免可输入后旧effect覆盖新值。详见[本轮交接](refactor-handoffs/FRONTEND-INTEGRATION-UX-20261001.md)。
+2026-10-01前端恢复补充（布局由2026-10-03共享比例约定替代）：ResultCenter将报告读取token与在途写入归属分开，执行初始化代次隔离旧响应；人工判定输入／反馈属于当前报告。ReplayWorkspace初始读取失败可重读或退出，退出继续使迟到host失效并关闭。管理表单项目／环境回填在paint前完成，保留原有对象身份、dirty与CAS检查，避免可输入后旧effect覆盖新值。详见[本轮交接](refactor-handoffs/FRONTEND-INTEGRATION-UX-20261001.md)。
 
 ## 1. 技术决策
 
@@ -70,6 +77,24 @@ main、preload、renderer 三份 Vite 配置均启用 Vite 8 原生 `resolve.tsc
 别名只负责源码解析，不提供进程或权限隔离。renderer 不得因此直接引入 main、capture、evidence 或 runner 的宿主能力；共享契约使用 type-only 导入，运行时 shared 模块须适用于浏览器。preload 的 sandbox 边界不变。worker/preload 产物、测试子进程入口、外部业务脚本仍使用真实文件路径或 URL，不能把 `@/` 放进 `new URL()` 或原生 Node 的运行时入口。
 
 Vitest 的源码解析只作用于其测试进程。显式启动的原生 Node 子进程、桌面入口和独立示例仍按各自运行方式加载；`vitest.config.ts` 纳入独立类型检查，测试通过不能代替构建或真实 Electron 回归。迁移的实际验证范围见 [verification.md](verification.md)。
+
+### 1.3 开发与构建身份（2026-10-03）
+
+可信 renderer 的 React Fast Refresh 使用官方插件及同源外部初始化，保留 CSP、sandbox 和 contextIsolation。构建与固定 runtime 通过工作区级共享读／独占写租约保护同一 `.vite`；并行变更使用独立工作树。目标清单将源码／配置／锁文件与完整产物树关联，运行与验收分别按实际模式核对，不能用当前 HEAD 给陈旧 bundle 补造身份。双宿主发现绑定本次 launchId、launcher PID 与宿主 PID；发布验收递归检查实际打包入口依赖。入口、重建要求和限制见 [环境约定](environment.md#热更新与构建保护2026-10-03)。
+
+### 1.4 代码实现规范（2026-10-03）
+
+工作台 state 使用独立 WorkbenchState DTO，服务显式实现契约，renderer 不从 Studio 推导状态。旧 manifest／selection 扩展仍为 unknown，展示边界校验所需字段；其他历史 RPC 的 ResultOf 继续渐进迁移，不宣称全部 DTO 已独立。
+
+编辑快照使用带版本的 codec，先校验完整结构再进入 React state。缺失使用默认值，合法旧格式迁移，损坏或未知格式保留原文；隔离失败不能假装成功，自动保存不得覆盖损坏 active key。服务写入仍走草稿 CAS，快照恢复不是服务写入成功的证据，固定版和原件不变。快照与编辑指令编制为纯逻辑，IO、权限、上下文和 CAS 保留在协调层。
+
+轮询分别检查上下文和响应轮次，只拒绝早于最新完成轮次的结果；不能让持续慢响应被每次新请求饿死。错误响应同样有归属。关闭逐项尝试、汇总并保留原错；存储更新失败不阻止 close 释放 writerLock，worker／capture／store／provider 的安全顺序继续有效。
+
+资料目录逐实体隔离合法 JSON 内的结构、作者和 hash 损坏，保留原文并显示 unavailable，正常副本和固定版仍可读取。旧目录迁移遵守同一分类；权限、路径和实际读取 I/O 失败不能冒充单份资料损坏。EvidenceStore 关闭在 flush 与 writerLock 释放同时失败时保留 flush 首错并汇总释放错误。
+
+执行 npm run check 与行为测试。lint 检查所有 renderer 运行时宿主导入和 Hooks 调用，包含字面量动态导入，计算型动态导入须改为可审查的明确浏览器依赖；ResultCenter 另严格检查 Hooks 依赖。关键 JS checkJs 范围在 tsconfig.tooling.json，Promise／any／完整格式的渐进清单在 scripts/quality-files.mjs。新增或完整整理文件须登记，不能全仓机械重排或关闭规则求通过。
+
+UI 测试等待真实操作 promise、后续回读及最终 DOM／磁盘，不能以调用已发起代替完成。首 commit 事件继续在原 layoutEffect 内触发，await 外层更新；不得后台补造业务资料。非预期 React act 同步告警由窄检查失败并保留原 console，其余诊断不全局屏蔽。
 
 ## 2. 模块与进程
 

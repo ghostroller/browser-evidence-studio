@@ -1,5 +1,9 @@
 # 本机 HTTP API
 
+## 2026-12-13 历史选取的文本预览
+
+获得项目回放授权后，`webReplaySelection` 在原有身份核对与结构完整性检查后可附带 `preview`。它来自所选时刻的 SourceModel，限允许的纯文本元素，最多 120 个 UTF-16 代码单元。`status=present` 同时给出 `text` 和 `truncated`，空字符串保留。脱敏值返回 `redacted`，其余不可预览的节点返回 `missing`。旧响应没有该字段时保留历史引用。该短文本不参与证据判定，不读取表单值、定位属性或回放框架传入的文字，不增加新授权或写入入口。
+
 ## Node 本地 owner 控制（B3 开发模式）
 
 Node 入口另提供同源 `POST /owner/session` 和 `POST /owner/rpc`，不是业务 Agent `/v1` 的替代别名。前者接收当前实例与本地终端一次性票据，后者使用内存 Bearer、精确实例头和 `{instanceId, method, body}`。精确 Host／Origin／Fetch Metadata、请求体预算、方法白名单和字段检查全部适用；请求不能自报可信主体，也不能把普通工作台 token 升级为 owner。
@@ -22,6 +26,8 @@ owner 票据 60 秒、会话最多 15 分钟；撤销／到期取消受其控制
 - `project-materials`：增加真实资料编辑／发布、目录和同项目 sealed 来源读取；初始化工作副本／目录修补仍是写语义
 - `project-workbench`：显式增加同项目只读执行结果；旧 metadata／materials 会话不静默升级
 - `project-replay`：再显式增加同项目sealed历史窗口与历史节点核验；旧三种grant均不静默增加回放能力
+
+可信桌面与已授权的浏览器资料编辑器可为 `materialCollection` 单页指定至多 128 KiB，按 UTF-8 实际字节和游标读取工作副本、固定版本中的长备注。浏览器资料请求仍限 64 KiB，响应仍限 256 KiB。其他分页方法及业务 Agent 的集合预算上限仍为 28 KiB。
 
 资料方法、输入和预算见 `src/contracts/browser-materials.ts`；结果的八方法白名单见 `src/contracts/browser-results.ts`：`projectExecutions`、`execution`、`executionItems`、`datasetBatches`、`datasetRecords`、`executionReports`、`executionReport`、`executionReportItems`。结果页本身不提供执行启动、生成报告或人工判定。历史 DOM 回放由 B2 的独立授权模块提供；执行／报告生成由对应宿主的可信控制入口提供，不能由旧工作台 grant 越权调用。
 
@@ -111,6 +117,10 @@ JSON 请求体上限 64 KiB、嵌套上限 32 层，普通 JSON 响应上限 32 
 `POST /v1/jobs/:jobId/cancel` 携带 `{"authorizationId":"<该 job 的任务授权>"}`，快速返回取消请求状态。原任务可在授权撤销或过期后请求安全停止自己的 job；这不授予读取其结果或取消其他任务的权限。`cancellationRequested:true` 不是已经停止；执行器确认后才变为 `cancelled`，停止失败保留实际任务状态和 `cancellationError`。不能据任务超时推断登录或业务执行成功。
 
 checkpoint 的取消绑定该 job，包括仍在服务队列中等待的请求；不会取消另一个正在采集的 checkpoint。已开始采集的任务保留取消前完成的材料，落盘后返回 `cancelled` 及 checkpoint 引用。进入保存阶段后不再中止写入，过晚的取消请求仍可能得到 `succeeded`；写入失败仍为 `failed`，不能当作取消成功。
+
+action 的取消也绑定该 job 的独立信号。HTTP 的 `running` 可能仍在等待服务队列，此时只撤销该请求，不能停止另一条正在执行的操作；实际输入已开始时，须等待所属操作连接静默后才确认取消。真实执行或审计失败仍保留失败状态，不因同时收到取消请求而冒称取消成功。
+
+人工交接启动请求 `requestHuman` 同样按 job 取消。排队或等待操作静默期间取消，不会调用全局停止。进入人工控制后，若授权仍有效，迟到的启动取消保留已接受的 `handoffId` 回执。要结束已成立的交接，使用对应的交接操作。撤销和过期继续阻止结果读取。
 
 验收启动 job 也有独立的取消信号，覆盖服务队列等待、旧 run 封存、新 run 创建、控制权转换和 worker 准备。取消排队中的启动不会停止其他执行，也不会在队列恢复后继续启动。启动 job 成功仅表示获得验收记录；之后停止正在运行的脚本使用当前 run 的 `/stop`，而不是取消已经成功的启动 job。
 
