@@ -1,32 +1,71 @@
+import { setTimeout as wait } from 'node:timers/promises';
+
 // This function runs inside the orders document. No response bodies, IDs or page
 // text cross the browser boundary. Keep its dependencies local for Puppeteer.
-export function readRecentOrders() {
+export function readRecentOrders(expectedUid) {
+  if (location.origin === 'https://mobile.pinduoduo.com' && location.pathname === '/login.html')
+    return { state: 'login-required' };
   if (
     location.origin !== 'https://mobile.pinduoduo.com' ||
     location.pathname !== '/orders.html' ||
-    (location.search && new URLSearchParams(location.search).get('type') !== '0')
+    (location.search && new URLSearchParams(location.search).getAll('type').join(',') !== '0')
   )
     return { state: 'wrong-page' };
 
-  let store = window.rawData?.ordersStore;
-  if (!store?.initOdersList) {
+  if (
+    document.body?.innerText
+      ?.split(/\r?\n/)
+      .some((line) =>
+        /^(请先登录|登录后查看订单|登录已过期，请重新登录|登录已失效，请重新登录)$/.test(
+          line.trim(),
+        ),
+      )
+  )
+    return { state: 'login-required' };
+
+  let raw = window.rawData;
+  if (raw?.ordersStore?.isLogin === false || raw?.isLogin === false)
+    return { state: 'login-required' };
+  let store = raw?.ordersStore;
+  if (raw == null) {
     const script = Array.from(document.scripts).find((s) =>
       /^\s*window\.rawData\s*=/.test(s.textContent),
     );
     if (!script) return { state: 'unavailable' };
     try {
-      store = JSON.parse(
+      raw = JSON.parse(
         script.textContent.replace(/^\s*window\.rawData\s*=\s*/, '').replace(/;?\s*$/, ''),
-      ).ordersStore;
+      );
+      store = raw?.ordersStore;
     } catch {
       return { state: 'malformed' };
     }
   }
+  if (store?.isLogin === false || raw?.isLogin === false) return { state: 'login-required' };
+  if (expectedUid !== undefined) {
+    const uid = raw?.userInfo?.uid;
+    if (
+      !(typeof uid === 'string' || Number.isSafeInteger(uid)) ||
+      !/^[1-9][0-9]{0,31}$/.test(String(uid))
+    )
+      return { state: 'account-unknown' };
+    if (String(uid) !== expectedUid) return { state: 'account-mismatch' };
+  }
+  if (!store) return { state: 'unavailable' };
   // initOdersList is the spelling used by the site's first-page payload.
   if (store?.type !== '0' && store?.type !== 0) return { state: 'wrong-list' };
   const orders = store.initOdersList?.[0];
   if (!Array.isArray(orders)) return { state: 'malformed' };
-  if (!orders.length) return { state: 'empty-unconfirmed' };
+  if (!orders.length) {
+    const explicit =
+      store.isLogin === true &&
+      store.total === 0 &&
+      store.hasMore === false &&
+      document.body?.innerText
+        .split(/\r?\n/)
+        .some((line) => /^(暂无订单|您还没有订单|还没有订单)$/.test(line.trim()));
+    return { state: explicit ? 'empty-confirmed' : 'empty-unconfirmed' };
+  }
 
   const selected = orders.slice(0, 3);
   const ids = new Set();
@@ -96,4 +135,86 @@ export function validateSample(sample) {
           /^-?\d+\.\d\d$/.test(r.listAmountCny)) &&
       (r.status !== null || r.firstProduct !== null || r.amountSource !== null),
   );
+}
+
+export const ordersUrl = 'https://mobile.pinduoduo.com/orders.html?type=0';
+const loginUrl = 'https://mobile.pinduoduo.com/login.html';
+
+function loginPage(page) {
+  const url = new URL(page.url());
+  return url.origin === new URL(loginUrl).origin && url.pathname === '/login.html';
+}
+
+// Every retry begins a fresh observation. No partial list crosses this boundary.
+async function observe(page, signal, expectedUid, delay) {
+  signal.throwIfAborted();
+  const response = await page.goto(ordersUrl, {
+    waitUntil: 'domcontentloaded',
+    timeout: 35000,
+    signal,
+  });
+  signal.throwIfAborted();
+  if (loginPage(page) && response?.ok()) return { state: 'login-required' };
+  if (page.url() === ordersUrl && response?.status() === 401) return { state: 'login-required' };
+  if (!response?.ok()) return { state: 'orders-http-' + (response?.status() ?? 'missing') };
+  let changed = false;
+  const navigation = (frame) => {
+    if (frame === page.mainFrame()) changed = true;
+  };
+  page.on('framenavigated', navigation);
+  try {
+    const read = async () => {
+      signal.throwIfAborted();
+      if (loginPage(page)) return { state: 'login-required' };
+      if (changed) return { state: 'page-changed' };
+      if (new URL(page.url()).origin !== new URL(ordersUrl).origin) return { state: 'wrong-page' };
+      const sample = await page.evaluate(readRecentOrders, expectedUid).catch(() => null);
+      signal.throwIfAborted();
+      if (loginPage(page)) return { state: 'login-required' };
+      if (changed) return { state: 'page-changed' };
+      return sample ?? { state: 'unavailable' };
+    };
+    let sample = await read();
+    for (let i = 0; i < 10 && ['unavailable', 'empty-unconfirmed'].includes(sample.state); i++) {
+      await delay(500, undefined, { signal });
+      sample = await read();
+    }
+    if (!validateSample(sample) && sample.state !== 'empty-confirmed') return sample;
+    await delay(850, undefined, { signal });
+    const current = await read();
+    if (current.state === 'login-required') return { state: 'login-expired' };
+    if (current.state === 'account-unknown' || current.state === 'account-mismatch') return current;
+    if (
+      current.state !== sample.state ||
+      JSON.stringify(current.records) !== JSON.stringify(sample.records)
+    )
+      return { state: 'list-changed' };
+    return current;
+  } finally {
+    page.off('framenavigated', navigation);
+  }
+}
+
+export async function collectRecentOrders(
+  page,
+  { signal, expectedUid, confirmLogin, delay = wait },
+) {
+  if (expectedUid !== undefined && !/^[1-9][0-9]{0,31}$/.test(expectedUid))
+    return { state: 'invalid-expected-uid' };
+  const initial = await observe(page, signal, expectedUid, delay);
+  if (!['login-required', 'login-expired'].includes(initial.state) || !confirmLogin) return initial;
+  if (!loginPage(page)) {
+    signal.throwIfAborted();
+    const response = await page.goto(loginUrl, {
+      waitUntil: 'domcontentloaded',
+      timeout: 35000,
+      signal,
+    });
+    if (!response?.ok() || new URL(page.url()).origin !== new URL(loginUrl).origin)
+      return { state: 'login-page-unavailable' };
+  }
+  signal.throwIfAborted();
+  if (!(await confirmLogin(initial.state, signal))) return { state: 'login-not-confirmed' };
+  signal.throwIfAborted();
+  return observe(page, signal, expectedUid, delay);
 }

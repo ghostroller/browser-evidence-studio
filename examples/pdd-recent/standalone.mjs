@@ -2,17 +2,16 @@ import { randomUUID, createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile, appendFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { setTimeout as delay } from 'node:timers/promises';
+import { createInterface } from 'node:readline/promises';
 import puppeteer from 'puppeteer-core';
 import { acquireToolchainLease, verifyBuildManifest } from '../../scripts/toolchain-state.mjs';
-import { readRecentOrders, validateSample } from './orders.mjs';
+import { collectRecentOrders, ordersUrl, validateSample } from './orders.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const executablePath =
   process.env.BROWSER_EXECUTABLE_PATH ||
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-const origin = 'https://mobile.pinduoduo.com';
-const ordersUrl = origin + '/orders.html?type=0';
+const interactive = !!process.stdin.isTTY && !process.argv.includes('--unattended');
 const lease = await acquireToolchainLease(root, { mode: 'read' });
 const controller = new AbortController();
 const cancel = () => controller.abort();
@@ -25,81 +24,60 @@ let reason = 'unknown';
 let failure = false;
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
+async function confirmLogin(state, signal) {
+  console.info('PDD_STATE', state);
+  if (state === 'login-expired') console.info('读取期间登录失效，已丢弃未完成的首屏样本。');
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await rl.question(
+      '本次尚未完成。请在专用窗口核对拼多多官网并由本人登录。完成后回到终端输入 retry 再按回车，从全部订单入口重试一次。其他输入退出，请勿输入账号或验证码。\n',
+      { signal: AbortSignal.any([signal, AbortSignal.timeout(8 * 60_000)]) },
+    );
+    return answer.trim() === 'retry';
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return false;
+  } finally {
+    rl.close();
+  }
+}
+
 async function collect(page, signal) {
-  phase = 'login';
-  const response = await page.goto(origin + '/login.html', {
-    waitUntil: 'domcontentloaded',
-    timeout: 35000,
+  phase = 'orders';
+  const sample = await collectRecentOrders(page, {
+    signal,
+    expectedUid: process.env.PDD_EXPECTED_UID,
+    confirmLogin: interactive ? confirmLogin : undefined,
   });
-  if (!response?.ok()) {
-    reason = 'login-http-' + (response?.status() ?? 'missing');
-    throw Error(reason);
+  if (validateSample(sample)) return sample.records;
+  reason = sample.state === 'ready' ? 'malformed' : sample.state;
+  if (
+    ['login-required', 'login-expired', 'login-not-confirmed', 'login-page-unavailable'].includes(
+      reason,
+    )
+  ) {
+    console.error(
+      '本次未完成。请在交互式终端重新运行 pnpm run example:pdd-recent，在专用窗口由本人登录后按提示重试。',
+    );
   }
-  let attempted = false;
-  let lastState = '';
-  const deadline = Date.now() + 10 * 60_000;
-  while (Date.now() < deadline) {
-    signal.throwIfAborted();
-    if (page.isClosed()) {
-      reason = 'window-closed';
-      throw Error(reason);
-    }
-    const url = new URL(page.url());
-    let state = 'manual-navigation';
-    if (url.origin === origin) {
-      if (url.pathname === '/login.html') {
-        state = 'manual-login';
-      } else if (url.pathname === '/index.html' && !attempted) {
-        // Wait for the site's normal navigation after the user's own sign-in.
-        const ready = await page
-          .evaluate(() => document.readyState === 'complete' && !!document.querySelector('#main'))
-          .catch(() => false);
-        if (ready) {
-          attempted = true;
-          phase = 'orders';
-          const res = await page.goto(ordersUrl, { waitUntil: 'domcontentloaded', timeout: 35000 });
-          if (!res?.ok()) {
-            reason = 'orders-http-' + (res?.status() ?? 'missing');
-            throw Error(reason);
-          }
-          continue;
-        }
-      } else if (url.pathname === '/orders.html') {
-        phase = 'orders';
-        const sample = await page.evaluate(readRecentOrders).catch(() => null);
-        if (validateSample(sample)) {
-          // Re-read from the same visible page, never fetch a second list.
-          await delay(850, undefined, { signal });
-          const current = await page.evaluate(readRecentOrders);
-          if (
-            validateSample(current) &&
-            JSON.stringify(current.records) === JSON.stringify(sample.records)
-          ) {
-            signal.throwIfAborted();
-            return current.records;
-          }
-          state = 'changing';
-        } else {
-          state = [
-            'empty-unconfirmed',
-            'wrong-list',
-            'wrong-page',
-            'ambiguous',
-            'unavailable',
-            'malformed',
-          ].includes(sample?.state)
-            ? sample.state
-            : 'loading';
-        }
-      }
-    }
-    if (state !== lastState) {
-      console.info('PDD_STATE', state);
-      lastState = state;
-    }
-    await delay(1000, undefined, { signal });
-  }
-  reason = 'timeout-' + lastState;
+  if (reason === 'account-unknown' || reason === 'account-mismatch')
+    console.error('无法确认当前账号与指定 UID 一致，已停止。请由本人核对登录账号和 UID。');
+  if (reason === 'invalid-expected-uid')
+    console.error('PDD_EXPECTED_UID 必须是 1 至 32 位不以 0 开头的数字。');
+  if (
+    [
+      'empty-unconfirmed',
+      'wrong-page',
+      'wrong-list',
+      'unavailable',
+      'malformed',
+      'page-changed',
+      'list-changed',
+      'ambiguous',
+    ].includes(reason)
+  )
+    console.error('无法确认全部订单首屏，未按空订单处理。请核对页面状态或站点结构。');
+  if (reason === 'empty-confirmed') console.info('全部订单页明确显示暂无订单，未导出订单。');
   throw Error(reason);
 }
 
@@ -112,9 +90,10 @@ try {
   output = await mkdtemp(path.join(base, 'pdd-recent-'));
   console.info('PDD_OUTPUT', output);
   phase = 'launch';
+  controller.signal.throwIfAborted();
   browser = await puppeteer.launch({
     executablePath,
-    headless: false,
+    headless: !interactive,
     defaultViewport: null,
     pipe: true,
     handleSIGINT: false,
@@ -122,7 +101,7 @@ try {
   });
   context = await browser.createBrowserContext();
   const page = await context.newPage();
-  await page.bringToFront();
+  if (interactive) await page.bringToFront();
   page.once('close', cancel);
   const steps = createStepRunner({
     executionId,

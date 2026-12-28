@@ -1,5 +1,9 @@
 # 验证记录
 
+## 2026-12-28 · 拼多多首屏登录边界
+
+基线 c6a4b21。先用合成页面复现登录页被归为普通错误页、指定账号缺失仍返回订单，两项失败，原三项通过。最终设置 BROWSER_EXECUTABLE_PATH 后执行 pnpm exec node --test examples/pdd-recent/orders.test.mjs，9 项通过，无跳过。无头 Chrome 只用临时上下文和本地拦截响应，验证订单入口跳转、模拟本人确认、同一页面重试及导出字段。另测失效、取消、无人值守、重复登录、账号、空态与变化列表。沙箱首次无法启动 Chrome，本机无头复验通过。node --check examples/pdd-recent/standalone.mjs 和 pnpm run check 通过。未运行对真实站点的启动命令，未实测终端本人输入、实际登录、真实字段适配和持久化回执，未启动可见桌面或重新构建。
+
 ## 2026-12-28 · 连续示范与单脚本开发试跑
 
 本地候选基于 5ee0f1d 加本节同批源文件。先用 materials.test.ts 复现三个原始阻塞，3 失败、11 通过。最终 materials、studio-shutdown、tutorial、workbench-materials、node-execution-policy、validation、evidence、runner-incremental 共 8 个文件 94 项通过，pnpm run check 通过。120 个样例的字段通过分段读取还原，含单取第 120 个样例。未做经 HTTP 的超大字段端到端测试。
