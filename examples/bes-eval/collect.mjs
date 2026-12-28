@@ -190,7 +190,9 @@ function inspect(mode, n, id) {
     if (matches.length !== 1) return {};
     const links = els('detailLink', matches[0]).filter((e) => compact(e) === '订单详情');
     if (links.length !== 1) return {};
-    const link = links[0];
+    const labels = all('span', links[0]).filter((el) => compact(el) === '订单详情');
+    if (labels.length !== 1) return {};
+    const link = labels[0];
     const mobile = els('tooltipContent').some((t) => compact(t).includes('请在手机APP端查看详情'));
     if (mode === 'hover') {
       link.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -198,6 +200,11 @@ function inspect(mode, n, id) {
       return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, mobile };
     }
     if (mode === 'tooltip') return { mobile };
+    if (!mobile && document.elementFromPoint) {
+      const box = link.getBoundingClientRect();
+      if (document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) !== link)
+        return {};
+    }
     if (!mobile) return choose(link);
   }
   return {};

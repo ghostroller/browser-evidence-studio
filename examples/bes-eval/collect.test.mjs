@@ -81,7 +81,7 @@ function fixture(ids, blocked = false, extra = '') {
           '</div><div class="orderCard-x"><div class="orderMetas-x">' +
           (i === 2 ? '子单号：' : '订单号：') +
           ids[i] +
-          '</div><div class="detailLink-x">订单详情</div>' +
+          '</div><div class="detailLink-x"><span>订单详情</span><span class="arrowIcon-x"></span></div>' +
           '</div><button type="button" class="nextBtn-x" ' +
           (last ? 'disabled' : '') +
           '>下一页</button>',
@@ -105,7 +105,7 @@ function fixture(ids, blocked = false, extra = '') {
         doc.querySelector('.selectContainer-x').append(menu);
       };
       doc.querySelector('button').onclick = () => this.orders(i + 1, true);
-      doc.querySelector('.detailLink-x').onclick = () => {
+      doc.querySelector('.detailLink-x span').onclick = () => {
         trace.push('detail' + i);
         const p = new Page();
         p.href = 'https://details.jd.com/normal/item.action';
