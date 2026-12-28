@@ -1,3 +1,7 @@
+## 2026-12-28 · 可选讲解
+
+启动 Electron 前，可将 BES_FFMPEG、BES_WHISPER_CLI、BES_WHISPER_MODEL 分别设置为受信本机 FFmpeg、whisper.cpp 的 whisper-cli 和本地多语言模型的绝对路径。使用本机文件，应用不自动安装或上传。录制格式 WebM Opus，约 60 MiB 自动停止，提交上限 64 MiB。先将原音独立写入数据根的 narration/<录制 ID>/<时间戳-随机标识>/original.webm，随后在同目录生成 16 kHz 单声道 speech.wav、speech.json。停止讲解后请等保存完成再退出，录音期间存于内存。未配置或转写失败时保留已写入的原音，预览会列出暂不可读的片段数量。未提供自动重试。讲解按本机时间和转写片段毫秒偏移关联前后两秒内的操作，不表示已确认因果关系。
+
 # 环境与依赖
 
 开发与验收基线为 Windows x64、Node 24 LTS 和 pnpm。客户端源码、依赖、精确锁文件和构建入口已经落地；实际通过的场景与尚未完成的验收以 [验证记录](verification.md) 为准。

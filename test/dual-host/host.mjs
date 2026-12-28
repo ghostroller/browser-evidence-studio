@@ -62,7 +62,10 @@ export async function startHost({host,root,chromium,buildManifestSha256},report)
       c.ui.on('response',async response=>{if(new URL(response.url()).pathname!=='/owner/rpc')return;try{const request=JSON.parse(response.request().postData()),call={method:request.method,status:response.status()};report.ownerCalls.push(call);if(!response.ok()){call.error=await response.json();c.lastOwnerFailure=call}if(request.method==='state'&&response.ok()){const state=await response.json();assert.equal(state.instanceId,c.launch.instanceId);c.ownerState=state}}catch(error){report.observerErrors??=[];report.observerErrors.push(String(error))}});
       await c.ui.goto(c.launch.ownerUrl);let ticket=await c.launcher.readTicket();await fill(c.ui,'启动器一次性票据',ticket);ticket='';c.launcher.clearTicket();await click(c.ui,'连接 Node 实例');await observedState(c);await hasText(c.ui,'开发／测试模式 · 人工输入不会被拦截');
     }
-    if(host==='electron')await click(c.ui,'连接信息');
+    if(host==='electron'){
+      await click(c.ui,'连接信息');await disclose(c.ui,'如何注册 BES Skill');
+      await hasText(c.ui,path.join(repo,'skills','browser-evidence-studio'));
+    }
     const capability=await c.ui.$('[aria-label="宿主能力"]');assert(capability);report.hostCapabilityText=await capability.evaluate(e=>e.innerText);assert(report.hostCapabilityText.includes(host==='node'?'人工输入不被拦截':'Electron 原生工作台'));await capability.screenshot({path:root+'/host-capabilities.png'});if(host==='electron')await c.ui.keyboard.press('Escape');
     return c;
   }catch(error){await closeHost(c);throw error}
@@ -101,8 +104,27 @@ export async function recordFixture(c,fixture){
   await click(c.live,'更新金额到 14.00');await c.live.waitForFunction(()=>document.querySelector('#amount').textContent==='14.00');await delay(250);
   await click(c.live,'加载已知缺失资源');await c.live.waitForSelector('#known-missing');await delay(300);
   await click(ui,c.host==='node'?'停止录制并封存':'结束并封存');if(c.host==='node')await observedState(c,s=>!s.active&&s.session);
+  else await ui.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='开始录制'&&!button.disabled));
   const runs=await fs.readdir(c.launch.dataRoot+'/runs');assert.equal(runs.length,1);c.recordingId=runs[0];c.runRoot=c.launch.dataRoot+'/runs/'+c.recordingId;
   const manifest=await until(()=>readJson(c.runRoot+'/manifest.json'),m=>m.status==='sealed','sealed original');assert.equal(manifest.projectId,c.projectId);assert.equal(manifest.profileId,c.profileId);assert.equal(!!manifest.versions.electron,c.host==='electron');
+  if(c.host==='electron'){
+    await click(ui,'导出示范教程');await click(ui,'预览教程');
+    await hasText(ui,'下载已预览的教程 JSON');
+    const folder=path.join(c.root,'tutorial-download');await fs.mkdir(folder);
+    const devtools=await ui.createCDPSession();
+    try{
+      await devtools.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:folder});
+      await click(ui,'下载已预览的教程 JSON');
+      const tutorial=await until(()=>readJson(path.join(folder,'tutorial-'+c.recordingId+'.json')).catch(()=>null),v=>!!v,'downloaded tutorial');
+      assert.equal(tutorial.runId,c.recordingId);assert.equal(tutorial.schema,'bes-tutorial/1');
+      assert(tutorial.steps.some(step=>step.kind==='点击'&&step.label.includes('13.00')));
+      assert(tutorial.steps.some(step=>step.kind==='请求'));
+      assert.equal(tutorial.transcriptIncluded,true);
+      report.tutorial={steps:tutorial.steps.length};
+    }finally{await devtools.send('Browser.setDownloadBehavior',{behavior:'default'});await devtools.detach();}
+    await ui.click('[aria-label="返回工作台"]');
+    await ui.waitForSelector('[aria-label="返回工作台"]',{hidden:true});
+  }
   c.source=await recordingFacts(c.runRoot);assert(c.source.metadata?.metadataComplete);report.source={recordingId:c.recordingId,projectId:c.projectId,baseline:c.source.baseline,thirteen:c.source.thirteen,fourteen:c.source.fourteen,missing:c.source.missing,nodeId:c.source.sourceNodeId,frameId:c.source.metadata.frameId,mirrorScopeId:c.source.metadata.mirrorScopeId,manifest};
   report.sourceHashes=await originalHashes(c.runRoot);await c.live.screenshot({path:c.root+'/actual-source.png'});await fixture.close();c.fixture=undefined;report.sourceServerClosedAt=new Date().toISOString();report.sourceRequests=fixture.requests;
   if(c.host==='electron')await click(ui,'浏览器配对');

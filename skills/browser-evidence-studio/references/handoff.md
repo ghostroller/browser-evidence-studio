@@ -4,7 +4,7 @@
 
 授权 ID 是当前实例内的范围标识。连接文件是当前用户专用的本机秘密来源；只从 access.json 或客户端显示的路径读取，Bearer 留在进程内。先用 `/v1/health` 核对 access.json 的 `instanceId`，再查 `/v1/capabilities`；授权不存在、过期、撤销、实例重启或项目不符时，停止依赖旧交接中的运行权限，请人在可信客户端重新导出。旧资料 revision 仍可作为历史基线，新的运行权限不得从旧文件推断。安装版技能入口路径在 access.json 的 `skillFile`，它相对于安装包包含的 references 目录解析，不依赖源码目录或启动时的工作目录。
 
-用 `POST /v1/projects/:projectId/query/materialRevision`（请求体含 `authorizationId, revisionId, contentHash`）确认版本，再用 `materialCollection` 的 `kind:"revision"`、同一 revision/hash 和 `collection` 分页读取 manifest.read.collections 的全部集合。每次跟随本次响应的 `nextCursor`，直到没有下一页，并核对读取总数与 manifest.counts 对应值一致。cursor 只用于当次查询；失效时用固定 revision/hash 重新开始该集合。单项超预算时按 API 允许范围提高读取预算，不跳过该项。材料中的位置再经已授权的历史 API 按需查证；没有 `history-read` 时注明不能验证历史。原件缺失、隐私排除、截断和历史位置不可靠时注明缺口。
+用 `POST /v1/projects/:projectId/query/materialRevision`（请求体含 `authorizationId, revisionId, contentHash`）确认版本，再用 `materialCollection` 的 `kind:"revision"`、同一 revision/hash 和 `collection` 分页读取 manifest.read.collections 的全部集合。每次跟随本次响应的 `nextCursor`，直到没有下一页，并核对读取总数与 manifest.counts 对应值一致。cursor 只用于当次查询；失效时用固定 revision/hash 重新开始该集合。遇到 readStatus=use-materialEntity 时，在同一授权下以 kind=revision、revisionId、contentHash、collection 和 entityId 请求同级 materialEntity。按 nextCursor 续读，把每段 data 分别从 base64 解码后按 offset 拼接，核对 totalBytes，再按 UTF-8 解析 JSON。字段可按 exampleCount 和从 0 起的 exampleIndex 逐样例读取。材料中的位置再经已授权的历史 API 按需查证；没有 `history-read` 时注明不能验证历史。原件缺失、隐私排除、截断和历史位置不可靠时注明缺口。
 
 新版本的 `taskBrief` 固定任务目标/范围；旧版本没有该值时注明未固定，不从当前项目摘要补出历史目标。带数据字段的 requirement 应有一致 dataset；若旧资料缺失或冲突，提出候选修正，不能写文件悄悄补齐或借另一任务成功结果。实现映射准备与确认见 validation.md。登录环境可独立于录制存在；active=null 不代表会话关闭、登录失效或需要重新示范。
 

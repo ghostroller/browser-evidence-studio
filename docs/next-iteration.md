@@ -4,7 +4,7 @@
 
 | 状态 | 事项 |
 | --- | --- |
-| 已确认，待实现 | 01 · 在应用内提供 BES Skill 注册指引弹窗 |
+| 已实现 Electron 连接信息指引，安装版待测 | 01 · 在应用内提供 BES Skill 注册指引弹窗 |
 | 已确认，待实现 | 02 · BES 初期完全移除脱敏 |
 | 已确认，待实现（低优先级，后置） | 03 · 登录环境与账号授权管理工作台 |
 | 待评估 | 在现有本机 HTTP API 上增加 MCP 工具适配 |
@@ -35,7 +35,7 @@
 2. **找到源目录。** 显示当前安装对应的完整目录路径，支持复制。开发版取 `<appPath>/skills/browser-evidence-studio/`，安装版取 `<resourcesPath>/browser-evidence-studio/`。提示用户保留整个目录，包括 `SKILL.md` 和 `references/`。来源见[交接路径](../src/main/services/project-dispatch.ts#L46)和[随包资源](../forge.config.ts#L32)。
 3. **选择注册位置。** 根据 Harness 给出项目级和用户级路径、复制步骤和生效方式。说明项目级路径属于 Agent 实际打开的业务项目。遇到已有同名目录时提示先核对，避免覆盖自定义内容。
 4. **确认已加载。** 引导用户在 Harness 中找到该 Skill，并验证能读到 `references/handoff.md`。若缺文件、目录多嵌套一层或未被识别，给出检查方法。复制路径后只提示“路径已复制”。
-5. **接续具体任务。** 注册让 Agent 找到工作说明。要访问任务，仍需在 BES 中固定资料版本，签发至少含 `materials-read` 和 `handoff-export` 的授权，再点“准备交给 Agent”。历史证据、页面操作和执行分别按需授权。注册步骤不涉及令牌、Cookie 或临时交接文件。详见[任务交接说明](../skills/browser-evidence-studio/references/handoff.md)。
+5. **接续具体任务。** 注册让 Agent 找到工作说明。离线教程可直接提供已审阅的 JSON。要在线访问固定任务，仍需在 BES 中固定资料版本，签发至少含 `materials-read` 和 `handoff-export` 的授权，再点“准备交给 Agent”。历史证据、页面操作和执行分别按需授权。注册步骤不涉及令牌、Cookie 或临时交接文件。详见[任务交接说明](../skills/browser-evidence-studio/references/handoff.md)。
 
 #### 弹窗内容示例，待实机验证
 

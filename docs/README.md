@@ -14,6 +14,8 @@
 
 ## 当前进度
 
+[连续示范、可选讲解与教程导出](refactor/14-interaction-spec-and-acceptance.md) · [离线转写配置](environment.md)
+
 [开发资料分层与订单复验](progress.md) · [ORDER-001 方法和限制](../examples/bes-eval/README.md)
 
 ## 已完成 · 2026-12-28 pnpm 迁移

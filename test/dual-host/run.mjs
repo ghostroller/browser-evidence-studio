@@ -5,7 +5,7 @@ import {repo,sourceBuildManifest,verifyAcceptanceBuilds} from './source-manifest
 import {createFixture} from './fixture.mjs';
 import {startHost,recordFixture,closeHost,originalHashes} from './host.mjs';
 import {authorMaterial,nativeReadback,hash} from './material.mjs';
-import {executeVariants} from './execution.mjs';
+import {executeVariants,developmentTrial} from './execution.mjs';
 import {compareHosts,semanticProjection} from './compare.mjs';
 
 const options={host:'both',chromium:process.env.BES_TEST_CHROMIUM,output:path.join(repo,'output','dual-host-'+Date.now())};
@@ -29,10 +29,22 @@ try{
     fixture=await createFixture({port:fixturePort??0});fixturePort=new URL(fixture.url).port;fixturePort=Number(fixturePort);
     context=await startHost({host,root,chromium:options.chromium,buildManifestSha256:report.builds[host].manifestSha256},result);await recordFixture(context,fixture);fixture=undefined;await mark('normal-ui-sealed-real-source-and-source-server-offline');
     await authorMaterial(context,mark);await nativeReadback(context,mark);await executeVariants(context,mark);
+    fixture=await createFixture({port:fixturePort,amountCents:2799});
+    await developmentTrial(context,fixture,options.chromium,mark);
+    await fixture.close();fixture=undefined;
     assert.deepEqual(await originalHashes(context.runRoot),result.sourceHashes);assert.equal(hash(await fs.readFile(context.fixedFile)),result.fixed.fileHash);result.immutableSourceAndFixedUnchanged=true;assert.deepEqual(result.pageErrors,[]);assert.deepEqual(result.unexpectedWebRequests,[]);
     result.semanticProjection=semanticProjection(result);await closeHost(context);context=undefined;assert(!result.cleanup.result.timeout,'Owned launcher drained');assert.equal(result.cleanup.result.code,0);assert.equal(result.cleanup.providerAlive,false);
     const closed=JSON.parse(await fs.readFile(path.join(root,'launch.json'),'utf8'));
     assert.equal(closed.launchId,result.identity.launchId);assert.equal(closed.launcherProcessId,result.launcherPid);assert.equal(closed.status,'closed');
+    if(host==='electron'){
+      const raw=await fs.readFile(path.join(root,'tutorial-download','tutorial-'+result.source.recordingId+'.json'),'utf8');
+      const tutorial=JSON.parse(raw);
+      assert(!raw.includes('synthetic-password-canary')&&!raw.includes('synthetic-token-canary')&&!raw.includes('original.webm'));
+      const order=tutorial.responses.find(response=>response.route==='/api/orders');
+      assert(order?.fields.some(f=>f.path==='$.items[0].amountCents'&&f.value===1400),'Order sample is readable offline');
+      assert(order.id&&order.eventId&&order.sha256&&order.queryKeys.includes('page'));
+      await mark('offline-order-sample-after-host-shutdown');
+    }
     result.cleanup.launchStatus=closed.status;result.passed=true;result.finishedAt=new Date().toISOString();await save();
   }
   if(options.host==='both')report.comparison=compareHosts(report.hosts[0],report.hosts[1]);

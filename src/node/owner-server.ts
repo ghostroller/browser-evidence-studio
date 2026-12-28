@@ -11,7 +11,7 @@ import type { NodeOwnerMethod, NodeOwnerState } from '@/contracts/node-owner';
 import type { ChromiumStudio } from './chromium-studio';
 import { NODE_HOST_CAPABILITIES } from '@/contracts/host-capabilities';
 
-const methods=new Set<NodeOwnerMethod>(['state','createProject','registerWorkflow','createProfile','openEnvironment','startRun','browserCommand','checkpoint','seal','closeSession','saveProfile','endInterruptedSession','startValidation','stopRunner','executionDatasets','assessExecution','pairWorkbench','revokeWorkbench','revokeOwner','shutdown']);
+const methods=new Set<NodeOwnerMethod>(['state','createProject','registerWorkflow','createProfile','openEnvironment','startRun','browserCommand','checkpoint','seal','closeSession','saveProfile','endInterruptedSession','startValidation','stopRunner','developmentOutput','executionDatasets','assessExecution','pairWorkbench','revokeWorkbench','revokeOwner','shutdown']);
 const common=['projectId','profileId','sessionId','leaseEpoch'],pageKeys=[...common,'pageId','targetId','generation'];
 const messages:Record<string,string>={unauthorized:'Local owner session expired or was revoked. Enter a new console ticket.',forbidden:'Owner identity or origin is not authorized.',invalid_request:'Owner request fields are invalid.',conflict:'The browser identity or operation changed. Refresh and retry.',busy:'Another operation is in progress.',unavailable:'Node service is unavailable.',internal_error:'The operation failed; inspect local diagnostics.'};
 export function ownerState(studio:ChromiumStudio):NodeOwnerState {
@@ -91,6 +91,7 @@ export class NodeOwnerServer {
         }
         if (!['current-page-test','from-start-validation'].includes(b.executionMode))throw new WorkbenchError('invalid_request');if(b.startUrl!==undefined)textField(b.startUrl,2048,true);break;
       case 'stopRunner':keys(['sessionId']);identifier(b.sessionId);break;
+      case 'developmentOutput':keys(['projectId','validationId']);project();identifier(b.validationId);break;
       case 'executionDatasets':keys(['projectId','executionId']);project();identifier(b.executionId);break;
       case 'assessExecution':keys(['projectId','executionId','datasetIdentities']);project();identifier(b.executionId);if(!Array.isArray(b.datasetIdentities)||b.datasetIdentities.length>64)throw new WorkbenchError('invalid_request');for(const identity of b.datasetIdentities){const item=record(identity);exactKeys(item,['executionId','attemptId','datasetId']);identifier(item.executionId);identifier(item.attemptId);identifier(item.datasetId);if(item.executionId!==b.executionId)throw new WorkbenchError('forbidden');}break;
       case 'pairWorkbench':keys(['projectId']);project();break;
@@ -121,6 +122,12 @@ export class NodeOwnerServer {
         case 'seal':this.assertIdentity(b);return studio.seal();
         case 'closeSession':this.assertIdentity(b);return studio.closeSession();
         case 'saveProfile':this.assertIdentity(b);return studio.saveProfile();
+        case 'developmentOutput':{
+          const record=await studio.validation(b.validationId);
+          ensure(record.projectId===b.projectId&&record.result&&!record.result.executionBinding,'Unknown development result',404);
+          const json=JSON.stringify(record.result.output,null,2)??'无返回值';
+          return {json:json.slice(0,12000),truncated:json.length>12000};
+        }
         case 'executionDatasets':return studio.executions.items(b.projectId,b.executionId,'datasets',{limit:64,maxBytes:32768});
         case 'assessExecution':return studio.executions.assess(b.projectId,b.executionId,b.datasetIdentities);
         case 'pairWorkbench':return this.options.pairing.begin({projectId:b.projectId,grant:'project-replay'},assertOwner);

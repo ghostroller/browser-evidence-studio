@@ -1,3 +1,5 @@
+import { tutorialResponse } from './tutorial-response';
+import { narration } from './narration';
 import { readFile, stat } from 'node:fs/promises';
 import type { Studio } from './studio';
 import { ensure } from '@/shared/errors';
@@ -9,6 +11,14 @@ const READ=new Set(['state','projects','project','profiles','workflows','runs','
 function originAllowed(grant:{origins:string[]},url:string){try{return grant.origins.includes(new URL(url).origin);}catch{return false;}}
 export function makeDispatch(studio:Studio){
   return async function dispatch(method:string,body:any={},source:'api'|'ui'='ui',context:{signal?:AbortSignal}={}):Promise<any>{
+    if (method === 'tutorialResponse') {
+      ensure(source === 'ui' && studio.runs.some(run => run.id === body.runId && run.kind === 'demonstrate' && ['sealed','interrupted'].includes(run.status)), 'Stopped demonstration required', 403);
+      return tutorialResponse(studio.reader(body.runId),body.runId,body.id);
+    }
+    if (method === 'narration') {
+      ensure(source === 'ui', 'Trusted desktop only', 403);
+      return narration(studio.root,body.runId,body.clip);
+    }
     if(method==='action')context={...context,signal:context.signal?AbortSignal.any([context.signal,AbortSignal.timeout(15_000)]):AbortSignal.timeout(15_000)};
     if(source==='api'&&['control','startRun','seal','pauseOperations','pauseCapture','saveProfile','replyHuman','releaseHuman','review','authorizeValidationStart','revokeValidationStart','inspect','navigate','navigateHistory','closePage','closeSession','syntheticSite','replay','createProject','updateProject','createProfile','registerWorkflow','validationStartGrant'].includes(method))ensure(false,method==='validationStartGrant'?'Use a current task authorization; one-time startup grants are retired from the HTTP API':'This operation requires the trusted client UI',403);
     if(source==='api'&&method==='startValidation'&&body.startGrantId!==undefined)ensure(false,'One-time startGrantId is retired; request a current task authorization with execute capability in the trusted client',403);

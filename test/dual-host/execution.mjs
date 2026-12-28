@@ -1,3 +1,5 @@
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {click,fill,select,element,hit,hasText,until} from './ui.mjs';
@@ -95,4 +97,47 @@ export async function executeVariants(c,mark){
     if(result.variant==='wrong')await web.screenshot({path:c.root+'/paired-record-preview.png',fullPage:true});
   }
   await mark('paired-readonly-three-verdict-and-record-previews');
+}
+
+export async function developmentTrial(c,site,chromium,mark){
+ const {ui}=c,node=c.host==='node',dir=c.root+'/single-script';
+ await fs.mkdir(dir);
+ const source=`export async function collect(page,input){
+  await page.goto(input.baseUrl+'/api/orders?page=1');
+  const value=JSON.parse(await page.evaluate(()=>document.body.innerText));
+  return {collectedCents:value.items[0].amountCents};
+ }
+ if(import.meta.main){
+  const {default:puppeteer}=await import('puppeteer-core');
+  const browser=await puppeteer.launch({executablePath:process.argv[2],headless:true});
+  try{console.log(JSON.stringify(await collect(await browser.newPage(),{baseUrl:process.argv[3]})))}
+  finally{await browser.close()}
+ }`;
+ await fs.writeFile(dir+'/collect.mjs',source);
+ const {stdout}=await promisify(execFile)(process.execPath,[dir+'/collect.mjs',chromium,site.url],{windowsHide:true});
+ assert.equal(JSON.parse(stdout).collectedCents,2799);
+ await fs.writeFile(dir+'/result.json',stdout);
+ if(!node){
+   await click(ui,'返回工作台');
+   await click(ui,'实现与结果');
+   await select(ui,'固定任务资料版本','');
+ }else{
+   await fill(ui,'固定版本 ID','');await fill(ui,'固定版本内容 Hash','');
+ }
+ await fill(ui,node?'工作流目录':'脚本目录',dir);
+ await click(ui,node?'登记工作流目录':'登记脚本目录');
+ await select(ui,node?'执行模式':'运行方式','from-start-validation');
+ await fill(ui,node?'执行输入 JSON':'输入 JSON',JSON.stringify({baseUrl:site.url}));
+ await click(ui,node?'开发试跑':'运行脚本');
+ if(node)await click(ui,'查看开发结果');
+ else{
+   await ui.waitForFunction(()=>document.body.innerText.includes('/api/orders?page=1')&&document.querySelector('.validation-result')?.innerText.includes('执行完成')&&!document.querySelector('.statusbar').innerText.includes('正在处理'));
+   await click(ui,'查看需求、数据与验收');
+ }
+ await hasText(ui,'collectedCents');await hasText(ui,'2799');
+ const shown=await ui.$$eval('pre',elements=>elements.find(e=>e.innerText.includes('collectedCents'))?.innerText);
+ const managed=JSON.parse(shown).collectedCents;
+ assert.equal(managed,JSON.parse(stdout).collectedCents);
+ c.report.development={sha256:hash(source),fromStart:true,standalone:JSON.parse(stdout).collectedCents,managed};
+ await mark('same-single-script-fresh-site-development-trial');
 }

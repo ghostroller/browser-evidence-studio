@@ -67,7 +67,12 @@ export async function dispatchProject(studio: Studio, method: string, body: any,
       case 'executionReportItems': return studio.executions.reportItems(body.projectId,body.executionId,body.reportId,body.collection,budget);
       case 'reviewExecution': ensure(source==='ui','Human reviews must originate in the trusted client',403);return studio.executions.review(body.projectId,body.executionId,body.reportId,body);
       case 'taskChanges': return { instanceId: studio.instanceId, ...studio.tasks.changes(body.projectId, body.afterSequence ?? 0, budget.limit) };
-      case 'materialEntity': ensure(body.kind === 'draft' || body.kind === 'revision', 'Choose draft or revision'); if(body.kind === 'revision') ensure(typeof body.contentHash === 'string', 'Fixed revision contentHash is required'); return service.entity(body.projectId, { kind: body.kind, id: body.kind === 'draft' ? body.draftId : body.revisionId, expectedHash: body.contentHash }, body.collection, body.entityId);
+      case 'materialEntity':
+        if(source==='api'){
+          ensure(body.kind==='revision' && typeof body.contentHash==='string','Fixed revision required');
+          return service.entityChunk(body.projectId,body.revisionId,body.contentHash,body.collection,body.entityId,budget,body.exampleIndex);
+        }
+        ensure(body.kind === 'draft' || body.kind === 'revision', 'Choose draft or revision'); if(body.kind === 'revision') ensure(typeof body.contentHash === 'string', 'Fixed revision contentHash is required'); return service.entity(body.projectId, { kind: body.kind, id: body.kind === 'draft' ? body.draftId : body.revisionId, expectedHash: body.contentHash }, body.collection, body.entityId);
       case 'materialDraftDiff':return service.draftDiff(body.projectId,body.draftId,budget);
       case 'materialDrafts': return service.listDrafts(body.projectId, budget);
       case 'materialRevisions': return service.listRevisions(body.projectId, budget);
@@ -77,7 +82,7 @@ export async function dispatchProject(studio: Studio, method: string, body: any,
         ensure(MATERIAL_COLLECTIONS.includes(body.collection), 'Unknown material collection');
         ensure(body.kind === 'draft' || body.kind === 'revision', 'Choose draft or revision');
         if (body.kind === 'revision') ensure(typeof body.contentHash === 'string', 'Fixed revision contentHash is required');
-        return service.pageCollection(body.projectId, { kind: body.kind, id: body.kind === 'draft' ? body.draftId : body.revisionId, expectedHash: body.contentHash }, body.collection, budget);
+        return service.pageCollection(body.projectId, { kind: body.kind, id: body.kind === 'draft' ? body.draftId : body.revisionId, expectedHash: body.contentHash }, body.collection, budget,source==='api'&&body.kind==='revision');
       }
       case 'createMaterialDraft': return materialSummary(await service.createDraft(body.projectId, source === 'api' ? 'agent' : 'human', body.baseRevisionId,body.operationId));
       case 'editMaterialDraft': {

@@ -1,5 +1,9 @@
 // Incremental formatting adoption: complete files, never edited line fragments.
 export const formattedFiles = [
+  'src/main/services/narration.ts',
+  'src/main/services/tutorial-response.ts',
+  'src/renderer/components/tutorial.tsx',
+  'test/unit/tutorial.test.ts',
   'examples/bes-eval/candidate.mts',
   'examples/bes-eval/oracle.mts',
   'examples/bes-eval/oracle.test.mts',

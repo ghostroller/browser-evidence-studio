@@ -26,6 +26,7 @@ export interface WorkbenchRunSummary {
   [key: string]: unknown;
 }
 export interface WorkbenchConnection {
+  skillDirectory?: string;
   address: string;
   file: string;
 }

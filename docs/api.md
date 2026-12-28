@@ -1,3 +1,9 @@
+# 本机 HTTP API
+
+## 2026-12-28 · 固定资料按需读取
+
+已授权的 materials-read 客户端读取固定版本 materialCollection 时，单项超出请求预算会收到 id 和 readStatus=use-materialEntity，字段另有 exampleCount。继续按 nextCursor 读其余条目。POST /v1/projects/{projectId}/query/materialEntity 使用相同授权和 kind=revision、revisionId、contentHash、collection、entityId，支持 requirements、fields、checkpoints 和 annotations。字段可另传从零开始的 exampleIndex 单独取一条样例。每次 maxBytes 范围 1024 至 28672。按 offset 顺序分别解码 data 的 base64 字节，跟随 nextCursor 作为下次 cursor，在累计达到 totalBytes 后按 UTF-8 解析一次 JSON。游标绑定版本、集合、实体和样例，授权仍须有效。在线读取不需要传入音频。
+
 ## 开发试跑与停止
 
 受信项目目录没有 workflow.json 时，使用唯一 collect.mjs 或 collect.js 的 collect(page,input)，也接受订单评测约定 run.mjs 的 run({page,input})。仅复制单个文件，依赖和结果不进入快照，独立启动使用 import.meta.main 分支动态导入 Puppeteer。原清单优先。所有者可同时省略版本及哈希，在线 Agent 权限不变。开发返回值不证明来源。停止时附件缺失或校验不符会记录 gap 并返回 interrupted，调用方检查 status。其他写入、停止失败仍然阻断。
@@ -6,7 +12,6 @@
 
 固定资料正文沿用原哈希。发布和读取摘要可含 sourceIssues，按 recording、checkpoint、annotation、field、example 和标识定位未核实来源，unavailable 表示读取异常。此元数据仅供提示，不作为来源证明。新绑定、具体历史读取仍查权限和来源。浏览器按项目读取已有资料正文，原件查询仍要求同项目已封存。目录跳过无法确认归属或损坏的录制，列表仅代表可用项。封存中或正在录制不能发布。原有严格发布回执恢复仍需原条件。
 
-# 本机 HTTP API
 
 ## 2026-12-13 历史选取的文本预览
 

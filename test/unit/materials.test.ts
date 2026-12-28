@@ -80,6 +80,27 @@ describe('project materials', () => {
     expect(await fingerprintWorkflow(root)).not.toEqual(before);
   });
 
+  it('reads large fields and their examples without increasing the HTTP budget', async () => {
+    const draft = await service.createDraft(PROJECT, 'human');
+    const source = fixture();
+    source.fields[0].examples = Array.from({length: 120}, (_,i)=>({id:'ex-'+i,checkpointId:'first',bindingStatus:'bound',target:target(position('recording-one'))}));
+    await service.updateDraft(PROJECT,draft.draftId,0,source,'human');
+    const rev=await service.publish(PROJECT,draft.draftId,1,'human');
+    const page=await service.pageCollection(PROJECT,{kind:'revision',id:rev.revisionId,expectedHash:rev.contentHash},'fields',{maxBytes:28672,limit:1},true);
+    expect(page.items[0]).toMatchObject({readStatus:'use-materialEntity',exampleCount:120});
+    const buffers:Buffer[]=[];
+    let cursor:string|undefined;
+    do {
+      const part=await service.entityChunk(PROJECT,rev.revisionId,rev.contentHash,'fields','amount',{maxBytes:8192,limit:1,cursor});
+      expect(Buffer.byteLength(JSON.stringify(part))).toBeLessThanOrEqual(8192);
+      buffers.push(Buffer.from(part.data,'base64'));
+      cursor=part.nextCursor;
+    } while(cursor);
+    expect(JSON.parse(Buffer.concat(buffers).toString())).toEqual(source.fields[0]);
+    const example=await service.entityChunk(PROJECT,rev.revisionId,rev.contentHash,'fields','amount',{maxBytes:2048,limit:1},119);
+    expect(JSON.parse(Buffer.from(example.data,'base64').toString())).toEqual(source.fields[0].examples[119]);
+  });
+
   it('keeps one project requirement shared by two demonstrations and preserves V1 across V2', async () => {
     const draft = await service.createDraft(PROJECT, 'human');
     const source = fixture();

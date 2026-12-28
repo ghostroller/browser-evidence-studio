@@ -1,5 +1,15 @@
 # 验证记录
 
+## 2026-12-28 · 连续示范与单脚本开发试跑
+
+本地候选基于 5ee0f1d 加本节同批源文件。先用 materials.test.ts 复现三个原始阻塞，3 失败、11 通过。最终 materials、studio-shutdown、tutorial、workbench-materials、node-execution-policy、validation、evidence、runner-incremental 共 8 个文件 94 项通过，pnpm run check 通过。120 个样例的字段通过分段读取还原，含单取第 120 个样例。未做经 HTTP 的超大字段端到端测试。
+
+pnpm run build、pnpm run build:node 后运行 pnpm run test:dual-host，指定本机 Chrome。证据保留在 output/dual-host-1798471496767/result.json 和同目录源码清单中。Electron 清单 856a1daab096eff93ab1b086e08c8d96663c83ca7502cfb873209658917843d4，Node 清单 ab649808a2d929e4c218fbb9bd30eb64e52922599c23065b3995b56ab354bf83。双宿主实际 UI 通过，保留旧三态核验与当前页模式。早期失败 dual-host-1798470405180 为停止收尾时索引临时文件竞争，dual-host-1798471100920 为旧执行完成状态误读且合成响应尚未消费。改为等待界面完成、读取新页面状态和消费真实响应，旧结果不覆盖。
+
+Electron 在任何手工字段绑定之前预览下载教程，关闭宿主后从 JSON 查到 /api/orders 的 page 参数、样值 1400 分、原件 ID 与哈希，未见合成密码和令牌标记。换为 2799 分，从新页面执行同一 collect.mjs，独立 Node、Electron 和 Node 工作台分别观察到 2799。另用 test:orders 验证 7 笔 3 页正常与重复，缺标题及中间页缺 3 笔按预期失败。
+
+限制：教程只在 Electron 生成。最多 20000 个事件，扫描前 256 个响应，支持常见订单类路径和白名单 JSON 字段，单响应不超过 2 MiB，嵌套数组取前三项，最多 60 个字段，非通用站点提取。原音和派生资料分开，未使用真实麦克风或账号，机器缺少 Whisper CLI 与模型，仅验证转写解析和时间对齐。未验证安装包、实际外部 Agent 按教程写脚本、第二页不同筛选后关闭示范页再采全、长期稳定性或用户交互接受度。真实试跑使用测试作者编写的脚本。没有运行 Docker 或远端 CI。
+
 ## 2026-12-28 pnpm 迁移
 
 本地目录最初缺少 Git 元数据。以远端 `main` 的 `dfc3098` 为基线，按本地文件、交接和历史会话分批提交。迁移前的项目快照为 `c392dc4`，更早的交接所列提交号属于原本地历史。独立订单测试和原 npm 配置从基线补回，发布检查入口和资源依赖检查器从工具链会话恢复。旧布局焦点测试由共享宽度测试替代。迁移后 `engineStrict` 和 `saveExact` 在 `pnpm-workspace.yaml` 中生效。

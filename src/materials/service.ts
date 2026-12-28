@@ -117,6 +117,9 @@ export interface MaterialAccessScope {
   authorize(): void;
   verifyRecording(projectId: string, recordingId: string): Promise<void>;
 }
+type CollectionKey = Exclude<keyof MaterialContent,'taskBrief'>;
+type CollectionSource = {kind:'draft'; id:string} | {kind:'revision'; id:string; expectedHash?:string};
+type EntityReference = {id:string; readStatus:'use-materialEntity'; exampleCount?:number};
 export class FileMaterialService implements MaterialService {
   onChanged: (projectId: string) => void = () => {};
   private changed(projectId: string): void { try { this.onChanged(projectId); } catch { /* A notification cannot roll back an atomic write. */ } }
@@ -603,10 +606,24 @@ export class FileMaterialService implements MaterialService {
       return revision;
     });
   }
-  /** E can expose this page directly without serializing the complete draft/revision. */
+  async entityChunk(projectId:string,revisionId:string,expectedHash:string,collection:Exclude<keyof MaterialContent,'taskBrief'|'recordingRefs'>,entityId:string,budget:ReadBudget,exampleIndex?:number) {
+    const {item}=await this.entity(projectId,{kind:'revision',id:revisionId,expectedHash},collection,entityId);
+    const examples = 'examples' in item ? item.examples ?? [] : [];
+    if(exampleIndex!==undefined && (collection!=='fields'||!Number.isSafeInteger(exampleIndex)||exampleIndex<0||exampleIndex>=examples.length))throw new MaterialError('INVALID_REQUEST','Unknown example.');
+    const bytes=Buffer.from(JSON.stringify(exampleIndex===undefined?item:examples[exampleIndex]));
+    const query=createHash('sha256').update(JSON.stringify([projectId,revisionId,expectedHash,collection,entityId,exampleIndex])).digest('hex');
+    const {cursor,maxBytes}=budget;
+    if(!Number.isSafeInteger(maxBytes)||maxBytes<1024||maxBytes>28672)throw new MaterialError('INVALID_BUDGET','Invalid entity budget.');
+    const offset=cursor===undefined?0:Number(cursor.split('.')[1]);
+    if(!Number.isSafeInteger(offset)||offset<0||offset>=bytes.length||(cursor!==undefined&&cursor!==query+'.'+offset))throw new MaterialError('INVALID_CURSOR','Cursor does not belong to this entity.');
+    const end=Math.min(bytes.length,offset+Math.floor((maxBytes-512)/4)*3);
+    return {encoding:'base64',data:bytes.subarray(offset,end).toString('base64'),offset,totalBytes:bytes.length,exampleCount:examples.length,...(end<bytes.length?{nextCursor:query+'.'+end}:{})};
+  }
+  pageCollection<K extends CollectionKey>(projectId:string,source:CollectionSource,collection:K,budget:ReadBudget):Promise<BoundedPage<MaterialContent[K][number]>>;
+  pageCollection<K extends CollectionKey>(projectId:string,source:CollectionSource,collection:K,budget:ReadBudget,compact:boolean):Promise<BoundedPage<MaterialContent[K][number]|EntityReference>>;
   async pageCollection<K extends Exclude<keyof MaterialContent,"taskBrief">>(projectId: string,
     source: { kind: 'draft'; id: string } | { kind: 'revision'; id: string; expectedHash?: string },
-    collection: K, budget: ReadBudget): Promise<BoundedPage<MaterialContent[K][number]>> {
+    collection: K, budget: ReadBudget, compact = false): Promise<BoundedPage<MaterialContent[K][number]|EntityReference>> {
     if (!['requirements', 'fields', 'checkpoints', 'annotations', 'recordingRefs'].includes(collection)) throw new MaterialError('INVALID_COLLECTION', 'Unknown material collection.');
     const { maxBytes, limit, cursor } = budget;
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1024 || maxBytes > 1024 * 1024 || !Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
@@ -614,7 +631,7 @@ export class FileMaterialService implements MaterialService {
     }
     const material = source.kind === 'draft' ? await this.getDraft(projectId, source.id) : await this.revision(projectId, source.id, source.expectedHash);
     const identity = 'draftRevision' in material ? `${material.draftRevision}:${materialContentHash(material.content)}` : material.contentHash;
-    const query = createHash('sha256').update(`${projectId}:${source.kind}:${source.id}:${identity}:${collection}`).digest('hex');
+    const query = createHash('sha256').update(`${projectId}:${source.kind}:${source.id}:${identity}:${collection}:${compact}`).digest('hex');
     let offset = 0;
     if (cursor !== undefined) {
       if (cursor.length > 4096) throw new MaterialError('INVALID_CURSOR', 'Material cursor is too long.');
@@ -625,21 +642,27 @@ export class FileMaterialService implements MaterialService {
     }
     const all = material.content[collection];
     if (offset > all.length) throw new MaterialError('INVALID_CURSOR', 'Material cursor is past the end.');
-    const items: MaterialContent[K][number][] = [];
+    const items: (MaterialContent[K][number]|EntityReference)[] = [];
     for (let index = offset; index < all.length && items.length < limit; index++) {
       const next = all[index] as MaterialContent[K][number];
       const candidate = [...items, next];
       const after = index + 1;
-      const preview = measured<BoundedPage<MaterialContent[K][number]>>({ items: candidate, outputTruncated: after < all.length,
+      const preview = measured<BoundedPage<MaterialContent[K][number]|EntityReference>>({ items: candidate, outputTruncated: after < all.length,
         ...(after < all.length ? { nextCursor: Buffer.from(JSON.stringify({ query, offset: after })).toString('base64url') } : {}) });
       if (preview.returnedBytes > maxBytes) {
+        if (!items.length && compact && typeof next==='object' && next && 'id' in next) {
+          const field=collection==='fields'?material.content.fields[index]:undefined;
+          const stub:EntityReference={id:next.id,readStatus:'use-materialEntity',...(field?{exampleCount:field.examples?.length??0}:{})};
+          items.push(stub);
+          break;
+        }
         if (!items.length) throw new MaterialError('READ_BUDGET_EXCEEDED', 'One material item exceeds maxBytes; increase the read budget.', 413);
         break;
       }
       items.push(next);
     }
     const next = offset + items.length;
-    const page = measured<BoundedPage<MaterialContent[K][number]>>({ items, outputTruncated: next < all.length,
+    const page = measured<BoundedPage<MaterialContent[K][number]|EntityReference>>({ items, outputTruncated: next < all.length,
       ...(next < all.length ? { nextCursor: Buffer.from(JSON.stringify({ query, offset: next })).toString('base64url') } : {}) });
     if (page.returnedBytes > maxBytes) throw new MaterialError('READ_BUDGET_EXCEEDED', 'Material page exceeds maxBytes.', 413);
     return page;
