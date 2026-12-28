@@ -17,7 +17,7 @@ export async function sourceBuildManifest(){
     try{for(const[name,hash]of Object.entries(await fileTreeHashes(repo+'/'+dir)))result.files[dir+'/'+name]=hash}
     catch(error){if(error.code!=='ENOENT')throw error}
   }
-  const rootFiles=(await fs.readdir(repo)).filter(f=>/^vite.*\.ts$|^vitest.*\.ts$|^package(?:-lock)?\.json$|^tsconfig.*\.json$|^forge\.config\.ts$|^\.node-version$|^\.npmrc$/.test(f)).sort();
+  const rootFiles=(await fs.readdir(repo)).filter(f=>/^vite.*\.ts$|^vitest.*\.ts$|^package\.json$|^pnpm-(?:lock|workspace)\.yaml$|^tsconfig.*\.json$|^forge\.config\.ts$|^\.node-version$|^\.npmrc$/.test(f)).sort();
   for(const file of rootFiles)result.files[file]=createHash('sha256').update(await fs.readFile(repo+'/'+file)).digest('hex');
   return result;
 }

@@ -16,7 +16,7 @@ export async function runRefactorRunnerScenarios(studio: Studio, siteUrl: string
   if (studio.state().session) await studio.closeSession();
   const fixture = path.join(studio.root, 'incremental-runner-fixture'); await mkdir(fixture, { recursive: true });
   await writeFile(path.join(fixture, 'workflow.json'), JSON.stringify({ schemaVersion: 1, workflowId: 'incremental-runner-fixture', driver: 'puppeteer', entry: './run.mjs', exportName: 'run', requirements: [{ id: 'orders', checkpointKey: 'orders', description: 'Synthetic fixed-version requirements', dataset: 'orders' }] }));
-  await writeFile(path.join(fixture, 'package-lock.json'), '{"lockfileVersion":3}');
+  await writeFile(path.join(fixture, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\nimporters:\n  .: {}\n");
   await writeFile(path.join(fixture, 'run.mjs'), `
     export async function run({page,input,reporter,steps}) {
       await page.goto(input.baseUrl+'/orders',{waitUntil:'domcontentloaded'});

@@ -1,5 +1,28 @@
 # 验证记录
 
+## 2026-12-28 pnpm 迁移
+
+本地目录最初缺少 Git 元数据。以远端 `main` 的 `dfc3098` 为基线，按本地文件、交接和历史会话分批提交。迁移前的项目快照为 `c392dc4`，更早的交接所列提交号属于原本地历史。独立订单测试和原 npm 配置从基线补回，发布检查入口和资源依赖检查器从工具链会话恢复。旧布局焦点测试由共享宽度测试替代。迁移后 `engineStrict` 和 `saveExact` 在 `pnpm-workspace.yaml` 中生效。
+
+迁移前的沙箱测试因无法创建写入锁硬链接等问题，1,003 项中 301 项失败。同一录制用例在本机复测通过。下表记录切换到 pnpm 后在本机重新执行的结果。另用 `pnpm exec node --test examples/pdd-recent/orders.test.mjs` 验证首屏订单示例，3 项合成测试全部通过。
+
+Windows x64、Node 24.21.0、Corepack 0.36.0、pnpm 12.31.0、Electron 44.4.3。原工作树含多轮未提交变更，构建与测试依据本机实际文件。最终生产构建在 `530655a` 加本轮迁移的工作树生成，两端各绑定 275 个输入，按清单原顺序序列化 `sources` 数组的 SHA-256 为 `b8b13c8411ab58602d08c96f8e79faba63cd94fa4a172458a914ce4a872bf517`。启动命令见[环境与依赖](environment.md#安装和启动)。
+
+| 实际检查 | 结果与本机证据 |
+| --- | --- |
+| 安装 | Corepack 入口在仓库内外均报告 12.31.0。两份原锁分别用 `pnpm import` 导入，再按新锁冻结安装。剔除包管理器自身后，根项目 535 组、订单示例 29 组唯一的包名与版本均与原锁一致。四个代码直接引用的开发依赖按原锁显式声明。 |
+| 工程检查 | `pnpm run check` 的源码类型、关键 JS、lint 和格式检查通过。构建、工作流锁、发布和启动器等 11 个文件 99 项定向测试通过。 |
+| 普通测试 | `pnpm run test` 首轮 1072 项通过，3 项创建目录符号链接报 `EPERM`。Windows 测试改用目录联接，其他平台用目录符号链接，保留拒绝链接的断言。定向复测 50 项通过，全量复测 146 个文件、1075 项全部通过。首轮及复验见 `output/pnpm-full.log`、`output/pnpm-links.log`、`output/pnpm-full-final.log`。 |
+| 开发启动 | `pnpm run test:startup` 首轮冷启动成功，热启动收到 `ERR_ABORTED`，见 `output/desktop-1798463713746`。开启 Vite 依赖诊断后在新目录 `output/desktop-1798463773718` 复测，冷启动、热启动、模块失败后刷新、持续失败负例均符合预期。未定位偶发中断的根因。 |
+| 生产启动 | `pnpm run test:integration --startup-only` 通过上述四项检查，见 `output/desktop-1798463887175/startup-summary.json`。Electron 清单 SHA-256 为 `61fd822fdfa96f4dc7bc6ed18c66d1d1ceb172e75a448698fbee879869097a88`，`pnpm run build:node` 清单为 `790fd38d9c3353da6e5feaa6a4daf7eae74f3ae8b562abe1c768828fca266451`。两端已回读源码、配置、锁与产物。 |
+| 本地打包 | 官方下载停滞后使用镜像 ZIP，对照锁定 Electron 包中的 SHA-256 核验通过，再由 `pnpm run setup:electron` 安装。首次发布检查错误地要求 Packager 保留已清理的 `packageManager`。修正后比较 ASAR 生产依赖与锁原文，另核对可安装的外部示例。最终 `pnpm run package` 和 `pnpm run test:release-assets` 通过，覆盖 50 个关联文件和 14 个外部文件。ASAR SHA-256 为 `01a41f55248e4d276540eaaff5c7ad6723010615ba2ecd6b36f2ea411e7de2f3`。 |
+| 独立运行 | `pnpm run test:example` 分别从源码和打包后的 `resources/orders` 复制到仓库外并冻结安装。两轮均验证已有输出保护、Chrome 合成订单两种成功和三种预期失败，均为 2 项通过、0 跳过。 |
+| 双宿主 | `pnpm run test:dual-host` 首轮在 Electron 保存字段后切换存档超时，见 `output/dual-host-1798463976456/result.json`。测试补充等待编辑器关闭、存档按钮可用和回放再次呈现对应节点的 13.00，未加长超时。新实例复验见 `output/dual-host-1798464122119/result.json`。Electron 和 Node 均用真实工作台完成封存、选点、固定版及结果回读，正确、错误、缺来源分别得到 pass、fail、inconclusive。语义比较通过，原件、固定版和构建输入输出未变，两个宿主均已关闭。 |
+
+依赖审计使用 npm 官方服务。根项目全量报告 65 项（严重 2、高 38、中 22、低 3），开发依赖 61 项（严重 2、高 38、中 20、低 1），生产依赖 8 项（高 4、中 2、低 2），独立订单示例生产依赖 6 项（高 2、中 2、低 2）。四次审计退出码均为 1，结果有重叠。严重项涉及 cross-spawn 和 Vite。保留原依赖版本，未自动升级或忽略告警。命令见[审计说明](environment.md#依赖安全核验)，本机日志为 `output/pnpm-audit.log`、`output/pnpm-audit-dev.log`。
+
+未执行 macOS、Linux、19 进程完整桌面矩阵、长测、发行 ZIP 或真实账号操作。命令可以跨平台书写，不能据此推定各平台桌面行为均已验证。
+
 ## 2026-12-13 拼多多首屏订单独立采集
 
 - 在 `3876433` 基线上新增[独立订单示例](../examples/pdd-recent/README.md)，参考 `pinduoduo-plugin` 的 `91271ac` 首屏结构，未运行其全量采集流程。使用本机 Node 24.22.1 / npm 11.19.1，与项目推荐的 24.21.0 / 11.19.0 有补丁版本差异。

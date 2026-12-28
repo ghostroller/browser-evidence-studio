@@ -36,7 +36,7 @@ async function assertVerdict(page,result) {
 }
 
 export async function executeVariants(c,mark){
-  const directory=c.root+'/synthetic-workflow';await fs.mkdir(directory,{recursive:true});await fs.writeFile(directory+'/package-lock.json','{"lockfileVersion":3}');
+  const directory=c.root+'/synthetic-workflow';await fs.mkdir(directory,{recursive:true});await fs.writeFile(directory+'/pnpm-lock.yaml',"lockfileVersion: '9.0'\nimporters:\n  .: {}\n");
   const manifest={schemaVersion:1,workflowId:'b4-same-input-source-field',driver:'puppeteer',entry:'./run.mjs',exportName:'run',requirements:[{id:c.requirement.id,checkpointKey:'orders',description:c.requirement.description,dataset:'orders'}]};
   await fs.writeFile(directory+'/workflow.json',JSON.stringify(manifest));await fs.writeFile(directory+'/run.mjs',workflowSource);c.report.workflow={directory,sha256:hash(workflowSource),manifest};c.report.threeState=[];
   const{ui}=c;

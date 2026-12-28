@@ -114,7 +114,7 @@ cd "$(git rev-parse --show-toplevel)"
 # 如果当前版本不匹配，先把已安装的匹配 runtime/bin 加到 PATH
 # export PATH="$NODE_TOOLCHAIN_BIN:$PATH"
 node --version
-npm --version
+pnpm --version
 node -p "require('./package.json').engines.node"
 node -p "require('./package.json').packageManager"
 git rev-parse HEAD
@@ -128,17 +128,16 @@ node -e "console.log('display configured:', Boolean(process.env.DISPLAY))"
 
 ```sh
 : "${DISPLAY:?请在当前任务的真实桌面显示环境中执行}"
-npm run typecheck
-npm test -- test/unit/ui-ipc.test.ts test/unit/api-boundary.test.ts test/unit/test-mode.test.ts
-npm run build
-node test/desktop/launch.js --startup-only
-node test/desktop/launch.js --workspace-layout
-node test/desktop/launch.js --workspace-browser
+pnpm run typecheck
+pnpm run test test/unit/ui-ipc.test.ts test/unit/api-boundary.test.ts test/unit/test-mode.test.ts
+pnpm run test:integration --startup-only
+pnpm run test:integration --workspace-layout
+pnpm run test:integration --workspace-browser
 ```
 
 这些是后续可复用入口，并非宣称本文编辑期间重新运行了全部检查。应按修改影响选择定向回归，再运行真实用户路径。CLI 启动成功或一个 JSON 的 `passed` 字段不足以判定通过，须核对 phase、PID、起止时间、退出码、构建身份及持久化文件。
 
-临时 readiness／拆分／TodoMVC 脚本不在仓库内，含本次环境路径，不能当作新 clone 可直接执行的正式命令。后续把需要重复的部分改造为有界、参数化、清理自有资源的正式测试入口，并同时保留失败诊断，再将其作为阶段验收依赖。切勿在文档里伪造尚不存在的 `npm run` 脚本。
+临时 readiness／拆分／TodoMVC 脚本不在仓库内，含本次环境路径，不能当作新 clone 可直接执行的正式命令。后续把需要重复的部分改造为有界、参数化、清理自有资源的正式测试入口，并同时保留失败诊断，再将其作为阶段验收依赖。切勿在文档里伪造尚不存在的 `pnpm run` 脚本。
 
 ## 7. 本轮证据定位与读取规则
 

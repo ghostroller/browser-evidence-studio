@@ -15,7 +15,8 @@ async function fixture(t: TestContext) {
   await mkdir(path.join(root, 'scripts'));
   await writeFile(path.join(root, 'scripts/toolchain-lock-broker.mjs'), await readFile(path.resolve(import.meta.dirname, '../../scripts/toolchain-lock-broker.mjs')));
   for (const [name, text] of Object.entries({
-    'package.json': '{"type":"module"}', 'package-lock.json': '{}',
+    'package.json': '{"type":"module"}', 'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
+    'pnpm-workspace.yaml': 'nodeLinker: hoisted\n',
     'tsconfig.json': '{}', 'forge.config.ts': 'export default {}',
     'src/main.ts': 'backend v1', 'src/renderer/app.tsx': 'frontend v1',
     'scripts/build.mjs': 'build input',
@@ -59,7 +60,7 @@ test('writer blocks unrelated readers but its child group retains protection aft
 
 test('direct mutating entry and an inherited lease from another worktree fail closed', async t => {
   const root = await fixture(t), other = await fixture(t);
-  await assert.rejects(acquireToolchainLease(root, { mode: 'write', env: emptyEnv, inheritedOnly: true }), /guarded npm/);
+  await assert.rejects(acquireToolchainLease(root, { mode: 'write', env: emptyEnv, inheritedOnly: true }), /guarded pnpm/);
   const lease = await acquireToolchainLease(root, { mode: 'read', env: emptyEnv });
   try { await assert.rejects(acquireToolchainLease(other, { mode: 'read', env: lease.env }), /different worktree/); }
   finally { lease.release(); }
@@ -87,11 +88,26 @@ test('lock/config changes during a build cannot be published and artifact tamper
   const root = await fixture(t);
   await electronArtifacts(root);
   const before = sourceSnapshot(root);
-  await writeFile(path.join(root, 'package-lock.json'), '{"changed":true}');
+  await writeFile(path.join(root, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n# changed\n");
   assert.throws(() => writeBuildManifest(root, { target: 'electron', sourcesBefore: before }), /changed while building/);
   writeBuildManifest(root, { target: 'electron' });
   await writeFile(path.join(root, '.vite/renderer/main_window/assets/app.css'), 'tampered asset');
   assert.throws(() => verifyBuildManifest(root, { target: 'electron' }), /artifacts differ/);
+});
+
+test.for(['pnpm-lock.yaml', 'pnpm-workspace.yaml'])('both builds require %s and refuse dependency drift even during HMR', async (name, t) => {
+  const root = await fixture(t);
+  await electronArtifacts(root);
+  await mkdir(path.join(root, '.vite/node'), { recursive: true });
+  await writeFile(path.join(root, '.vite/node/node-studio.js'), 'node app');
+  await writeFile(path.join(root, '.vite/node/runner-worker.js'), 'worker');
+  const targets = ['node', 'electron'] as const;
+  for (const target of targets) writeBuildManifest(root, { target });
+  await writeFile(path.join(root, name), '# changed\n');
+  for (const target of targets)
+    assert.throws(() => verifyBuildManifest(root, { target, allowRendererChanges: true }), /stale/);
+  await rm(path.join(root, name));
+  assert.throws(() => sourceSnapshot(root), /missing pnpm-/);
 });
 
 test('Node manifest binds worker and configuration and ordinary documentation does not invalidate it', async t => {
@@ -116,7 +132,7 @@ test('direct Vite cannot clear a shared output without a writer lease but an ind
   await writeFile(sentinel, 'live runtime bytes');
   const options = { root, configFile: false as const, logLevel: 'silent' as const, plugins: [await protectedBuildPlugin(root, 'build')],
     build: { outDir: '.vite/build', emptyOutDir: true, lib: { entry: path.join(root, 'src/main.ts'), formats: ['es' as const], fileName: 'app' } } };
-  await assert.rejects(build(options), /guarded npm|different worktree/);
+  await assert.rejects(build(options), /guarded pnpm|different worktree/);
   assert.equal(await readFile(sentinel, 'utf8'), 'live runtime bytes');
   await build({ root, configFile: false, logLevel: 'silent', plugins: [await protectedBuildPlugin(root, 'build')], build: { outDir: 'output/independent', emptyOutDir: true, lib: { entry: path.join(root, 'src/main.ts'), formats: ['es'], fileName: 'app' } } });
   assert((await readFile(path.join(root, 'output/independent/app.js'), 'utf8')).includes('value'));

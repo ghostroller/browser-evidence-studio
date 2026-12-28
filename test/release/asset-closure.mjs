@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { parse } from 'parse5';
 import { parseSync } from 'vite';
+import { isDevelopmentCache } from '../../scripts/toolchain-state.mjs';
 
 export const releaseEntrypoints = [
   '.vite/build/index.js',
@@ -151,10 +152,7 @@ function cssReferences(text) {
 export function verifyNoDevelopmentCaches(entries) {
   for (const entry of entries) {
     const file = entry.replaceAll('\\', '/').replace(/^\/+/, '');
-    assert.ok(
-      !/(?:^|\/)node_modules\/\.vite(?:-temp)?(?:\/|$)|^\.vite\/vitest(?:\/|$)/.test(file),
-      `Development cache entered the release: ${file}`,
-    );
+    assert.ok(!isDevelopmentCache(file), `Development cache entered the release: ${file}`);
   }
 }
 

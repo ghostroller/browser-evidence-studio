@@ -39,7 +39,8 @@ B1采用同一React入口及共享项目表单／MaterialWorkbench／ResultCente
 
 ## 1. 技术决策
 
-- 开发及独立交付脚本：当前 Node LTS + 捆绑 npm，初始 24.21.0 / 11.19.0。
+- 开发及独立交付脚本：Node 24.21.0 和 pnpm 12.31.0。根包与可复制的订单示例各自冻结安装，两者的依赖配置和锁文件独立。
+- 受管执行以应用根目录的 `pnpm-lock.yaml` 原始字节计算运行时依赖指纹。工作流自带的锁也进入代码指纹。单独计算工作流指纹时识别根目录的 `pnpm-lock.yaml` 或旧 `package-lock.json`，遇到双锁拒绝执行。缺少指定的应用锁不能回退到工作流锁，旧存档及固定版不改写。
 - 桌面：Electron stable、TypeScript、React、Electron Forge + Vite。用户已明确将原 TypeScript/Webpack 选型改为 Vite；构建不再使用 Webpack。
 - 嵌入网页：WebContentsView；宿主 UI 与业务网页分离，不使用已弃用的 BrowserView。
 - 业务执行：puppeteer-core stable 连接客户端受管理的 Chromium target；独立交付脚本可用 puppeteer 管理受支持浏览器。
@@ -92,7 +93,7 @@ Vitest 的源码解析只作用于其测试进程。显式启动的原生 Node �
 
 资料目录逐实体隔离合法 JSON 内的结构、作者和 hash 损坏，保留原文并显示 unavailable，正常副本和固定版仍可读取。旧目录迁移遵守同一分类；权限、路径和实际读取 I/O 失败不能冒充单份资料损坏。EvidenceStore 关闭在 flush 与 writerLock 释放同时失败时保留 flush 首错并汇总释放错误。
 
-执行 npm run check 与行为测试。lint 检查所有 renderer 运行时宿主导入和 Hooks 调用，包含字面量动态导入，计算型动态导入须改为可审查的明确浏览器依赖；ResultCenter 另严格检查 Hooks 依赖。关键 JS checkJs 范围在 tsconfig.tooling.json，Promise／any／完整格式的渐进清单在 scripts/quality-files.mjs。新增或完整整理文件须登记，不能全仓机械重排或关闭规则求通过。
+执行 `pnpm run check` 与行为测试。lint 检查所有 renderer 运行时宿主导入和 Hooks 调用，包含字面量动态导入，计算型动态导入须改为可审查的明确浏览器依赖；ResultCenter 另严格检查 Hooks 依赖。关键 JS checkJs 范围在 tsconfig.tooling.json，Promise／any／完整格式的渐进清单在 scripts/quality-files.mjs。新增或完整整理文件须登记，不能全仓机械重排或关闭规则求通过。
 
 UI 测试等待真实操作 promise、后续回读及最终 DOM／磁盘，不能以调用已发起代替完成。首 commit 事件继续在原 layoutEffect 内触发，await 外层更新；不得后台补造业务资料。非预期 React act 同步告警由窄检查失败并保留原 console，其余诊断不全局屏蔽。
 
@@ -200,7 +201,7 @@ requestHuman 在闸门确认关闭后进入 await，正常交还经真实状态�
 
 每个新 run 的 manifest 保存 `browserEnvironment`（策略名、session UA、实际 Chromium 版本、原生 Client Hints 策略、启动特性状态），用于前后对照；旧 run 不回填当前配置。profile 分区、权限处理和 `sandbox/contextIsolation/webSecurity` 边界保持原有策略。
 
-兼容诊断另有独立 `src/main/browser/baseline.ts` 入口，通过 `npm run browser:baseline` 单独构建启动。仅共享上述原生环境策略，保持 WebContentsView 的安全和权限设置，使用全新 userData/sessionData；在首次导航前完全不初始化 Studio、调试端口、Puppeteer 或 rrweb。它不是普通 run 的“暂停采集”，也不提供第二套 agent 控制协议；实际用法及对照边界见 [运行环境](environment.md#无采集浏览器对照)。
+兼容诊断另有独立 `src/main/browser/baseline.ts` 入口，通过 `pnpm run browser:baseline` 单独构建启动。仅共享上述原生环境策略，保持 WebContentsView 的安全和权限设置，使用全新 userData/sessionData；在首次导航前完全不初始化 Studio、调试端口、Puppeteer 或 rrweb。它不是普通 run 的“暂停采集”，也不提供第二套 agent 控制协议；实际用法及对照边界见 [运行环境](environment.md#无采集浏览器对照)。
 
 ## 4. 录制流水线
 

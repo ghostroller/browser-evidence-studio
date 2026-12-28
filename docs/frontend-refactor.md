@@ -105,7 +105,7 @@
 | tailwindcss / @tailwindcss/vite | 4.3.3 / 4.3.3 | 非预发布版本；Vite 插件 peer 范围包含 Vite 8 |
 | react-resizable-panels | 4.13.2 | 非预发布版本；peer 范围包含 React/React DOM 19 |
 
-候选版本来自 `npm view <包名> version dist-tags engines peerDependencies --json --cache output/npm-cache`。实施时固定实际采用的稳定版本，核对生成组件的附带依赖并更新 lockfile；现有 Electron/React/Vite 不因 UI 安装被自动升级。Node/npm 保持 24.21.0 / 11.19.0，版本管理器不限。
+候选版本来自 `npm view <包名> version dist-tags engines peerDependencies --json --cache output/npm-cache`。实施时固定实际采用的稳定版本，核对生成组件的附带依赖并更新 lockfile；现有 Electron/React/Vite 不因 UI 安装被自动升级。当时使用 Node 24.21.0 / npm 11.19.0。现行版本与安装方法见[环境与依赖](environment.md#安装和启动)。
 
 | 现有元素 | 替换方案 |
 | --- | --- |
@@ -199,7 +199,7 @@ src/renderer/
 ### 原功能与工程
 
 - 项目/profile 隔离、保存点及部分失败、脚本执行与取消、人工交接、评审回读、存档恢复和原件完整性继续通过。
-- 保留 `npm.cmd run typecheck`、`npm.cmd test`、`npm.cmd run test:integration` 入口；布局/主题用例加入现有 desktop 场景，不另造一次性测试入口。
+- 保留 `pnpm run typecheck`、`pnpm run test`、`pnpm run test:integration` 入口；布局/主题用例加入现有 desktop 场景，不另造一次性测试入口。
 - 运行构建后的完整 19 进程桌面回归；另检查 Forge 开发启动与动态端口，最终记录实际依赖版本、命令、截图和限制。
 - 纯视觉改动不堆砌照抄 className 的单测；可信桥接、显示状态合成等新安全边界需要有针对性的行为测试。
 - 没有执行的长测、打包和真实账号流程仍明确未验收，不继承为本次通过。

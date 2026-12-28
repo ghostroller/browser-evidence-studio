@@ -40,6 +40,7 @@ test('agent development preserves terminal and raw logs, records nonzero exit an
   const latest = JSON.parse(await readFile(path.join(f.workspace, 'output/dev/latest.json'), 'utf8'));
   const summaryText = await readFile(latest.summary, 'utf8');
   const summary = JSON.parse(summaryText);
+  assert.deepEqual(summary.command, ['pnpm', 'run', 'start:agent']);
   assert.equal(summary.status, 'failed'); assert.equal(summary.exitCode, 7);
   assert(summary.child.processId > 0); assert(summary.finishedAt >= summary.startedAt);
   assert.equal(summary.dataRoot, path.join(f.workspace, 'custom data'));

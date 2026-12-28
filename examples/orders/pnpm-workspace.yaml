@@ -1,0 +1,7 @@
+packages:
+  - '.'
+
+# Execution snapshots reject symlinks back to a shared store.
+nodeLinker: hoisted
+engineStrict: true
+saveExact: true

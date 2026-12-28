@@ -167,7 +167,7 @@ export async function acquireToolchainLease(
     return connectLease(authority, mode, inherited.token);
   }
   if (inheritedOnly)
-    throw new Error('Use the guarded npm toolchain entry; direct Forge/Vite mutation is refused.');
+    throw new Error('Use the guarded pnpm toolchain entry; direct Forge/Vite mutation is refused.');
   for (let attempt = 0; attempt < 20; attempt++) {
     try {
       return await connectLease(authority, mode);
@@ -220,7 +220,7 @@ function filesBelow(workspace, relative) {
 export function sourceSnapshot(workspace) {
   const rootFiles = readdirSync(workspace)
     .filter((name) =>
-      /^(?:package(?:-lock)?\.json|tsconfig\.json|forge\.config\.ts|vitest\.config\.ts|vite\..*\.config\.ts|\.npmrc|\.node-version)$/.test(
+      /^(?:package\.json|pnpm-(?:lock|workspace)\.yaml|tsconfig(?:\.tooling)?\.json|forge\.config\.ts|vitest\.config\.ts|vite\..*\.config\.ts|\.npmrc|\.node-version)$/.test(
         name,
       ),
     )
@@ -237,10 +237,23 @@ export function sourceSnapshot(workspace) {
       bytes: lstatSync(path.join(workspace, name)).size,
     })),
   ].sort((a, b) => a.path.localeCompare(b.path));
-  for (const required of ['package.json', 'package-lock.json', 'tsconfig.json', 'forge.config.ts'])
+  for (const required of [
+    'package.json',
+    'pnpm-lock.yaml',
+    'pnpm-workspace.yaml',
+    'tsconfig.json',
+    'forge.config.ts',
+  ])
     if (!files.some((file) => file.path === required))
       throw new Error('Build source identity is missing ' + required);
   return files;
+}
+/** @param {string} entry */
+export function isDevelopmentCache(entry) {
+  const file = slash(entry).replace(/^\/+/, '');
+  return /(?:^|\/)node_modules\/\.(?:vite(?:-temp)?|pnpm|modules\.yaml|pnpm-workspace-state-v\d+\.json|package-lock\.json|bin)(?:\/|$)|^\.vite\/vitest(?:\/|$)/.test(
+    file,
+  );
 }
 /** @param {string} workspace @param {BuildTarget} target @returns {BuildFile[]} */
 function artifactSnapshot(workspace, target) {

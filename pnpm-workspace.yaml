@@ -1,0 +1,12 @@
+packages:
+  - '.'
+
+# Forge packages a flat dependency tree. Keep the standalone example independent.
+nodeLinker: hoisted
+engineStrict: true
+saveExact: true
+# Refuse drift before a guarded command instead of installing outside its lease.
+verifyDepsBeforeRun: error
+allowBuilds:
+  esbuild: true
+  fsevents: true

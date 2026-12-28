@@ -39,9 +39,9 @@ test.each([false, true])(
     const directory = path.join(root, 'source');
     await mkdir(directory);
     const workerPath = path.join(root, 'worker.mjs');
-    const dependencyLockPath = path.join(directory, 'package-lock.json');
+    const dependencyLockPath = path.join(directory, 'pnpm-lock.yaml');
     await writeFile(workerPath, workerSource);
-    await writeFile(dependencyLockPath, '{"lockfileVersion":3}');
+    await writeFile(dependencyLockPath, "lockfileVersion: '9.0'\nimporters:\n  .: {}\n");
     await writeFile(path.join(directory, 'run.mjs'), 'export async function run() {}');
     await writeFile(
       path.join(directory, 'workflow.json'),

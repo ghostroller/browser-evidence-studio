@@ -12,6 +12,23 @@ export interface WorkflowFingerprint {
 const excluded = new Set(['node_modules', '.git']);
 const sourceExtensions = new Set(['.js', '.cjs', '.mjs', '.ts', '.mts', '.cts', '.json', '.yaml', '.yml']);
 const hash = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
+const lockNames = new Set(['pnpm-lock.yaml', 'package-lock.json']);
+
+// Preserve the exact bytes in the fingerprint. The package manager checks the
+// complete dependency graph during a frozen install.
+function lockHash(name: string, data: Uint8Array): string {
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(data);
+  if (name === 'pnpm-lock.yaml') {
+    if (!/^lockfileVersion:[ \t]*(['"]?)\d+(?:\.\d+)?\1[ \t]*(?:#.*)?$/m.test(text))
+      throw new Error('Invalid pnpm-lock.yaml version');
+  } else if (name === 'package-lock.json') {
+    const lock: unknown = JSON.parse(text);
+    if (!lock || typeof lock !== 'object' || !('lockfileVersion' in lock) ||
+        typeof lock.lockfileVersion !== 'number' || !Number.isInteger(lock.lockfileVersion) || lock.lockfileVersion < 1)
+      throw new Error('Invalid package-lock.json version');
+  }
+  return hash(data);
+}
 
 /** Resolve symlinks and reject every entry outside the registered script root. */
 export async function resolveRegisteredFile(registeredRoot: string, requestedPath: string): Promise<string> {
@@ -35,29 +52,35 @@ export async function loadWorkflow(registeredRoot: string, manifestPath = 'workf
 export async function fingerprintWorkflow(registeredRoot: string, dependencyLockPath?: string): Promise<WorkflowFingerprint> {
   const root = await realpath(registeredRoot);
   const files: WorkflowFingerprint['files'] = [];
+  let workflowLock: string | null = null;
   let totalBytes = 0;
   async function walk(directory: string): Promise<void> {
     const entries = await readdir(directory, { withFileTypes: true });
+    if (directory === root && entries.filter(entry => lockNames.has(entry.name)).length > 1)
+      throw new Error('Workflow contains both pnpm-lock.yaml and package-lock.json');
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       if (excluded.has(entry.name)) continue;
       const filename = path.join(directory, entry.name);
       if (entry.isSymbolicLink()) throw new Error(`Workflow fingerprint rejects symbolic links: ${entry.name}`);
+      const isLock = directory === root && lockNames.has(entry.name);
+      if (isLock && !entry.isFile()) throw new Error('Workflow lock must be a regular file: ' + entry.name);
       if (entry.isDirectory()) { await walk(filename); continue; }
       if (!entry.isFile() || (!sourceExtensions.has(path.extname(entry.name)) && entry.name !== '.node-version' && entry.name !== '.npmrc')) continue;
       const info = await stat(filename);
       totalBytes += info.size;
       if (files.length >= 2_000 || totalBytes > 64 * 1024 * 1024) throw new Error('Workflow fingerprint exceeds the 2,000-file / 64 MiB budget');
       const data = await readFile(filename);
-      files.push({ path: path.relative(root, filename).split(path.sep).join('/'), sha256: hash(data), bytes: data.length });
+      const sha256 = isLock ? lockHash(entry.name, data) : hash(data);
+      if (isLock) workflowLock = sha256;
+      files.push({ path: path.relative(root, filename).split(path.sep).join('/'), sha256, bytes: data.length });
     }
   }
   await walk(root);
-  let dependencyLockSha256: string | null = null;
-  if (dependencyLockPath) dependencyLockSha256 = hash(await readFile(dependencyLockPath));
-  else {
-    const lock = files.find(file => file.path === 'package-lock.json');
-    dependencyLockSha256 = lock?.sha256 ?? null;
-  }
+  // Studio supplies its own runtime lock, even for an older npm workflow.
+  // A missing or unreadable runtime lock must never fall back to the workflow.
+  const dependencyLockSha256 = dependencyLockPath === undefined
+    ? workflowLock
+    : lockHash(path.basename(dependencyLockPath), await readFile(dependencyLockPath));
   return { sha256: hash(JSON.stringify({ files, dependencyLockSha256 })), files, dependencyLockSha256 };
 }
 

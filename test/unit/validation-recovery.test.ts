@@ -27,7 +27,7 @@ async function fixture(action: (f: {
     const directory = path.join(root, 'workflow'); await mkdir(directory);
     await writeFile(path.join(directory, 'workflow.json'), JSON.stringify(manifest));
     await writeFile(path.join(directory, 'run.mjs'), 'export const run = async () => {};');
-    await writeFile(path.join(directory, 'package-lock.json'), '{"lockfileVersion":3}');
+    await writeFile(path.join(directory, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\nimporters:\n  .: {}\n");
     store = await EvidenceStore.create(path.join(root, 'runs', 'run-a'), { id: 'run-a', projectId: 'project-a', profileId: 'profile-a', kind: 'validate', objective: 'synthetic', mode: 'synthetic' });
     const prepared: WorkflowPrepared = { manifest, entryPath: path.join(directory, 'run.mjs'), inputSha256: fingerprintInput({ sample: true }), fingerprintBefore: await fingerprintWorkflow(directory), startedAt: new Date().toISOString() };
     const identity = { id: 'validation-a', runId: 'run-a', projectId: 'project-a', profileId: 'profile-a', directory };

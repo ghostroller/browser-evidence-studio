@@ -98,6 +98,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
   protected fixture?:{url:string;close:()=>Promise<void>};
   onChanged=()=>{};
   constructor(readonly root:string, readonly window:BrowserPresentation<V>, public endpoint:string, readonly applicationPath:string, protected readonly lifecycleObserver?:ValidationLifecycleObserver) {this.materials=new ProjectMaterials(root,(projectId,type,reference)=>this.tasks.publish(projectId,type,reference));this.executions=new ProjectExecutions(root,this.materials);}
+  private get dependencyLockPath(): string { return path.join(this.applicationPath, 'pnpm-lock.yaml'); }
   protected gateCommand(_page:ManagedPage<I,V>,_command:Readonly<ProtocolCommand>):void {}
   protected workerEnvironment():NodeJS.ProcessEnv|undefined{return undefined;}
   protected abstract providerSession(profile:Profile):Promise<S>;
@@ -755,7 +756,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
   protected async grantBinding(r:ActiveRun<I,V,S>,input:unknown):Promise<ValidationStartBinding>{
     const scope=this.grantScope();ensure(scope?.runId===r.id&&scope.directory,'Register the workflow directory in the project first',409);
     const directory=scope.directory;
-    const [loaded,fingerprint]=await Promise.all([loadWorkflow(directory),fingerprintWorkflow(directory,path.join(this.applicationPath,'package-lock.json'))]);
+    const [loaded,fingerprint]=await Promise.all([loadWorkflow(directory),fingerprintWorkflow(directory,this.dependencyLockPath)]);
     ensure(this.active===r&&JSON.stringify(this.grantScope())===JSON.stringify(scope),'Browser identity or workflow registration changed during authorization',409);
     return {...scope,directory,workflowId:loaded.manifest.workflowId,workflowSha256:fingerprint.sha256,inputSha256:fingerprintInput(canonicalValidationInput(input))};
   }
@@ -849,9 +850,9 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     const id=launch.validationId,record:ValidationRecord={id,runId:r.id,projectId:r.projectId,profileId:r.profileId,directory,executionMode:body.executionMode,status:'starting',startedAt:now()};this.validations.unshift(record);
     const context:ValidationLifecycleContext={validationId:id,runId:r.id,projectId:r.projectId,profileId:r.profileId,directory};
     let fixed:ManagedExecution|undefined;
-    if(body.materialRevisionId)fixed=await this.executions.begin({executionId:id,projectId:r.projectId,materialRevisionId:body.materialRevisionId,materialContentHash:body.materialContentHash,directory,dependencyLockPath:path.join(this.applicationPath,'package-lock.json'),input:body.input??{},mode:body.executionMode,runId:r.id,pageId:p.pageId,environmentRef:`${this.instanceId}/${this.browserSessionId}/${r.profileId}`});
+    if(body.materialRevisionId)fixed=await this.executions.begin({executionId:id,projectId:r.projectId,materialRevisionId:body.materialRevisionId,materialContentHash:body.materialContentHash,directory,dependencyLockPath:this.dependencyLockPath,input:body.input??{},mode:body.executionMode,runId:r.id,pageId:p.pageId,environmentRef:`${this.instanceId}/${this.browserSessionId}/${r.profileId}`});
     let finishStartup!:()=>void;const startup={abort:launch.abort,gate:undefined as GateTransport|undefined,done:new Promise<void>(resolve=>{finishStartup=resolve;}),finish:()=>finishStartup()};this.workflowStarting=startup;
-    try{const gate=new GateTransport(await SocketTransport.connect(this.endpoint,startup.abort.signal),{onCommand:command=>this.gateCommand(p,command),onConflict:conflict=>{void r.store!.appendEvent({type:'control-conflict',source:'runner',data:{validationId:id,pageId:p.pageId,...conflict}}).catch(error=>console.error('Could not persist runner control conflict',error));},onClosed:details=>{void r.store!.appendEvent({type:'operation-transport-closed',source:'runner',data:{validationId:id,pageId:p.pageId,...details}}).catch(error=>console.error('Could not persist runner transport closure',error));}});startup.gate=gate;startup.abort.signal.throwIfAborted();ensure(this.active===r&&r.controller==='agent'&&!r.locked,'Workflow startup lost control',409);this.workflow=await startWorkflow({workerEnvironment:this.workerEnvironment(),directory,input:body.input??{},targetId:p.targetId,transport:gate,dependencyLockPath:path.join(this.applicationPath,'package-lock.json'),startupSignal:startup.abort.signal,
+    try{const gate=new GateTransport(await SocketTransport.connect(this.endpoint,startup.abort.signal),{onCommand:command=>this.gateCommand(p,command),onConflict:conflict=>{void r.store!.appendEvent({type:'control-conflict',source:'runner',data:{validationId:id,pageId:p.pageId,...conflict}}).catch(error=>console.error('Could not persist runner control conflict',error));},onClosed:details=>{void r.store!.appendEvent({type:'operation-transport-closed',source:'runner',data:{validationId:id,pageId:p.pageId,...details}}).catch(error=>console.error('Could not persist runner transport closure',error));}});startup.gate=gate;startup.abort.signal.throwIfAborted();ensure(this.active===r&&r.controller==='agent'&&!r.locked,'Workflow startup lost control',409);this.workflow=await startWorkflow({workerEnvironment:this.workerEnvironment(),directory,input:body.input??{},targetId:p.targetId,transport:gate,dependencyLockPath:this.dependencyLockPath,startupSignal:startup.abort.signal,
       ...(fixed?{execution:{binding:fixed.binding,datasets:fixed.datasets,saveStep:(event:Parameters<ManagedExecution['saveStep']>[0])=>fixed!.saveStep(event)},snapshotDirectory:fixed.snapshotDirectory}:{}),selection:body.selection,
       beforeWorker:async prepared=>{verifyTarget();await fixed?.prepared(prepared);if(launch.grant){ensure(prepared.manifest.workflowId===launch.grant.workflowId&&prepared.fingerprintBefore.sha256===launch.grant.workflowSha256&&prepared.inputSha256===launch.grant.inputSha256,'Workflow or input changed after authorization',409);await r.store!.appendEvent({type:'validation-start-grant-applied',source:'runner',data:{grantId:launch.grant.grantId,authorizationRunId:launch.grant.runId,validationRunId:r.id,validationId:id}});}Object.assign(record,await registerValidation(r.store,record,prepared));this.onChanged();await this.observeValidation('registered-before-worker',context,startup.abort.signal);verifyTarget();},
       onStarted:async(nodeVersion,signal)=>{await r.store!.appendEvent({type:'validation-running',source:'runner',data:{id,runId:r.id,startEventId:record.recovery?.startEventId,nodeVersion}});await this.observeValidation('running',context,signal);},hooks:{
@@ -1001,7 +1002,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
       const registered=this.projects.find(project=>project.id===record.projectId)?.scriptDirectory;
       if(!registered||path.relative(path.resolve(record.directory),path.resolve(registered))!=='')currentVersion='needs-revalidation';
       else try{
-        const hash=await fingerprintWorkflow(registered,path.join(this.applicationPath,'package-lock.json'));
+        const hash=await fingerprintWorkflow(registered,this.dependencyLockPath);
         // The worker runs the snapshot verified against fingerprintBefore.
         // fingerprintAfter describes the live directory when the worker exited.
         currentVersion=hash.sha256===record.result.fingerprintBefore.sha256?'matched':'needs-revalidation';

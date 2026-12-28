@@ -1,20 +1,20 @@
 # B4 real-UI dual-host compatibility
 
-Run on a desktop with the repository's matching Node runtime and installed
-Chromium. Build both entries first, then stop changing source/build files until
+Run on a desktop with the repository's matching Node and pnpm versions
+and an installed Chromium. Build both entries first, then stop changing source/build files until
 this acceptance finishes:
 
 ```sh
-npm run build
-npm run build:node
-npm run test:dual-host -- --chromium=/absolute/path/to/chromium
+pnpm run build
+pnpm run build:node
+pnpm run test:dual-host --chromium=/absolute/path/to/chromium
 ```
 
 On Windows, use PowerShell with access to the owned process tree through
 `Get-CimInstance Win32_Process`. For example, after building both targets, run
 
 ```powershell
-npm.cmd run test:dual-host -- "--chromium=C:\Program Files\Google\Chrome\Application\chrome.exe"
+pnpm run test:dual-host "--chromium=C:\Program Files\Google\Chrome\Application\chrome.exe"
 ```
 
 The runner checks the dedicated Chromium profile path against the registered

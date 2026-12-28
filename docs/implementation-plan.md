@@ -14,7 +14,7 @@
 
 产品旅程从空隔离 BES_DATA 开始，只用可见 UI 创建任务、环境、卡片、字段与版本；执行验证必须使用同一份 UI 资料。内部 dispatch 补 dataset/proof、另一个 fixture 的 executionId、按钮成功提示均不能替代验收。模块测试仍可直接调用服务，但报告其前置；不把旧组件/接续夹具重新命名为新旅程。
 
-常用入口收敛到 package.json，产品纵向入口为 `npm run test:journey`。修改后运行受影响测试与实际 UI，保留失败日志；未经实际运行不写通过。Node/npm 在执行前核对，固定依赖不因纠偏而升级。安全、取消、来源真实性和耐久边界不降低。
+常用入口收敛到 package.json，产品纵向入口为 `pnpm run test:journey`。修改后运行受影响测试与实际 UI，保留失败日志；未经实际运行不写通过。Node/pnpm 在执行前核对，固定依赖不因纠偏而升级。安全、取消、来源真实性和耐久边界不降低。
 
 2026-09-28 用户授权实施 T1–T3，接续 [E01–E04 交接](refactor-handoffs/PRODUCT-M1-E01-E04-20260927.md) 的已有成果。此前独立复走发现的 number/dom-text 冲突已用显式 plain-decimal v1 修复，旧精确文本和旧固定版不改；dirty 编辑、字段归属、孤儿采集及结果定位一并补齐。冻结开发构建 `42ccf54` 的实施者可见数值 U01–U06、正常重启通过，acquiring 强杀恢复在 `c601ffa` 上通过。独立空根复走发现的派生草稿需求选择循环已补修，原现场恢复成功；独立同版三态、覆盖负例、双来源和最终重启均完成，录像中断/失败仍按实保留。不能把分段证据称为独立全程无中断录像。其余故障逐项按真实验证层级记录，见 [T1–T3 交接](refactor-handoffs/PRODUCT-T1-T3-20260928.md)。现暂停核心交互确认，不宣布 M1 最终完成；E05/E06、M2/M3、全面长测和打包未展开。
 
@@ -44,7 +44,7 @@
 目标：证明本地 Electron 内嵌页面可由人操作、可被 Puppeteer 控制、可被持续观察，并且不会连错宿主 UI。
 
 实现：
-1. 以 Forge + Vite + TypeScript 整合最小工程，保留已有文档和 .git；加入 React。用户已明确改用 Vite。锁定非预发布依赖、package-lock.json、engines 和 packageManager。
+1. 以 Forge + Vite + TypeScript 整合最小工程，保留已有文档和 .git；加入 React。用户已明确改用 Vite。锁定非预发布依赖、pnpm-lock.yaml、engines 和 packageManager。
 2. src/main/app.ts、window.ts 建立可信 UI 和一个 WebContentsView；实现 BrowserRegistry。
 3. 建立内部 CDP 连接，puppeteer-core 连接指定 target；在合成页执行导航、点击和读取。
 4. 实测 CDP 捕获与控制同时工作；验证新窗口、iframe、刷新、DevTools/detach。
@@ -53,7 +53,7 @@
 7. 验证 profile 持久化及 utility/worker 生命周期，确定发行运行时不依赖开发机的 Node 安装方式或版本管理器。
 
 交付与通过标准：
-- npm start 可开窗口，npm run test:integration 可复跑本地夹具。
+- pnpm run start 可开窗口，pnpm run test:integration 可复跑本地夹具。
 - 明确区分业务 target、UI target、新弹窗，绝不按 URL 猜测页面。
 - Puppeteer 操作和网络记录同时存在；通过一次 reload 后仍可继续。
 - rrweb 回放基础动作/滚动；不支持区域有记录，不宣称完整回放。
@@ -197,7 +197,7 @@ package.json 已提供常用入口：start、build、typecheck、test、test:wat
 
 2026-09-23 长测验收固定以下负载与判定，结果另记 verification.md：默认运行 30 分钟，每秒一轮唯一序列点击及 64 KiB JSON，每分钟追加 1 MiB JSON 和 HTTP checkpoint，页面持续 100 ms DOM 更新。记录实际轮数、调度延迟与超期，不能将慢处理后减少的轮数当作原负载达成。checkpoint 保存 P95 ≤2 s、摘要查询 P95 ≤500 ms、HTTP job 提交 P95 ≤300 ms；查询沿用固定字节预算。封存前后及新进程重开时独立核对动作/请求集合、正文和原件 hash、索引计数与 checkpoint 身份。此负载不代表任意站点的满负载，100 ms 界面可见反馈需单独测量。
 
-内存同时记录主进程 RSS/heap 和业务页面进程私有内存/JS heap，主进程数值包含合成夹具与测试逻辑。运行保护上限预先设为主进程 RSS 1 GiB、页面私有内存 512 MiB；它们是本次测试边界，不是产品 SLA。报告预热后窗口统计和变化斜率，不用有限时长或一次首尾差值证明永不增长。`npm run test:soak` 默认 30 分钟，`npm run test:soak -- --soak=1` 只做机制预检，`--soak=20` 可复跑原时长。
+内存同时记录主进程 RSS/heap 和业务页面进程私有内存/JS heap，主进程数值包含合成夹具与测试逻辑。运行保护上限预先设为主进程 RSS 1 GiB、页面私有内存 512 MiB；它们是本次测试边界，不是产品 SLA。报告预热后窗口统计和变化斜率，不用有限时长或一次首尾差值证明永不增长。`pnpm run test:soak` 默认 30 分钟，`pnpm run test:soak --soak=1` 只做机制预检，`--soak=20` 可复跑原时长。
 
 ## 11. 当前实施交接
 

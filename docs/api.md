@@ -18,7 +18,7 @@ owner 票据 60 秒、会话最多 15 分钟；撤销／到期取消受其控制
 
 ## 浏览器工作台连接（B1，2026-09-30）
 
-此入口与下文的业务 Agent `/v1` API 是不同权限主体。`npm run start:workbench` 使用隔离 Electron companion；B3 的 `npm run start:node -- --dev-cooperative-input` 使用独立 Node／Chromium 开发实例。普通 Electron 客户端不额外开放工作台监听。Vite 使用受控同源代理，不开放通用跨域 CORS 或任意可信 UI dispatch。
+此入口与下文的业务 Agent `/v1` API 是不同权限主体。`pnpm run start:workbench` 使用隔离 Electron companion；B3 的 `pnpm run start:node --dev-cooperative-input` 使用独立 Node／Chromium 开发实例。普通 Electron 客户端不额外开放工作台监听。Vite 使用受控同源代理，不开放通用跨域 CORS 或任意可信 UI dispatch。
 
 工作台使用 `POST /workbench/session` 交换一次配对票据、`POST /workbench/rpc` 调用显式方法、`POST /workbench/events` 读取认证后的 SSE。可信 Electron 主窗口正常 UI 明确选择项目与权限，票据／会话绑定实例和项目；短期凭据仅在内存中使用，不放 URL、构建产物或日志。关闭、隐藏、最小化或重载配对窗口会撤销关联授权。新的正常配对先撤销该签发器的旧授权，不能以两次正常配对冒充同时有效的多用户会话。精确 Host／Origin、过期和主体校验同时适用于事件流。
 
@@ -83,7 +83,7 @@ startValidation 的 executionMode 为 current-page-test 或默认 from-start-val
 
 客户端启动后，在其数据根目录的 `connection/agent-connection.json` 写入 `address`、`token`、`instanceId`、`processId`。开发与发行使用各自数据目录；从客户端显示的位置读取，不猜端口、不搜索真实账号目录。进程退出后删除连接文件；重启生成新 token。
 
-使用 `npm run start:agent` 时，可从仓库 `output/dev/latest.json` 找启动摘要、控制台日志、连接文件与生命周期文件路径；关联当前实例的核对方式见 [环境说明](environment.md#供-agent-诊断的开发启动入口)。启动摘要不包含 token，Forge 状态不能代替 `/v1/health`。
+使用 `pnpm run start:agent` 时，可从仓库 `output/dev/latest.json` 找启动摘要、控制台日志、连接文件与生命周期文件路径；关联当前实例的核对方式见 [环境说明](environment.md#供-agent-诊断的开发启动入口)。启动摘要不包含 token，Forge 状态不能代替 `/v1/health`。
 
 所有 `/v1` 请求携带 `Authorization: Bearer <token>`。不要输出、提交或复制 token 到技能或业务代码。Windows 在写入 token 前用新临时文件、移除继承 ACL 并仅授予当前用户访问，再原子替换连接文件；其他系统使用 `0600`。Host 只接受当前回环地址或对应端口的 localhost；Origin 只接受该 API 自身来源。普通本机程序不需要 Origin。无认证返回 401，非授权 Host/Origin 返回 403。
 

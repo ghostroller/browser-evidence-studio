@@ -18,7 +18,7 @@ export async function runRecoveryUiScenarios(studio: Studio): Promise<void> {
   const runId = randomUUID(), validationId = randomUUID(), runDir = path.join(studio.root, 'runs', runId);
   const store = await EvidenceStore.create(runDir, { id: runId, projectId: project.id, profileId: profile.id, kind: 'validate', mode: 'synthetic', objective: project.objective });
   const { manifest, entryPath } = await loadWorkflow(directory);
-  await registerValidation(store, { id: validationId, runId, projectId: project.id, profileId: profile.id, directory }, { manifest, entryPath, startedAt: new Date().toISOString(), inputSha256: fingerprintInput({ synthetic: true }), fingerprintBefore: await fingerprintWorkflow(directory, path.resolve('package-lock.json')) });
+  await registerValidation(store, { id: validationId, runId, projectId: project.id, profileId: profile.id, directory }, { manifest, entryPath, startedAt: new Date().toISOString(), inputSha256: fingerprintInput({ synthetic: true }), fingerprintBefore: await fingerprintWorkflow(directory, path.resolve('pnpm-lock.yaml')) });
   const checkpoint = await store.appendCheckpoint({ key: 'retained-before-interruption', title: '中断前已保存的合成 checkpoint', description: '恢复必须保留此记录', requirementIds: [], captureStartedAt: new Date().toISOString(), captureEndedAt: new Date().toISOString(), captureConsistency: 'consistent', artifactRefs: [] });
   const lock = JSON.parse(await readFile(path.join(runDir, 'writer.lock'), 'utf8'));
   await store.close();

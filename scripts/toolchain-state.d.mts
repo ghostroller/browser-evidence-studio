@@ -6,6 +6,7 @@ export interface ToolchainLease { mode: 'read' | 'write'; env: { BES_TOOLCHAIN_L
 export function acquireToolchainLease(workspace: string, options?: { mode?: 'read' | 'write'; env?: NodeJS.ProcessEnv; inheritedOnly?: boolean }): Promise<ToolchainLease>;
 export function checkoutAuthority(workspace: string): { key: string; port: number };
 export function sourceSnapshot(workspace: string): BuildFile[];
+export function isDevelopmentCache(entry: string): boolean;
 export function buildManifestPath(workspace: string, target: 'electron' | 'node'): string;
 export function writeBuildManifest(workspace: string, options: { target: 'electron' | 'node'; sourcesBefore?: BuildFile[] }): BuildIdentity;
 export function verifyBuildManifest(workspace: string, options: { target: 'electron' | 'node'; allowRendererChanges?: boolean }): BuildIdentity;

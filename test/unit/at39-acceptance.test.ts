@@ -35,7 +35,7 @@ describe('AT39 acceptance', () => {
     try {
       await writeFile(path.join(empty, 'verdict.md'), 'A completion claim alone is not an implementation.');
       const result = await assessAt39Completion({ nonce, fixed, signal: completion, reader,
-        delivered: () => inspectAt39Delivery(empty, empty, path.join(empty, 'package-lock.json')) });
+        delivered: () => inspectAt39Delivery(empty, empty, path.join(empty, 'pnpm-lock.yaml')) });
       expect(result).toMatchObject({ harnessCompleted: true, agentDelivered: false, businessVerified: false, passed: false });
     } finally { await rm(empty, { recursive: true, force: true }); }
   });

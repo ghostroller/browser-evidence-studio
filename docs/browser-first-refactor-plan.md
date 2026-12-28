@@ -68,12 +68,12 @@ B2 隔离设计可在 B1 期间准备；B4 的 Electron 冒烟从 B1 开始持�
 
 ## 4. B0：先证明当前工具能够观察
 
-**范围与依赖**：当前 dot 桌面、匹配 Node/npm、现有构建与隔离合成数据根。复用普通 Puppeteer；不新增 Agent 平台。
+**范围与依赖**：当前 dot 桌面、匹配 Node/pnpm、现有构建与隔离合成数据根。复用普通 Puppeteer；不新增 Agent 平台。
 
 **已经取得**：loopback HTTP/SSE/WS/CDP、真实 Electron UI/live/replay target、UI 到封存回放、临时拆分探针、公开 SPA 观察。详见工具链补充。生产 renderer 在普通 Vite 下缺桥白屏、整窗合成图超时、回放 SVG 图标缺失均已保留，不能抹掉或包装为全通过。
 
 **交付状态与剩余**：
-1. B1.2b 已交付 `npm run start:workbench`：新合成根、动态端口、实例清单与自有进程退出实测；B1.4已验证同一工作树两个同时运行的测试实例独立根／端口／profile及关闭，不外推为双工作树证明
+1. B1.2b 已交付 `pnpm run start:workbench`：新合成根、动态端口、实例清单与自有进程退出实测；B1.4已验证同一工作树两个同时运行的测试实例独立根／端口／profile及关闭，不外推为双工作树证明
 2. 记录前端改动至可见结果的实际步骤和耗时；保存默认保存点页、旧存档只读／派生页、字段选择与错误结果页的当前真实截图，标清缺失或尚未覆盖状态
 3. 明确如何取得 console/pageerror/requestfailed、DOM/style、UI/live/replay 分 target 图；原生视觉另留验证入口
 
@@ -198,11 +198,10 @@ B2 隔离设计可在 B1 期间准备；B4 的 Electron 冒烟从 B1 开始持�
 首切片推荐检查（测试名称基于当前仓库；新增 client 测试由实施者补充）：
 
 ```sh
-npm run typecheck
-npm test -- test/renderer test/unit/ui-ipc.test.ts test/unit/api-boundary.test.ts test/unit/test-mode.test.ts
-npm run build
-node test/desktop/launch.js --workspace-layout
-node test/desktop/launch.js --workspace-browser
+pnpm run typecheck
+pnpm run test test/renderer test/unit/ui-ipc.test.ts test/unit/api-boundary.test.ts test/unit/test-mode.test.ts
+pnpm run test:integration --workspace-layout
+pnpm run test:integration --workspace-browser
 git diff --check
 ```
 

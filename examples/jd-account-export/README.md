@@ -14,14 +14,13 @@
 
 ## 脱离客户端运行
 
-确认终端为 Node 24.21.0 / npm 11.19.0，仓库依赖已安装。独立入口使用单独的 Chrome 和新临时 profile，不读取或复制 Browser Evidence Studio profile：
+按[环境说明](../../docs/environment.md#安装和启动)安装仓库依赖，在仓库根目录运行。将两个示例路径换成本机 Chrome 可执行文件和仓库外的私有证据目录，路径含空格时保留双引号。独立入口使用新临时 Chrome profile，不读取或复制 Browser Evidence Studio profile。
 
-```powershell
-$env:BROWSER_EXECUTABLE_PATH = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
-npm.cmd run example:jd-account -- --headed --start-date 2026-01-01 --end-date 2026-09-24 --output 'D:\private-evidence\jd-run'
+```sh
+pnpm run example:jd-account --executable-path "/absolute/path/to/chrome" --headed --start-date 2026-01-01 --end-date 2026-09-24 --output "/private/path/to/jd-run"
 ```
 
-路径应替换为本机 Chrome 和私有证据目录。`--headed` 用于人工扫码；若页面需要登录而未传该参数，脚本停止，不把超时或空闲当作成功。可省略日期参数采集当前日历年；可用 `--max-pages`、`--max-orders` 调整保护上限。独立运行会删除本次创建的临时浏览器 profile，输出目录保留数据 JSON、事件及每个 checkpoint 的 PNG/HTML。
+也可用环境变量 `BROWSER_EXECUTABLE_PATH` 指定 Chrome，省略 `--executable-path` 及其值。`--headed` 用于人工扫码；若页面需要登录而未传该参数，脚本停止，不把超时或空闲当作成功。可省略日期参数采集当前日历年；可用 `--max-pages`、`--max-orders` 调整保护上限。独立运行会删除本次创建的临时浏览器 profile，输出目录保留数据 JSON、事件及每个 checkpoint 的 PNG/HTML。
 
 ## 录制证据和当前限制
 

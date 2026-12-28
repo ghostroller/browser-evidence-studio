@@ -39,7 +39,7 @@ if (recording) {
   // the ordinary runner's dependency-lock fingerprint valid in this layout.
   const manifest = JSON.parse(await readFile(path.join(workspace, 'package.json'), 'utf8'));
   await writeFile(path.join(buildDir, 'package.json'), JSON.stringify({ name: manifest.name, version: manifest.version, private: true, type: 'module', main: 'index.js' }, null, 2));
-  await writeFile(path.join(buildDir, 'package-lock.json'), await readFile(path.join(workspace, 'package-lock.json')));
+  await writeFile(path.join(buildDir, 'pnpm-lock.yaml'), await readFile(path.join(workspace, 'pnpm-lock.yaml')));
   // app.setPath('userData') runs before ready and single-instance locking.
   await mkdir(path.join(root, 'data'), { recursive: true });
 } else {

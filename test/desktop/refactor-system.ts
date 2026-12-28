@@ -33,7 +33,7 @@ export async function runRefactorSystemScenario(studio: Studio): Promise<Record<
   try {
     if (studio.active) await studio.seal(); if (studio.state().session) await studio.closeSession();
     const directory = path.join(studio.root, 'fixed-source-business'); await mkdir(directory);
-    await writeFile(path.join(directory, 'package-lock.json'), '{"lockfileVersion":3}');
+    await writeFile(path.join(directory, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\nimporters:\n  .: {}\n");
     await writeFile(path.join(directory, 'workflow.json'), JSON.stringify({ schemaVersion: 1, workflowId: 'fixed-source-business', driver: 'puppeteer', entry: './run.mjs', exportName: 'run', requirements: [{ id: 'orders', checkpointKey: 'orders', description: 'Two displayed amounts', dataset: 'orders' }] }));
     await writeFile(path.join(directory, 'run.mjs'), `export async function run({page,input,reporter,steps}) {
       const result=await steps.run({stepId:'orders',run:async ctx=>{
@@ -168,7 +168,7 @@ export async function runRefactorSystemScenario(studio: Studio): Promise<Record<
 async function runProductionJsonSourceChain(studio:Studio,projectId:string,origin:string){
   const run=studio.required(),page=studio.current(),sourceUrl=origin+'/api/orders';
   const directory=path.join(studio.root,'json-source-business');await mkdir(directory);
-  await writeFile(path.join(directory,'package-lock.json'),'{"lockfileVersion":3}');
+  await writeFile(path.join(directory,'pnpm-lock.yaml'),"lockfileVersion: '9.0'\nimporters:\n  .: {}\n");
   await writeFile(path.join(directory,'workflow.json'),JSON.stringify({schemaVersion:1,workflowId:'json-source-business',driver:'puppeteer',entry:'./run.mjs',exportName:'run',requirements:[{id:'orders-json',checkpointKey:'orders-json',description:'Captured JSON order amounts',dataset:'orders-json'}]}));
   await writeFile(path.join(directory,'run.mjs'),`export async function run({page,input,reporter,steps}){
     const result=await steps.run({stepId:'orders-json',run:async()=>{
@@ -193,11 +193,11 @@ async function runProductionJsonSourceChain(studio:Studio,projectId:string,origi
   const variants=[] as Array<{variant:string;overall:string;sourceVerdict:string;sourceRef:string}>;
   for(const variant of ['good','wrong-value']){
     const executionId=randomUUID(),managed=await studio.executions.begin({executionId,projectId,materialRevisionId:revision.revisionId,materialContentHash:revision.contentHash,
-      directory,dependencyLockPath:path.join(directory,'package-lock.json'),input:{variant},mode:'current-page-test',runId:run.id,pageId:page.pageId,environmentRef:'real-electron-puppeteer'});
+      directory,dependencyLockPath:path.join(directory,'pnpm-lock.yaml'),input:{variant},mode:'current-page-test',runId:run.id,pageId:page.pageId,environmentRef:'real-electron-puppeteer'});
     let sourceRef='';
     try{
       const transport=new GateTransport(await SocketTransport.connect(studio.endpoint));
-      const result=await (await startWorkflow({directory,input:{variant},targetId:page.targetId,transport,dependencyLockPath:path.join(directory,'package-lock.json'),
+      const result=await (await startWorkflow({directory,input:{variant},targetId:page.targetId,transport,dependencyLockPath:path.join(directory,'pnpm-lock.yaml'),
         snapshotDirectory:managed.snapshotDirectory,execution:{binding:managed.binding,datasets:managed.datasets,saveStep:managed.saveStep},beforeWorker:managed.prepared,
         hooks:{checkpoint:async()=>({id:'unused'}),emitData:async()=>{},assertion:async()=>{},progress:async()=>{},requestHuman:async()=>{},attachArtifact:async()=>{
           await page.capture!.flush();

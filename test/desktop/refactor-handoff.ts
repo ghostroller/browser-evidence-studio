@@ -30,7 +30,7 @@ export async function runRefactorHandoffScenario(studio: Studio, siteUrl: string
     if (studio.state().session) await studio.closeSession();
     const directory = path.join(studio.root, 'handoff-business');
     await mkdir(directory);
-    await writeFile(path.join(directory, 'package-lock.json'), '{"lockfileVersion":3}');
+    await writeFile(path.join(directory, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\nimporters:\n  .: {}\n");
     await writeFile(path.join(directory, 'workflow.json'), JSON.stringify({ schemaVersion: 1, workflowId: 'handoff-business',
       driver: 'puppeteer', entry: './run.mjs', exportName: 'run', requirements: [
         { id: 'observed', checkpointKey: 'observed', description: 'A synthetic result is present', dataset: 'observations' },
@@ -364,7 +364,7 @@ async function runLiveHandoffScenario(studio: Studio, siteUrl: string): Promise<
     report.acceptance = await assessAt39Completion({ nonce, fixed: { projectId, revisionId: revision.revisionId,
       contentHash: revision.contentHash }, signal: completedSignal, reader: studio.executions,
       delivered: () => inspectAt39Delivery(workflowDir, completedSignal.evidenceDirectory,
-        path.join(app.getAppPath(), 'package-lock.json')) });
+        path.join(app.getAppPath(), 'pnpm-lock.yaml')) });
     report.passed = report.acceptance.passed;
     return report;
   } catch (error) { report.error = String(error); throw error; }

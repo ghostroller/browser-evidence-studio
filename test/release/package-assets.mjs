@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import * as asar from '@electron/asar';
 import { releaseEntrypoints, verifyReleaseAssetClosure } from './asset-closure.mjs';
 
@@ -25,7 +25,8 @@ const external = [
   'browser-evidence-studio/references/validation.md',
   'browser-evidence-studio/references/workflow.md',
   'orders/package.json',
-  'orders/package-lock.json',
+  'orders/pnpm-lock.yaml',
+  'orders/pnpm-workspace.yaml',
   'orders/standalone.mjs',
   'orders/run.mjs',
   'orders/input.schema.json',
@@ -71,7 +72,34 @@ assert.ok(
 );
 const packageJson = JSON.parse(asar.extractFile(archive, 'package.json').toString('utf8'));
 assert.equal(packageJson.main, '.vite/build/index.js');
+const workspace = path.resolve(import.meta.dirname, '../..');
+// Packager strips packageManager from app.asar. Match the shipped runtime
+// dependencies and lock bytes, and check the manager on the installable project.
+const project = JSON.parse(readFileSync(path.join(workspace, 'package.json'), 'utf8'));
+assert.deepEqual(packageJson.dependencies, project.dependencies);
+assert.ok(entries.has('pnpm-lock.yaml'), 'Missing Studio runtime lock');
+assert.ok(!entries.has('package-lock.json'), 'Unexpected npm runtime lock');
+assert.deepEqual(
+  asar.extractFile(archive, 'pnpm-lock.yaml'),
+  readFileSync(path.join(workspace, 'pnpm-lock.yaml')),
+  'Studio runtime lock differs from the checkout',
+);
+for (const name of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']) {
+  assert.deepEqual(
+    readFileSync(path.join(resources, 'orders', name)),
+    readFileSync(path.join(workspace, 'examples/orders', name)),
+    'Standalone dependency input differs: ' + name,
+  );
+}
+for (const name of ['package-lock.json', 'node_modules']) {
+  assert.ok(
+    !existsSync(path.join(resources, 'orders', name)),
+    'Unexpected standalone resource: ' + name,
+  );
+}
 const example = JSON.parse(readFileSync(path.join(resources, 'orders/package.json'), 'utf8'));
+assert.match(example.packageManager, /^pnpm@/);
+assert.equal(example.packageManager, project.packageManager);
 assert.ok(
   example.dependencies['puppeteer-core'] && example.dependencies.ajv,
   'Independent dependencies must be declared',

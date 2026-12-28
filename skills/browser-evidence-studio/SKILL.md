@@ -5,7 +5,7 @@ description: 接续 Browser Evidence Studio 已固定资料版本的项目任务
 
 从可信客户端生成的 `task.md`、`manifest.json` 与 `access.json` 接续。先校验 task.md 的 SHA-256 与固定 revisionId/contentHash，再核对 access.json 的当前实例、授权范围与有效期；从其中标明的当前用户专用连接文件读取 address/token，核对 `/v1/health` 的 instanceId。授权 ID 是范围标识，不是 Bearer；只保留 token 在进程内，不放进聊天、Git 或交接文件。详见 [references/handoff.md](references/handoff.md)。没有有效交接或授权时，请人在可信客户端准备新授权，不从受保护的 state 猜授权 ID。
 
-开发实例可以用 `npm run start:agent` 的 `output/dev/latest.json` 定位连接及日志；安装版以可信客户端展示或交接文件为准。再读 `/v1/capabilities`、带 `authorizationId` 的 `/v1/state` 和固定资料，按 ID 读取有界证据。不要输出 Cookie、登录 profile、完整 DOM 或 base64。
+开发实例可以用 `pnpm run start:agent` 的 `output/dev/latest.json` 定位连接及日志；安装版以可信客户端展示或交接文件为准。再读 `/v1/capabilities`、带 `authorizationId` 的 `/v1/state` 和固定资料，按 ID 读取有界证据。不要输出 Cookie、登录 profile、完整 DOM 或 base64。
 
 用户先在独立登录环境准备网站状态，再示范并通过统一保存点/字段工作区形成资料。`active=null` 可以同时有已准备的 session；在相应授权范围内，通过 session 页面路由探索或接续执行，不需要重录登录或示范。规范目标读取固定资料的 `taskBrief`；旧版本缺失时保持未固定，不用当前 Project.objective 补写历史。技术输出/来源映射由 Agent 根据这些资料提出，经正常可读确认入口固定为新版本，不让用户填写内部 ID 或 proof JSON。具体映射与执行见 validation.md。
 

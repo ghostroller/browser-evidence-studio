@@ -12,24 +12,32 @@
 
 ## 无需 Electron 的独立测试
 
-确认当前终端使用 Node 24.21.0 / npm 11.19.0，安装或版本切换方式不限。在仓库根目录指定一个已安装的独立 Chrome：
+准备 Node 24.21.0 和 pnpm 12.31.0。在仓库根目录指定已安装的 Chrome，再运行独立测试。
+
+Windows PowerShell
 
 ```powershell
 $env:BROWSER_EXECUTABLE_PATH = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
-npm.cmd run test:example
+pnpm run test:example
 ```
 
-将路径替换为本机 Chrome 的实际位置。该命令将本目录复制到仓库外新目录，以本目录的 package-lock.json 独立安装，再启动 Node 合成站点、执行五个变体并关闭浏览器及站点；运行时不需要客户端或仓库 node_modules。未设置 `BROWSER_EXECUTABLE_PATH` 时测试会跳过，不能视为通过。每个变体的报告写入终端显示的临时目录；预期失败变体返回非零码，由测试核对结果。
+macOS 或 Linux 的 POSIX shell
+
+```sh
+BROWSER_EXECUTABLE_PATH="/absolute/path/to/chrome" pnpm run test:example
+```
+
+将路径替换为本机 Chrome 的实际位置。该命令将本目录复制到仓库外新目录，按示例自己的 `pnpm-workspace.yaml` 和 `pnpm-lock.yaml` 独立安装，再启动 Node 合成站点、执行五个变体并关闭浏览器及站点；运行时不需要客户端或仓库 node_modules。未设置 `BROWSER_EXECUTABLE_PATH` 时测试会跳过，不能视为通过。每个变体的报告写入终端显示的临时目录；预期失败变体返回非零码，由测试核对结果。
 
 ## 独立交付入口
 
-单次执行使用 `standalone.mjs`。把本目录的 `package.json`、`package-lock.json`、`standalone.mjs`、`run.mjs`、`input.schema.json`、`output.schema.json` 复制到仓库外业务目录，在该目录运行 `npm ci`；它仅安装本样例声明的 `puppeteer-core` 和 Ajv。还需要 Node、一个已运行的合成站点及受支持的 Chrome。`workflow.json` 用于客户端登记，不是独立入口的执行依赖。浏览器由 `--executable-path` 或 `BROWSER_EXECUTABLE_PATH` 指定：
+单次执行使用 `standalone.mjs`。把本目录的 `package.json`、`pnpm-workspace.yaml`、`pnpm-lock.yaml`、`standalone.mjs`、`run.mjs`、`input.schema.json`、`output.schema.json` 复制到仓库外业务目录，在该目录运行 `pnpm install --frozen-lockfile`；该命令按锁文件安装本样例声明的 `puppeteer-core`、Ajv 及其传递依赖。还需要 Node、一个已运行的合成站点及受支持的 Chrome。`workflow.json` 用于客户端登记，不是独立入口的执行依赖。浏览器由 `--executable-path` 或 `BROWSER_EXECUTABLE_PATH` 指定：
 
-```powershell
-node examples/orders/standalone.mjs --url http://127.0.0.1:合成端口 --executable-path 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+```sh
+node standalone.mjs --url http://127.0.0.1:合成端口 --executable-path "/absolute/path/to/chrome"
 ```
 
-将 URL 替换为正在运行的合成站点地址。此单次入口不会启动站点：可使用客户端“合成站点”提供的地址，也可由 Node 调用 `test/fixtures/site/index.ts` 的 `startFixture()` 托管同一测试夹具；上面的 `test:example` 已自动完成后一种方式。脚本面向这套合成订单页面，不能把 URL 换成任意真实商城并期待通用采集。
+将 URL 替换为正在运行的合成站点地址，路径替换为本机 Chrome 可执行文件的绝对路径。此单次入口不会启动站点：可使用客户端“合成站点”提供的地址，也可由 Node 调用 `test/fixtures/site/index.ts` 的 `startFixture()` 托管同一测试夹具；上面的 `test:example` 已自动完成后一种方式。脚本面向这套合成订单页面，不能把 URL 换成任意真实商城并期待通用采集。
 
 `--login --review` 显示浏览器并在终端等待明确交还；`--headed` 可单独显示浏览器。超时或空闲不代表登录成功，交还后还会检查真实页面状态。所有浏览器状态均使用 Puppeteer 新建的临时 profile，不访问已有真实账号 profile。
 

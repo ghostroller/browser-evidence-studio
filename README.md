@@ -8,24 +8,23 @@
 
 ## 开发启动
 
-在实际开发工作树的根目录执行命令；主目录为 `D:\workspace\browser-evidence-studio`，独立工作树使用各自路径。自行安装或选择 Node 24.21.0 / npm 11.19.0，项目不限制安装方式或版本管理器。在 PowerShell 中核对版本后运行：
+在当前工作树的根目录使用 Node 24.21.0 和 pnpm 12.31.0。使用 Corepack 的终端可先执行一次 `corepack enable pnpm`，再核对版本并启动。
 
-```powershell
-Set-Location D:\workspace\browser-evidence-studio
+```sh
 node --version
-npm.cmd --version
-npm.cmd ci
-npm.cmd run setup:electron
-npm.cmd start
+pnpm --version
+pnpm install --frozen-lockfile
+pnpm run setup:electron
+pnpm run start
 ```
 
-预期 Node 为 `v24.21.0`、npm 为 `11.19.0`。进入目录或存在 `.node-version` 不代表当前终端已切换版本，执行项目前应核对输出。版本要求和安装说明见 [环境与依赖](docs/environment.md#安装和启动)。项目已提供依赖清单与锁文件，不需要全局安装 Electron 或 Puppeteer。
+前两条命令应分别输出 `v24.21.0` 和 `12.31.0`。项目用 `package.json` 指定 pnpm 版本，用 `pnpm-lock.yaml` 锁定依赖。安装说明和平台差异见[环境与依赖](docs/environment.md#安装和启动)。
 
 构建使用 Electron Forge + Vite + React，根包采用 `"type": "module"`。源码与配置统一使用 ESM，Forge/Vite 配置使用 TypeScript；为保留 Electron sandbox，preload 单独打包为 `preload.cjs`。类型检查独立执行，模块边界及安装问题见 [环境与依赖](docs/environment.md)。
 
 ## 第一次操作
 
-首次体验可在开发构建后运行 `npm.cmd run demo:product`，它启动可见应用和本机合成订单站点，并打印全新的隔离数据目录与登录入口；不会替你创建任务、环境或资料。不要用真实账号做工具测试。
+首次体验可在开发构建后运行 `pnpm run demo:product`，它启动可见应用和本机合成订单站点，并打印全新的隔离数据目录与登录入口；不会替你创建任务、环境或资料。不要用真实账号做工具测试。
 
 1. 新建项目并填写目标；添加登录环境，填写名称和入口，点击“打开环境”。此时未录制，可以完成人工登录、检查并保留环境。
 2. 准备好业务页面后开始录制，点击“记录当前结果”。保存点会立即出现在“保存点与字段”工作区，可编辑标题和说明；“查看来源”打开对应原件。
@@ -50,24 +49,25 @@ npm.cmd start
 
 | 命令 | 用途 |
 | --- | --- |
-| `npm.cmd start` | 启动开发客户端 |
-| `npm.cmd run build` | 构建 main、preload、renderer 和 runner worker |
-| `npm.cmd run demo:product` | 启动空隔离数据的可见合成演示（先 build） |
-| `npm.cmd run test:journey` | 从空数据经可见 UI 完成同版任务与退出重开验证 |
-| `npm.cmd run typecheck` | TypeScript 类型检查 |
-| `npm.cmd test` | 单元、renderer 组件与合成站点测试 |
-| `npm.cmd run test:integration` | 构建后执行真实 Electron 场景、profile 重启、五种强杀恢复与再次重开，以及退出诊断 |
-| `npm.cmd run test:desktop` | `test:integration` 的别名 |
-| `npm.cmd run test:soak` | 在桌面场景中加入 30 分钟固定合成负载、性能与证据重开检查；追加 `-- --soak=1` 可做短预检 |
-| `npm.cmd run test:example` | 独立 Chrome 中执行普通 Puppeteer 示例；需设置 `BROWSER_EXECUTABLE_PATH`，未设置时跳过 |
-| `npm.cmd run package` | 生成未签名的应用目录 |
-| `npm.cmd run make` | 生成 Windows ZIP 分发包 |
+| `pnpm run start` | 启动开发客户端 |
+| `pnpm run build` | 构建 main、preload、renderer 和 runner worker |
+| `pnpm run demo:product` | 启动空隔离数据的可见合成演示（先 build） |
+| `pnpm run test:journey` | 从空数据经可见 UI 完成同版任务与退出重开验证 |
+| `pnpm run check` | 检查源码、工具类型、lint 和渐进格式 |
+| `pnpm run typecheck` | TypeScript 类型检查 |
+| `pnpm run test` | 单元、renderer 组件与合成站点测试 |
+| `pnpm run test:integration` | 构建后执行真实 Electron 场景、profile 重启、五种强杀恢复与再次重开，以及退出诊断 |
+| `pnpm run test:desktop` | `test:integration` 的别名 |
+| `pnpm run test:soak` | 在桌面场景中加入 30 分钟固定合成负载、性能与证据重开检查；追加 `--soak=1` 可做短预检 |
+| `pnpm run test:example` | 独立 Chrome 中执行普通 Puppeteer 示例；需设置 `BROWSER_EXECUTABLE_PATH`，未设置时跳过 |
+| `pnpm run package` | 生成未签名的应用目录 |
+| `pnpm run make` | 生成 Windows ZIP 分发包 |
 
 桌面测试使用独立的 `output/desktop-<时间戳>/` 数据目录，保存日志、证据及 `desktop-summary.json`。默认覆盖 19 个 Electron 进程；只有主场景、profile 重启、各恢复和退出诊断断言全部成功，总结果才通过。强杀进程和无完成报告的正常关窗本身不计测试通过。打包输出在 `out/`；命令存在不代表发行验收已完成。
 
 ## 数据与协作边界
 
-- 开发数据默认保存在 `%APPDATA%\BrowserEvidenceStudio-dev`，打包应用使用 `%APPDATA%\BrowserEvidenceStudio`；开发和测试可用 `BES_DATA` 指定独立目录。项目/profile 隔离登录状态，每次录制和验证分别保存 run。
+- Windows 开发数据默认保存在 `%APPDATA%\BrowserEvidenceStudio-dev`，打包应用使用 `%APPDATA%\BrowserEvidenceStudio`；开发和测试可用 `BES_DATA` 指定独立目录。项目/profile 隔离登录状态，每次录制和验证分别保存 run。
 - “连接与环境”显示本机 HTTP 地址与 `connection/agent-connection.json` 路径。agent 按 [HTTP 协议](docs/api.md) 使用该连接文件；访问令牌每次启动生成，不写入仓库。
 - 人工持有控制权时，受管执行连接阻断新操作；停止、超时和未回复都不会被当作人工处理成功。checkpoint 输入蒙版只阻止输入，不冻结站点脚本或网络。
 - 原始证据追加保存；缺失、截断和真实空值分别记录。默认读取摘要，再按 ID 获取有界正文。页面和保存的数据均作为不可信输入。

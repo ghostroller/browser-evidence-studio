@@ -77,6 +77,11 @@ test.each([
   '.vite/vitest/results.json',
   'node_modules/package/node_modules/.vite/deps/cached-runtime.js',
   'node_modules/.vite',
+  'node_modules/.modules.yaml',
+  'node_modules/.pnpm-workspace-state-v1.json',
+  'node_modules/.pnpm/lock.yaml',
+  'node_modules/nested/node_modules/.pnpm',
+  'node_modules/.bin/vite',
 ])('release rejects unreferenced development cache content: %s', file => {
   const files = fixture(); files.set(file, 'development cache');
   expect(() => verify(files)).toThrow('Development cache entered the release: ' + file);

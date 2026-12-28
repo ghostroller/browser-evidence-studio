@@ -7,7 +7,7 @@ import { configureBrowserEnvironment, browserEnvironmentMetadata } from './envir
 // Intentionally separate from app.ts: no Studio, debugger, Puppeteer, recorder,
 // business preload, evidence store or agent control server is initialized here.
 const root = process.env.BES_BASELINE_ROOT;
-if (!root || !path.isAbsolute(root)) throw new Error('Start with npm run browser:baseline');
+if (!root || !path.isAbsolute(root)) throw new Error('Start with pnpm run browser:baseline');
 const verify = process.env.BES_BASELINE_VERIFY === '1';
 configureBrowserEnvironment();
 const userData = path.join(root, 'profile');

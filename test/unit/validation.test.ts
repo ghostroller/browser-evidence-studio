@@ -76,7 +76,7 @@ test('fingerprint includes source, build, config and lock; entries cannot escape
     await writeFile(path.join(directory, 'run.mjs'), 'export const run = async () => {};');
     await writeFile(path.join(directory, 'dist', 'run.js'), 'export const built = true;');
     await writeFile(path.join(directory, 'config.json'), '{"variant":"a"}');
-    await writeFile(path.join(directory, 'package-lock.json'), '{"lockfileVersion":3}');
+    await writeFile(path.join(directory, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\nimporters:\n  .: {}\n");
     await writeFile(path.join(temp, 'outside.mjs'), 'export const run = async () => {};');
     const first = await fingerprintWorkflow(directory);
     assert.equal(first.files.length, 5);
@@ -103,7 +103,7 @@ async function withWorker(script: string, run: (directory: string, workerPath: s
   try {
     await writeFile(path.join(directory, 'workflow.json'), JSON.stringify({ ...manifest, humanPoints: [{ id: 'confirm', description: 'Explicit synthetic confirmation' }] }));
     await writeFile(path.join(directory, 'run.mjs'), 'export const run = async () => {};');
-    await writeFile(path.join(directory, 'package-lock.json'), '{"lockfileVersion":3}');
+    await writeFile(path.join(directory, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\nimporters:\n  .: {}\n");
     const workerPath = path.join(directory, 'test-worker.mjs');
     await writeFile(workerPath, script);
     const raw: ProtocolTransport = { send: () => {}, close: () => raw.onclose?.() };

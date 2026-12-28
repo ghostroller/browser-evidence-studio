@@ -4,11 +4,13 @@
 
 ## 操作
 
-在仓库根目录准备项目规定的 Node/npm 与已安装的 Chrome。默认使用 Windows 的 `C:\Program Files\Google\Chrome\Application\chrome.exe`，也可以用 `BROWSER_EXECUTABLE_PATH` 指定浏览器。若尚无与工作树匹配的构建，先运行 `npm.cmd run build`。
+按[环境说明](../../docs/environment.md#安装和启动)准备 Node、pnpm 和仓库依赖，并安装 Chrome。若尚无与工作树匹配的构建，在仓库根目录先运行 `pnpm run build`。
 
-```powershell
+默认 Chrome 路径为 Windows 的 `C:\Program Files\Google\Chrome\Application\chrome.exe`。在其他平台或自定义安装时，先把 `BROWSER_EXECUTABLE_PATH` 设为本机浏览器的绝对路径。PowerShell 使用 `$env:BROWSER_EXECUTABLE_PATH = '本机路径'`，macOS 或 Linux 的 POSIX shell 使用 `export BROWSER_EXECUTABLE_PATH="/absolute/path/to/chrome"`。然后运行以下命令。
+
+```sh
 node --test examples/pdd-recent/orders.test.mjs
-npm.cmd run example:pdd-recent
+pnpm run example:pdd-recent
 ```
 
 1. 在新开的无痕窗口确认是拼多多官网 `https://mobile.pinduoduo.com/login.html`。自行选择登录方式并完成验证。不要把二维码、验证码或凭据交给脚本或发到聊天里。

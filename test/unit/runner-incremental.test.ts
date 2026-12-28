@@ -25,7 +25,7 @@ async function fixture(script: string, run: (options: StartWorkflowOptions, serv
   const source = path.join(root, 'source'), output = path.join(root, 'output'); await mkdir(source); await mkdir(output);
   await writeFile(path.join(source, 'run.mjs'), `export async function run(){return 'frozen-v1';}`);
   await writeFile(path.join(source, 'workflow.json'), JSON.stringify({ schemaVersion: 1, driver: 'puppeteer', workflowId: 'incremental-test', entry: './run.mjs', exportName: 'run', requirements: [{ id: 'orders', checkpointKey: 'orders', description: 'Must remain user-defined', dataset: 'orders' }] }));
-  await writeFile(path.join(source, 'package-lock.json'), '{"lockfileVersion":3}');
+  await writeFile(path.join(source, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\nimporters:\n  .: {}\n");
   const workerPath = path.join(output, 'test-worker.mjs'); await writeFile(workerPath, preamble + script);
   const binding: ExecutionBinding = { schemaVersion: 1, executionId: 'execution', projectId: 'project', materialRevisionId: 'v1', materialContentHash: 'fixed-material-hash', codeFingerprint: (await fingerprintWorkflow(source)).sha256, inputFingerprint: fingerprintInput({}), environmentRef: 'synthetic-node', mode: 'current-page-test' };
   const service = await PersistentDatasetService.open(root, binding);

@@ -18,6 +18,8 @@ export const formattedFiles = [
   'scripts/toolchain.mjs',
   'test/release/asset-closure.mjs',
   'test/release/package-assets.mjs',
+  'test/release/orders-standalone.test.mjs',
+  'test/unit/workflow-lock.test.ts',
   'test/unit/hmr-failure-cleanup.test.ts',
   'test/unit/resource-cleanup.test.ts',
   'test/unit/code-quality.test.ts',

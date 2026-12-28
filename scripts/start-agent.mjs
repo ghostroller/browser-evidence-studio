@@ -45,7 +45,7 @@ export async function startAgentDevelopment({ workspace = projectRoot, env = pro
   const handles = Object.fromEntries(['stdout', 'stderr', 'console'].map(key => [key, openSync(files[key], 'wx')]));
   const summary = {
     schemaVersion: 1, launchId, startedAt, updatedAt: startedAt, status: 'starting',
-    command: ['npm', 'run', 'start:agent'], workspace, dataRoot,
+    command: ['pnpm', 'run', 'start:agent'], workspace, dataRoot,
     dataRootSource: env.BES_DATA ? 'BES_DATA' : 'default-development',
     launcher: { processId: process.pid, startedAt, nodeVersion: process.version },
     child: { executable, args, processId: null, startedAt: null },

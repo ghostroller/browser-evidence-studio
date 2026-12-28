@@ -12,7 +12,7 @@ export async function implementProductTask(directory:string,revision:TaskMateria
   const requirement=requirements[0];await mkdir(directory,{recursive:true});
   const numeric=field.valueType==='number';
   await writeFile(path.join(directory,'implementation.json'),JSON.stringify({materialContentHash:revision.contentHash,fields:[{fieldId:field.id,outputPath:'/amount',sourceProof:{kind:'dom-text',sourceUrl,nodeAttribute:{name:'data-field',value:'amount'},entityAttribute:'data-entity',outputEntityPath:'/id',...(numeric?{valueInterpretation:{kind:'plain-decimal',version:1}}:{})}}]},null,2));
-  await writeFile(path.join(directory,'package-lock.json'),'{"lockfileVersion":3}');
+  await writeFile(path.join(directory,'pnpm-lock.yaml'),"lockfileVersion: '9.0'\nimporters:\n  .: {}\n");
   await writeFile(path.join(directory,'workflow.json'),JSON.stringify({schemaVersion:1,workflowId:'ui-authored-orders',driver:'puppeteer',entry:'./run.mjs',exportName:'run',requirements:[{id:requirement.id,checkpointKey:'orders',description:requirement.description,dataset:requirement.dataset}]},null,2));
   await writeFile(path.join(directory,'run.mjs'),`export async function run({page,input,reporter,steps}) {
     return steps.run({stepId:'orders',run:async ctx=>{

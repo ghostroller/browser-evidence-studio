@@ -2,7 +2,11 @@
 
 本文件是当前规范与进度的索引，不复制全部实现历史。每次接续只读取当前任务需要的文档。
 
-## 当前进度 · 2026-12-13 拼多多首屏订单独立采集
+## 当前进度 · 2026-12-28 pnpm 迁移
+
+根项目与独立订单示例使用 pnpm 12.31.0。新工作树按[环境与依赖](environment.md#安装和启动)安装，迁移前的命令记录仅用于追溯历史。实际验证与未测范围见[验证记录](verification.md#2026-12-28-pnpm-迁移)。
+
+## 已完成 · 2026-12-13 拼多多首屏订单独立采集
 
 - [只读示例与运行方法](../examples/pdd-recent/README.md) 用于账户所有者手动登录后的限量导出。范围与[验证记录](verification.md#2026-12-13-拼多多首屏订单独立采集)单列，未覆盖桌面资料绑定及来源核验。
 
@@ -54,7 +58,7 @@
 - [浏览器优先重构计划](browser-first-refactor-plan.md)：当前阶段与下一步的规划入口，细化 B0–B4 的依赖、交付、验收与迁移边界；B1.1–B1.4、B2及B3指定开发纵向已交付；B4指定兼容收口已完成，实际范围与限制见下方交接。
 - [B1.1 实现与实际验收](refactor-handoffs/BROWSER-FIRST-B11-20260930.md)：类型化 client／Electron adapter 的源码、构建与通过范围；同时保留原生 focus 失败及未测部分。
 - [B1.2a 传输核心与验证](refactor-handoffs/BROWSER-FIRST-B12A-20260930.md)：隔离 session／dispatch／HTTP／SSE 的纯内存测试及安全反例复验；记录该历史切片尚未接应用的范围。
-- [B1.2b 真实合成浏览器纵向](refactor-handoffs/BROWSER-FIRST-B12B-20260930.md)：已实现 `npm run start:workbench`、真实 UI 配对、共享项目元数据表单与磁盘／SSE／Electron 回读；含构建、实际通过与保留失败。记录该历史节点的受限 metadata 页面；后续资料纵向见 B1.3。
+- [B1.2b 真实合成浏览器纵向](refactor-handoffs/BROWSER-FIRST-B12B-20260930.md)：已实现浏览器工作台入口、真实 UI 配对、共享项目元数据表单与磁盘／SSE／Electron 回读；含构建、实际通过与保留失败。记录该历史节点的受限 metadata 页面；后续资料纵向见 B1.3。
 
 - [B1.3 真实资料编辑与发布](refactor-handoffs/BROWSER-FIRST-B13-20260930.md)：同一编辑组件、显式资料范围、已封存来源、保存点／字段／注释／复制／唯一固定版／派生新当前副本及两端回读；含丢回执与冲突证据。后续只读结果与并发实例等证据见B1.4。
 

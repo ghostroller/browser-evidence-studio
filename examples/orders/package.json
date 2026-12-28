@@ -6,7 +6,7 @@
   "engines": {
     "node": ">=24.21.0 <25"
   },
-  "packageManager": "npm@11.19.0",
+  "packageManager": "pnpm@12.31.0",
   "scripts": {
     "start": "node standalone.mjs"
   },
