@@ -39,7 +39,12 @@
     "start:node": "node scripts/toolchain.mjs start-node",
     "test:hmr": "node --import tsx scripts/check-hmr.ts",
     "setup:electron": "install-electron",
-    "audit:dependencies": "npm audit --registry=https://registry.npmjs.org"
+    "audit:dependencies": "npm audit --registry=https://registry.npmjs.org",
+    "typecheck:tooling": "tsc --noEmit -p tsconfig.tooling.json",
+    "lint": "eslint . && node scripts/code-quality.mjs",
+    "format:check": "node scripts/format-check.mjs",
+    "format": "node scripts/format-check.mjs --write",
+    "check": "npm run typecheck && npm run typecheck:tooling && npm run lint && npm run format:check"
   },
   "dependencies": {
     "ajv": "8.20.0",
