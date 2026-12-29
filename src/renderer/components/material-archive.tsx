@@ -16,7 +16,9 @@ const COLLECTIONS: Collection[] = ['requirements', 'fields', 'checkpoints', 'ann
 const names: Record<Collection, string> = { requirements: '需求', fields: '字段', checkpoints: '保存点', annotations: '注释', recordingRefs: '来源录制' };
 type Fixed = { revisionId: string; contentHash: string; displayNumber?: number; taskBrief?: { objective: string; scope: string } };
 export type ArchiveExitGuard = React.MutableRefObject<(() => boolean) | null>;
+export type ArchiveListState = { status: 'loading' | 'ready' } | { status: 'failed'; error: string };
 interface Props {
+  listState: ArchiveListState;
   active: boolean; catalog: MaterialCatalog | null; drafts: Page<DraftSummary>; revisions: Page<RevisionSummary>;
   viewedRevision: Fixed | null; viewedPages: Record<Collection, Page<any>>; pending: string; draftReady: boolean;
   recordingArchive?: React.ReactNode; recordingGuardRef?: ArchiveExitGuard; exitGuardRef: ArchiveExitGuard;
@@ -32,7 +34,7 @@ interface Props {
 }
 /** Catalog navigation only. All durable actions reuse the workbench's existing service commands. */
 export function MaterialArchivePanel(props: Props) {
-  const { catalog, drafts, revisions, viewedRevision, viewedPages } = props;
+  const { catalog, drafts, revisions, viewedRevision, viewedPages, listState } = props;
   const [tab, setTab] = useState<'revisions' | 'recordings' | 'drafts'>('revisions');
   const [showRemoved, setShowRemoved] = useState(false), [search, setSearch] = useState('');
   const [selectedDraft, setSelectedDraft] = useState('');
@@ -75,6 +77,7 @@ export function MaterialArchivePanel(props: Props) {
   };
   useEffect(() => { props.exitGuardRef.current = guard; return () => { props.exitGuardRef.current = null; }; });
   const choose = (action: () => void) => { if (guard()) { setError(''); setDifferences(null); action(); } };
+  const refresh = () => choose(() => { void props.onRefresh(); });
   const perform = async (label: string, action: () => Promise<unknown>) => {
     if (busyRef.current || props.pending) return;
     busyRef.current = true; setBusy(label); setError('');
@@ -107,17 +110,23 @@ export function MaterialArchivePanel(props: Props) {
     <div className="button-row"><Button type="submit" variant="default" disabled={disabled || !dirty}>保存目录信息</Button><Button type="button" disabled={disabled || !dirty} onClick={() => { const current = { name: entry?.name ?? '', note: entry?.note ?? '', revision: catalog?.catalogRevision ?? 0 }; setName(current.name); setNote(current.note); setBaseline(current); setError(''); }}>取消目录修改</Button>{dirty && <small>未保存</small>}</div>
   </form>;
   const diffResult = differences && <section className="archive-differences" aria-label="版本差异"><h4>比较结果</h4>{differences.length ? differences.map((item, index) => <p key={index}>{names[item.collection as Collection] || item.collection} · {item.id} · {item.change} · {item.changedFields.join('、')}</p>) : <p>没有内容差异</p>}</section>;
-  return <section className="archive-center" aria-label="存档中心" aria-busy={disabled}>
+  return <section className="archive-center" aria-label="存档中心" aria-busy={disabled || (props.active && tab !== 'recordings' && listState.status === 'loading')}>
     <span ref={contextAnchor} data-archive-context-anchor aria-hidden="true" className="archive-context-anchor"/><nav className="archive-tabs-nav" aria-label="存档分类">{([['revisions', '资料版本', Archive], ['recordings', '原始录制', FolderOpen], ['drafts', '工作副本', FileText]] as const).map(([id, label, Icon]) => <Button key={id} variant="ghost" aria-pressed={tab === id} disabled={disabled} onClick={() => { if (id !== tab) choose(() => { setTab(id); setSearch(''); }); }}><Icon aria-hidden="true"/>{label}</Button>)}</nav>
     <div className="archive-content">
     <p className="archive-explainer">{tab === 'revisions' ? '固定的任务资料。查看内容、比较版本，或派生新的可编辑副本。' : tab === 'drafts' ? '尚可编辑的任务资料。只有一份当前工作副本，切换后在保存点工作区编辑。' : '网页示范的连续来源。回放、查找引用，或管理目录标签。'}</p>
     {(error || busy || props.pending) && <p className={error ? 'error-inline' : 'archive-feedback'} role={error ? 'alert' : 'status'}>{error || busy || props.pending}</p>}
     {tab === 'recordings' ? props.recordingArchive : <>
-      <div className="archive-toolbar"><div className="button-row">{tab === 'revisions' ? <Button variant="default" disabled={disabled || !props.draftReady || !!viewedRevision} onClick={() => choose(() => { void perform('准备存档范围', props.onPrepareArchive); })}><Plus aria-hidden="true"/>{props.recoveringPublication ? '恢复上次存档操作' : '保存存档版本'}</Button> : <Button variant="default" disabled={disabled} onClick={() => choose(() => { void perform('创建工作副本', () => props.onCreateDraft()); })}><Plus aria-hidden="true"/>新建工作副本</Button>}<IconButton icon={RefreshCw} label="刷新存档" disabled={disabled} onClick={() => choose(() => { void perform('刷新存档', props.onRefresh); })}/></div>
+      <div className="archive-toolbar"><div className="button-row">{tab === 'revisions' ? <Button variant="default" disabled={disabled || !props.draftReady || !!viewedRevision} onClick={() => choose(() => { void perform('准备存档范围', props.onPrepareArchive); })}><Plus aria-hidden="true"/>{props.recoveringPublication ? '恢复上次存档操作' : '保存存档版本'}</Button> : <Button variant="default" disabled={disabled} onClick={() => choose(() => { void perform('创建工作副本', () => props.onCreateDraft()); })}><Plus aria-hidden="true"/>新建工作副本</Button>}<IconButton icon={RefreshCw} label="刷新存档" disabled={disabled} onClick={refresh}/></div>
         <Label className="archive-removed"><input type="checkbox" checked={showRemoved} onChange={event => setShowRemoved(event.target.checked)} />显示已移除条目</Label>
       </div>
       {props.archivePrompt}
-      {!catalog ? <p role="status">正在读取存档目录…</p> : <div className={`archive-catalog-layout${entryId ? ' has-detail' : ''}`}>
+      {listState.status === 'loading' && <p role="status">正在读取存档目录…</p>}
+      {listState.status === 'failed' && <p role="alert" className="error-inline">
+        存档目录读取失败。{listState.error}
+        {(drafts.items.length > 0 || revisions.items.length > 0) && ' 当前列表为上次读取的内容。'}
+        <Button disabled={disabled} onClick={refresh}>重试读取存档</Button>
+      </p>}
+      {catalog && <div className={`archive-catalog-layout${entryId ? ' has-detail' : ''}`}>
         <div className="archive-directory"><Label>搜索{tab === 'revisions' ? '版本' : '副本'}<Input placeholder="名称、编号或 ID" value={search} onChange={event => setSearch(event.target.value)} /></Label>
           <div className="archive-entry-list" aria-label={tab === 'revisions' ? '资料版本目录' : '工作副本目录'}>
             {tab === 'revisions' ? visibleRevisions.map(item => <section className="archive-list-entry" key={item.revisionId} data-selected={viewedRevision?.revisionId === item.revisionId}>
@@ -128,7 +137,7 @@ export function MaterialArchivePanel(props: Props) {
             </section>) : visibleDrafts.map(item => <section className="archive-list-entry" key={item.draftId} data-selected={item.draftId === selectedDraft}>
               <strong>{catalog.drafts?.[item.draftId]?.name || '未命名工作副本'}</strong><small>{catalog.workingDraftId === item.draftId ? '当前工作副本' : catalog.drafts?.[item.draftId]?.hidden ? '已移除' : '可切换编辑'}{item.status === 'unavailable' ? ' · 不可读取' : ''}</small><Button aria-pressed={item.draftId === selectedDraft} disabled={disabled} onClick={() => choose(() => setSelectedDraft(item.draftId))}>管理此副本</Button>
             </section>)}
-            {!(tab === 'revisions' ? visibleRevisions : visibleDrafts).length && <div className="catalog-empty"><Archive aria-hidden="true"/><strong>{search || showRemoved ? '没有匹配的条目' : tab === 'revisions' ? '还没有存档版本' : '还没有工作副本'}</strong><p>{tab === 'revisions' ? '编辑好当前资料后，保存一份固定版本' : '新建副本，或从资料版本继续编辑'}</p></div>}
+            {listState.status === 'ready' && !(tab === 'revisions' ? visibleRevisions : visibleDrafts).length && <div className="catalog-empty"><Archive aria-hidden="true"/><strong>{search || showRemoved ? '没有匹配的条目' : tab === 'revisions' ? '还没有存档版本' : '还没有工作副本'}</strong><p>{tab === 'revisions' ? '编辑好当前资料后，保存一份固定版本' : '新建副本，或从资料版本继续编辑'}</p></div>}
           </div>
           {(tab === 'revisions' ? revisions.nextCursor : drafts.nextCursor) && <Button disabled={disabled} onClick={() => void perform('加载更多', () => props.onMore(tab === 'revisions' ? 'revisions' : 'drafts', (tab === 'revisions' ? revisions.nextCursor : drafts.nextCursor)!))}>{tab === 'revisions' ? '更多版本' : '更多工作副本'}</Button>}
         </div>
