@@ -1,5 +1,29 @@
 # 验证记录
 
+## 京东首页只读检查
+
+2026-12-30，受保护桌面运行 `88fc94e`，独立诊断脚本 `b9803a2`。宿主先核对项目、环境、会话及目标页身份。对已获准的 Puppeteer 首页对象，在 Node 24 的 ES 模块中调用 [checkJdHomepage](../scripts/check-jd-homepage.ts)。
+
+```js
+import { checkJdHomepage } from './scripts/check-jd-homepage.ts';
+const { status, reason } = await checkJdHomepage(page);
+```
+
+调用方提供已打开的 `https://www.jd.com/` 顶层页面。脚本不导航、不点击、不读取凭据、不返回页面文字，也不改写 BES 登录状态。约四秒采样九次，末五次须一致。系统默认打开环境时会复用原持久分区，并访问环境配置的入口。登录入口二维码、检查条件未配置或检查失败均不能证明整个分区失效。
+
+| 返回状态 | 解释 |
+| --- | --- |
+| `verified` | 首页账号与退出控件同时稳定显示。后台零视口只接受两者都具有非空、未折叠的渲染区域，原因标为 `background-account-and-logout`。 |
+| `expired` | 正常视口已加载完成，首页明确提示登录，且没有账号和退出标志。 |
+| `verification` | 检测到可见验证提示，停止自动化。 |
+| `unknown` | 登录入口、其他页面、导航变化、证据不足或不稳定。零视口下没有足够的正信号时也返回此状态。 |
+
+业务页实际遇到登录、验证或权限问题时应停止。这个独立工具不能代替任务的 `checkLogin(page)`、账号比对或业务验收。
+
+- 在 PowerShell 将 `$env:BES_LOGIN_TEST_BROWSER` 指向本机 Chromium 可执行文件，执行 `pnpm run test test/unit/jd-homepage.test.ts`。未设置变量时浏览器用例会跳过。本轮设置后 4 项通过，包括离线临时浏览器的隐藏、遮挡、折叠和零视口场景。`pnpm run check` 通过。
+- 实机使用当前实例的本地 CDP 读取已核准的两个首页。授权面板打开时和解除遮罩、验证封存后各测一次，两个页面都返回 `verified / background-account-and-logout`，观察期没有导航。两个页面在采样时都有布局且视口为零，不能据此推断执行过程中每一帧的状态。
+- 新生成的真实任务脚本首版没有 BES v1 参数头。原生成方的修订 1 只增加参数头，正文逐字节一致。MCP 首次登记和新页 `bes_execute` 成功。独立候选资料只关联原封存示范，没有虚构要求、字段或人工确认。Worker 状态为 `completed`，普通脚本的业务归档为 `interrupted`，未取得业务记录。保留中断结论，具体原因待查。原件、原工作副本及其选择核对无变化。私有录制、页面值、授权和调试现场均不入库。
+
 ## 2026-12-30 · 全新 Agent 首版登记与三组换单
 
 代码 `b9a48cf`，工作树 `D:\Workspace\bes-integrate-2c9680b`，证据在该树 `output/mcp-blind/34ec506c-9371-4653-8ae0-cd359a10da8b/`。下表数字和摘要列前八位，完整值在对应报告。合成数据和生成源码均不入库。
