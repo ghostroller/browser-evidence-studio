@@ -14,6 +14,7 @@
   "packageManager": "pnpm@12.31.0",
   "scripts": {
     "start": "node scripts/toolchain.mjs start",
+    "start:mcp": "node scripts/start-mcp.ts",
     "start:agent:test": "node scripts/start-agent.mjs --local-test",
     "start:agent": "node scripts/start-agent.mjs",
     "start:workbench": "node scripts/toolchain.mjs start-workbench",
@@ -73,6 +74,8 @@
     "@electron-forge/shared-types": "8.0.1",
     "@electron/asar": "4.3.1",
     "@jridgewell/trace-mapping": "0.3.31",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "@rrweb/types": "2.1.6",
     "@tailwindcss/vite": "4.3.3",
     "@testing-library/dom": "10.4.2",
@@ -93,7 +96,8 @@
     "tsx": "4.23.15",
     "typescript": "7.0.2",
     "vite": "8.3.0",
-    "vitest": "5.0.1"
+    "vitest": "5.0.1",
+    "zod": "4.6.7"
   },
   "config": {
     "forge": "./forge.config.ts"
