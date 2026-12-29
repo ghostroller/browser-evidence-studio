@@ -333,3 +333,46 @@ test('interrupted offline export names the recording and warns about partial con
   expect(screen.getByRole('alert').textContent).toMatch(/中断.*可读部分/);
   expect(screen.getByRole('button', { name: '预览教程' }).hasAttribute('disabled')).toBe(false);
 });
+
+test('execution consent cannot be carried over to a different registered delivery', async () => {
+  const call = vi.fn(async (method: string) =>
+    method === 'taskAuthorizations'
+      ? { items: [], instanceId: 'test' }
+      : method === 'materialRevisions'
+        ? { items: [] }
+        : { ...baseGrant, capabilities: ['execute'] },
+  );
+  setTestWorkbenchClient({ call, bounds: vi.fn() });
+  const props = {
+    projectId: 'project-one',
+    onChanged: vi.fn(async () => undefined),
+    session: {
+      projectId: 'project-one',
+      sessionId: 'session',
+      profileId: 'env',
+      leaseEpoch: 2,
+      controller: 'human',
+      locked: false,
+      selectedPageId: 'page',
+      pages: [{ pageId: 'page', targetId: 'target', url: 'https://example.test' }],
+    } as WorkbenchState['session'],
+  };
+  const view = render(
+    <TaskAuthorizations {...props} project={{ revision: 2, scriptDirectory: 'A' }} />,
+  );
+  fireEvent.click(screen.getByLabelText('运行登记脚本'));
+  await waitFor(() => expect(screen.getByText('授予这次任务')).toHaveProperty('disabled', false));
+  view.rerender(<TaskAuthorizations {...props} project={{ revision: 3, scriptDirectory: 'B' }} />);
+  expect(screen.getByText(/重新勾选执行权限/)).toBeTruthy();
+  expect(screen.getByText('授予这次任务')).toHaveProperty('disabled', true);
+  fireEvent.click(screen.getByLabelText('运行登记脚本'));
+  fireEvent.click(screen.getByLabelText('运行登记脚本'));
+  fireEvent.click(screen.getByText('授予这次任务'));
+  await waitFor(() =>
+    expect(call).toHaveBeenCalledWith(
+      'authorizeTask',
+      expect.objectContaining({ expectedRevision: 3 }),
+    ),
+  );
+  await screen.findByText(/授权 grant-one 已创建/);
+});

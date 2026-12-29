@@ -10,7 +10,11 @@ import {
   waitFor,
   within,
 } from './workbench-test-client';
-import { CollectionTask, deliveryIssue } from '@/renderer/components/collection-task';
+import {
+  CollectionTask,
+  RestoreScript,
+  deliveryIssue,
+} from '@/renderer/components/collection-task';
 import { TaskAuthorizations } from '@/renderer/components/task-authorizations';
 import { WorkflowInputs } from '@/renderer/components/workflow-inputs';
 
@@ -170,4 +174,31 @@ test('a changed delivery clears the source preview and reads the form for the ne
     directory: 'second',
   });
   expect(screen.getByLabelText('年份')).toBeTruthy();
+});
+
+test('recovery is explicit, unavailable during a run and tied to the displayed version', () => {
+  setTestWorkbenchClient({ call: vi.fn(), bounds: vi.fn() });
+  const restore = vi.fn();
+  const previousScript = {
+    id: 'previous',
+    filesHash: 'hash',
+    name: '第一版',
+    directory: 'old',
+    delivery,
+    retainedAt: '2026-12-12',
+  };
+  const props = {
+    project: { ...project, previousScript },
+    profiles: [profile],
+    disabled: false,
+    restore,
+  };
+  const view = render(<RestoreScript {...props} active />);
+  fireEvent.click(screen.getByText(/恢复上一版脚本/));
+  expect(screen.getByText(/尚无已完成的日常运行/)).toBeTruthy();
+  fireEvent.click(screen.getByText('确认恢复此版本'));
+  expect(restore).not.toHaveBeenCalled();
+  view.rerender(<RestoreScript {...props} active={false} />);
+  fireEvent.click(screen.getByText('确认恢复此版本'));
+  expect(restore).toHaveBeenCalledExactlyOnceWith('previous');
 });

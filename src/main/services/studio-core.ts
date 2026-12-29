@@ -1,3 +1,4 @@
+import {scriptUsage} from './script-recovery';
 import {loginNotice} from '@/runner/login-check';
 import {loginForRun} from '@/shared/login-binding';
 import { DebugStream } from './debug-stream';
@@ -90,6 +91,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
   protected validationLaunch?:ValidationLaunch;
   protected readonly validationGrants=new ValidationStartGrants();
   readonly management=new WorkspaceManagement(this);
+  scriptUsage(projectId:string,directory:string,filesHash:string){return scriptUsage(this.validations,projectId,directory,filesHash);}
   taskAuthorizations(projectId:string){return this.tasks.list(projectId);}
   readonly materials:ProjectMaterials;
   abstract readonly replayHost:Pick<ReplayHost,'close'>;
@@ -135,9 +137,12 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     try{await file.writeFile(JSON.stringify({at:now(),sessionId,type,data})+'\n');await file.sync();}finally{await file.close();}
   }
   protected pageAudit(r:SessionRuntime<I,V,S>,event:any,sessionId=this.browserSessionId){return this.active===r?r.store!.appendEvent(event):this.sessionAudit(event.type,{...event,projectId:r.projectId,profileId:r.profileId},sessionId);}
-  async authorizeTask(body:any,issuer:'human'|'local-test'='human'){return this.serialized(async()=>{
+  async authorizeTask(body:any,issuer:'human'|'local-test'='human'){
+    const requestedRevision=body.expectedRevision??this.projects.find(item=>item.id===body.projectId)?.revision??0;
+    return this.serialized(async()=>{
     const project=this.projects.find(item=>item.id===body.projectId);ensure(project,'Unknown project',404);this.assertActivity(body.projectId,body.profileId);
     ensure(Array.isArray(body.capabilities),'Choose task capabilities');
+    if(body.capabilities.includes('execute')||body.capabilities.includes('script-deliver'))ensure(requestedRevision===(project.revision??0),'任务已变化，请重新核对脚本和授权',409);
     const browser=body.capabilities.some((value:string)=>['page-read','page-act','page-create','execute'].includes(value));
     if(!browser)return this.tasks.issue({projectId:project.id},{issuer,origins:[],pages:[],capabilities:body.capabilities,durationMs:body.durationMs,maxOperations:body.maxOperations});
     this.assertValidationIdle();const r=this.live();ensure(r.controller==='human','Task authorization requires human ownership',409);

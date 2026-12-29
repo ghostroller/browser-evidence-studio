@@ -228,7 +228,7 @@ export async function deliverScript(
             id,
             profileId,
             configRevision,
-            runId,
+            ...(runId ? { runId } : {}),
             name,
             sha256,
             deliveredAt: now(),

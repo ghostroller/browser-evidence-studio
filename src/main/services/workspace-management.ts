@@ -6,12 +6,15 @@ import { atomicJson, safeFile } from '@/evidence/files';
 import { ensure, now, StudioError } from '@/shared/errors';
 import { ManagementReceipts, readWorkspaceManifest, type ReceiptDirectory } from '@/shared/workspace-storage';
 
+import {checkScriptMetadata,retainPrevious,verifyPrevious,type PreviousScript,type scriptUsage} from './script-recovery';
 import {bindLogin,type LoginBinding} from '@/shared/login-binding';
 export interface ScriptDelivery {
   id: string; profileId: string; configRevision: number; runId?: string;
   name: string; sha256: string; deliveredAt: string;
 }
 export interface Project {
+  previousScript?:PreviousScript;
+  retentionNotice?:string;
   delivery?: ScriptDelivery;
   loginBinding?:LoginBinding;
   id: string; name: string; objective: string; scriptDirectory?: string; createdAt: string;
@@ -40,6 +43,7 @@ interface ManagementState {
 }
 export interface WorkspaceManagementHost {
   root: string; runtimeProvider?:RuntimeProvider; projects: Project[]; profiles: Profile[]; state(): ManagementState;
+  scriptUsage?(projectId:string,directory:string,filesHash:string):ReturnType<typeof scriptUsage>;
   taskAuthorizations?(projectId: string): Array<{ authorizationId: string; profileId?: string; status: string }>;
   onChanged?(): void;
 }
@@ -100,6 +104,7 @@ export class WorkspaceManagement {
         ensure(item.lifecycle === undefined || (kind === 'project' ? ['active', 'archived'] : ['active', 'disabled']).includes(item.lifecycle), `Invalid ${kind} lifecycle`, 500);
       }
     }
+    for(const project of value.projects)checkScriptMetadata(this.host.root,project);
     for(const profile of value.profiles)profileProvider(profile);
     ensure(value.profiles.every((profile: any) => value.projects.some((project: any) => project.id === profile.projectId)), 'Profile has an unknown project', 500);
     ensure(value.managementOperations === undefined || record(value.managementOperations), 'Invalid management operation directory', 500);
@@ -131,13 +136,17 @@ export class WorkspaceManagement {
     });
   }
   updateProject(body: Command, gate?: ManagementExecutionGate) {
-    return this.transaction('updateProject', body, value => {
+    return this.transaction('updateProject', body, async value => {
       const project = value.projects.find(item => item.id === key(body.projectId ?? body.id)); ensure(project, 'Unknown project', 404); cas(project, body);
       if (body.name !== undefined) project.name = text(body.name, 'Project name', 200, true);
       if (body.objective !== undefined) project.objective = text(body.objective, 'Project description', 4000);
       if (body.scriptDirectory !== undefined) {
         const directory = body.scriptDirectory === null || body.scriptDirectory === '' ? undefined : path.resolve(text(body.scriptDirectory, 'Script directory', 4096));
-        if (directory !== project.scriptDirectory) delete project.delivery;
+        if (directory !== project.scriptDirectory) {
+          await retainPrevious(this.host,project);
+          delete project.delivery;
+          if(directory && directory===project.previousScript?.directory)delete project.previousScript;
+        }
         project.scriptDirectory = directory;
       }
       if(body.loginBinding!==undefined){
@@ -156,7 +165,7 @@ export class WorkspaceManagement {
     }, gate);
   }
   registerDelivery(projectId:string,expectedRevision:number,delivery:ScriptDelivery,gate:ManagementExecutionGate) {
-    return this.transaction('registerDelivery', {projectId,expectedRevision,delivery}, value => {
+    return this.transaction('registerDelivery', {projectId,expectedRevision,delivery}, async value => {
       const project = value.projects.find(p=>p.id===projectId);
       ensure(project && project.lifecycle !== 'archived','采集任务不可用',409);
       cas(project,{expectedRevision});
@@ -169,11 +178,40 @@ export class WorkspaceManagement {
         const binding=project.loginBinding;
         ensure(binding.directory===project.scriptDirectory && binding.profileId===profile.id && binding.configRevision===delivery.configRevision,'请先核对原登录绑定',409);
       }
+      await retainPrevious(this.host,project);
       project.scriptDirectory=path.join(this.host.root,'script-'+key(delivery.id));
       project.delivery=clone(delivery);
       if (project.loginBinding) project.loginBinding=bindLogin(project,value.profiles,project.loginBinding);
       return bump(project);
     },gate);
+  }
+  restoreScript(body:Command) {
+    return this.transaction('restoreScript',body,async value=>{
+      const project=value.projects.find(p=>p.id===key(body.projectId));
+      ensure(project&&project.lifecycle!=='archived','采集任务不可用',409);
+      cas(project,body);
+      const previous=await verifyPrevious(this.host,project,key(body.previousId));
+      const state=this.host.state();
+      ensure(!state.active&&!state.validationStarting&&!this.host.taskAuthorizations?.(project.id).some(g=>g.status==='active'&&g.profileId),'请先结束并封存当前录制或运行，撤销浏览器任务授权后再恢复',409);
+      const binding=project.loginBinding;
+      const delivery=previous.delivery;
+      if(delivery){
+        const profile=value.profiles.find(p=>p.id===delivery.profileId&&p.projectId===project.id);
+        ensure(profile&&profile.lifecycle!=='disabled'&&(profile.configRevision??0)===delivery.configRevision,'原环境不可用或配置已变化，请重新交付',409);
+        assertProfileProvider(profile,this.host.runtimeProvider??'electron');
+        ensure(!binding||binding.profileId===profile.id,'原脚本与当前登录绑定的环境不一致，请先核对绑定',409);
+      }
+      if(binding){
+        ensure(binding.directory===project.scriptDirectory||binding.directory===previous.directory,'请先核对登录绑定目录',409);
+        ensure(bindLogin({...project,scriptDirectory:previous.directory},value.profiles,binding).configRevision===binding.configRevision,'登录环境配置已变化，请先重新绑定',409);
+      }
+      delete project.previousScript;
+      delete project.retentionNotice;
+      project.scriptDirectory=previous.directory;
+      project.delivery=previous.delivery;
+      if(binding)project.loginBinding=bindLogin(project,value.profiles,binding);
+      return bump(project);
+    });
   }
   /** Read the persisted manifest after preceding management writes, retaining
    * corruption/not-found errors instead of substituting an empty projection. */
@@ -241,7 +279,10 @@ export class WorkspaceManagement {
     const result = this.activeDependencies(projectId, profileId), state = this.host.state();
     const add = (kind: ManagementDependency['kind'], id: string, label: string) => result.push({ kind, id, label, active: false });
     if(profileId&&this.host.projects.find(p=>p.id===projectId)?.loginBinding?.profileId===profileId)add('profile',profileId,'已绑定项目脚本，请先解除绑定');
-    const delivery=this.host.projects.find(p=>p.id===projectId)?.delivery;
+    const selected=this.host.projects.find(p=>p.id===projectId);
+    const delivery=selected?.delivery;
+    const previous=selected?.previousScript;
+    if(previous&&(!profileId||previous.delivery?.profileId===profileId))add('history',previous.id,'项目保留了脚本恢复版本');
     if(delivery&&(!profileId||delivery.profileId===profileId))add('history',delivery.id,'项目已登记 Agent 交付脚本');
     const unreadable = (id: string) => add('unreadable', id, '无法核对的资料；不能视为空对象');
     const entries = async (relative: string) => {

@@ -98,6 +98,11 @@ export function makeDispatch(studio:Studio){
       case 'browserCommand':return studio.browserCommand(body);
       case 'updateProfile':return studio.updateProfile(body);case 'manageProject':return studio.manageProject(body);case 'manageProfile':return studio.manageProfile(body);case 'managementDependencies':return studio.managementDependencies(body);case 'settleManagementDependencies':return studio.settleManagementDependencies(body);
       case 'createProject':return studio.createProject(body);case 'updateProject':return studio.updateProject(body);case 'createProfile':return studio.createProfile(body);case 'startRun':ensure(source==='ui','Browser session creation requires the trusted client',403);return studio.startRun(body);
+      case 'restoreScript':{
+        ensure(source==='ui','Only the trusted desktop can restore scripts',403);
+        ensure(Object.keys(body).every(k=>['projectId','previousId','expectedRevision','operationId'].includes(k)),'恢复仅接受当前任务与保留版本的身份');
+        return studio.management.restoreScript(body);
+      }
       case 'workflowInputSchema':{
         ensure(source==='ui','Input forms require the trusted client',403);
         const project=studio.projects.find(p=>p.id===body.projectId);ensure(project,'Unknown project',404);
@@ -167,7 +172,11 @@ export function makeDispatch(studio:Studio){
       }
       return studio.tasks.run(grant.authorizationId,capability,{projectId},async()=>{
         const result=await invoke();
-        if(method==='projects')return {items:(result.items as typeof studio.projects).filter(item=>item.id===projectId)};
+        const visibleProject=(item:typeof studio.projects[number])=>{
+          const copy={...item};delete copy.previousScript;delete copy.retentionNotice;return copy;
+        };
+        if(method==='project')return visibleProject(result);
+        if(method==='projects')return {items:(result.items as typeof studio.projects).filter(item=>item.id===projectId).map(visibleProject)};
         if(method==='runs')return result;
         if(method==='state'){
           const state=result as ReturnType<Studio['state']>;
@@ -179,7 +188,7 @@ export function makeDispatch(studio:Studio){
           const sessionPages=session?.pages.filter(page=>grant.pages.some(allowed=>allowed.pageId===page.pageId&&allowed.targetId===page.targetId)&&originAllowed(grant,page.url))??[];
           const sessionView=session&&session.projectId===projectId&&session.sessionId===grant.sessionId&&session.profileId===grant.profileId&&grant.capabilities.some(item=>['page-read','page-act','page-create','execute'].includes(item))?
             {sessionId:session.sessionId,projectId:session.projectId,profileId:session.profileId,recordingId:session.recordingId,controller:session.controller,leaseEpoch:session.leaseEpoch,locked:session.locked,pages:sessionPages,selectedPageId:sessionPages.some(page=>page.pageId===session.selectedPageId)?session.selectedPageId:null}:null;
-          return {instanceId:state.instanceId,projects:state.projects.filter(item=>item.id===projectId),
+          return {instanceId:state.instanceId,projects:state.projects.filter(item=>item.id===projectId).map(visibleProject),
             profiles:grant.capabilities.some(item=>['page-read','page-act','page-create','execute'].includes(item))?state.profiles.filter(item=>item.projectId===projectId):[],
             runs:grant.capabilities.includes('history-read')?state.runs.filter(item=>item.projectId===projectId):[],
             validations:grant.capabilities.includes('results-read')?state.validations.filter(item=>state.runs.some(run=>run.id===item.runId&&run.projectId===projectId)):[],active:activeView,session:sessionView};

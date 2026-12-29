@@ -76,7 +76,7 @@ function jobWasCancelled(job: InternalJob, error: unknown): boolean {
   if (error === signal.reason || error instanceof Error && error.name === 'AbortError') return true;
   // Studio's action and queue boundaries retain their public cancellation code.
   // A timeout or a separate operation failure must remain failed.
-  return ['action', 'requestHuman'].includes(job.public.operation) && error instanceof Error && 'code' in error && error.code === 'action_cancelled';
+  return ['action', 'requestHuman', 'deliverScript'].includes(job.public.operation) && error instanceof Error && 'code' in error && error.code === 'action_cancelled';
 }
 function checkpointWasCancelled(result: unknown): boolean {
   if (!result || typeof result !== 'object' || !('metadata' in result)) return false;

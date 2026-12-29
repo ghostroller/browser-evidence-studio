@@ -1,4 +1,4 @@
-import { CollectionTask,deliveryIssue } from './components/collection-task';
+import { CollectionTask,RestoreScript,deliveryIssue } from './components/collection-task';
 import { TaskStart } from './components/task-start';
 import { DailyHistory } from './components/daily-history';
 import {LoginPanel} from './components/login-binding';
@@ -234,7 +234,7 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
     const current=()=>stateMounted.current&&stateClient.current===client&&context===stateContext.current;
     const requireCurrent=()=>{if(!current())throw new Error('工作台连接已切换，此操作回执已失效。');};
     requireCurrent();setBusy(method); setError('');
-    const key=['createProject','createProfile','updateProject'].includes(method)&&!('operationId' in body && body.operationId)?JSON.stringify([method,body]):undefined;
+    const key=['createProject','createProfile','updateProject','restoreScript'].includes(method)&&!('operationId' in body && body.operationId)?JSON.stringify([method,body]):undefined;
     if(key&&!managementOperations.current.has(key))managementOperations.current.set(key,crypto.randomUUID());
     try { const result = await client.call(method, key?{...body,operationId:managementOperations.current.get(key)}:body);requireCurrent();if (success) setNotice(success);await refresh(context);requireCurrent();if(key)managementOperations.current.delete(key);return result; }
     catch (failure) { if(current())setError(failure instanceof Error ? failure.message : String(failure));throw failure; }
@@ -445,6 +445,11 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
       {editorMounted && <div className="material-panel" hidden={!toolsOpen}><MaterialWorkbench onBusyChange={setMaterialBusy} onMarking={setMarking} captureDisabled={!!busy} recordingGuardRef={recordingExit} transitionRef={materialTransition} onEditWorkspace={()=>setPanel('materials')} onStartRecording={async()=>{if(!liveSession||liveSession.projectId!==projectId)throw new Error('先打开当前项目的登录环境。');if(!window.confirm('开始录制并创建保存点？登录过程不会补录。'))throw new Error('已取消开始录制');await call('startRun',{projectId,profileId:liveSession.profileId});}} view={panel==='archives'?'archives':panel==='validation'?'implementation':'checkpoints'} recordingArchive={<RecordingArchive exitGuardRef={recordingExit} projectId={projectId} runs={runs} onReplay={openRecordingReplay} onDiagnostic={openHistory} onRecovery={openRecovery}/>} projectId={projectId} recordingId={workspaceRunId} position={replayPosition} selectedTarget={historicalTarget} onOpenReplay={openReplayPosition} onSelectTarget={beginHistoricalSelection} live={canInspectLivePage&&active?.projectId===projectId&&active?.capture==='recording'&&active.execution!=='waiting-human'} quickMark={toolsOpen && !replayRecordingId && !inspectPage?.inspecting && !overlay} liveScope={inspectPage && active ? {pageId:inspectPage.pageId,generation:inspectPage.generation,leaseEpoch:active.leaseEpoch} : undefined} liveSelection={active?.selection} onLiveSelect={async selectionId=>{closeReplayWorkspace();await call('inspect',{enabled:true,selectionId});}} onCancelLive={async()=>{await call('inspect',{enabled:false});}} onPublished={id=>{setMaterialRevisionId(id);void refresh().catch(failure=>setError(String(failure)));}} /></div>}
       {panel === 'validation' && <div className="implementation-details">{overview}<Button variant="ghost" onClick={()=>document.getElementById("daily-history")?.focus()}>查看日常运行与重试</Button><div className="form-stack">
         <div className="panel-heading"><h2>运行脚本与查看历史</h2></div>
+        {project&&<RestoreScript key={JSON.stringify([project.id,project.revision])} project={project} profiles={profiles} disabled={!!busy||!!state.validationStarting} active={!!active}
+          restore={previousId=>perform(async()=>{
+            await call('restoreScript',{projectId,expectedRevision:project.revision??0,previousId},'已恢复上一版脚本。请核对代码、环境与参数后重新运行。');
+            if(currentProject.current===projectId)setExecutionMode('from-start-validation');
+          })}/>}
         <details className="local-script" key={String(toolsOpen)} open={toolsOpen}><summary>手动登记本地脚本</summary><div className="form-stack"><p className="hint">仅用于自行维护的脚本。请先检查访问的网站和写入位置。登记不会自动执行。</p>
         <Label>脚本目录<Input ref={scriptPath} value={scriptDirectory} onChange={event => setScriptDirectory(event.target.value)} placeholder="含 collect.mjs 或 workflow.json 的绝对目录" /></Label><Button className="full" disabled={!projectId || !scriptDirectory.trim() || !!busy} onClick={() => perform(() => call('updateProject', { projectId, scriptDirectory, expectedRevision:project?.revision??0 }, '已登记此项目的脚本目录，仅运行你信任的本地脚本。'))}>登记脚本目录</Button></div></details>
         {activeValidation?.loginNotice&&<p role="alert" className="error-inline">{activeValidation.loginNotice}</p>}
