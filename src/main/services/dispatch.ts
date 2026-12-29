@@ -192,6 +192,25 @@ export function makeDispatch(studio:Studio){
           const sessionPages=session?.pages.filter(page=>grant.pages.some(allowed=>allowed.pageId===page.pageId&&allowed.targetId===page.targetId)&&originAllowed(grant,page.url))??[];
           const sessionView=session&&session.projectId===projectId&&session.sessionId===grant.sessionId&&session.profileId===grant.profileId&&grant.capabilities.some(item=>['page-read','page-act','page-create','execute'].includes(item))?
             {sessionId:session.sessionId,projectId:session.projectId,profileId:session.profileId,recordingId:session.recordingId,controller:session.controller,leaseEpoch:session.leaseEpoch,locked:session.locked,pages:sessionPages,selectedPageId:sessionPages.some(page=>page.pageId===session.selectedPageId)?session.selectedPageId:null}:null;
+          if(body.view==='identities'){
+            // Apply the existing task scope before the HTTP response budget. Historical
+            // runs, script directories and page text are not needed to identify a target.
+            const runIds=new Set(grant.capabilities.includes('results-read')?state.runs.filter(item=>item.projectId===projectId).map(item=>item.id):[]);
+            const validations=state.validations.filter(item=>runIds.has(item.runId));
+            const pages=sessionPages.map(({pageId,targetId,generation,openerPageId,url})=>({
+              pageId,targetId,generation,
+              openerPageId:sessionPages.some(visible=>visible.pageId===openerPageId)?openerPageId:undefined,
+              origin:new URL(url).origin,
+            }));
+            return {
+              instanceId:state.instanceId,
+              projects:state.projects.filter(item=>item.id===projectId).map(({id,name})=>({id,name})),
+              active:activeView?{id:activeView.id,capture:activeView.capture,execution:activeView.execution}:null,
+              session:sessionView?{...sessionView,pages}:null,
+              validations:validations.slice(0,20).map(({id,runId,status,executionId})=>({id,runId,status,executionId})),
+              validationsTruncated:validations.length>20,
+            };
+          }
           return {instanceId:state.instanceId,projects:state.projects.filter(item=>item.id===projectId).map(visibleProject),
             profiles:grant.capabilities.some(item=>['page-read','page-act','page-create','execute'].includes(item))?state.profiles.filter(item=>item.projectId===projectId):[],
             runs:grant.capabilities.includes('history-read')?state.runs.filter(item=>item.projectId===projectId):[],

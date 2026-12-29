@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { BesClient } from '@/agent/client';
+import { startApi } from '@/main/api/server';
 import { createServer, Socket } from 'node:net';
 import { afterEach, test } from 'vitest';
 import { makeDispatch } from '@/main/services/dispatch';
@@ -10,6 +15,55 @@ import { ensure } from '@/shared/errors';
 
 const authorizations: TaskAuthorizations[] = [];
 afterEach(() => { for (const tasks of authorizations.splice(0)) tasks.close(); });
+
+test('agent state bounds a large project before serialization and keeps page and validation scope', async () => {
+  const tasks = new TaskAuthorizations();
+  authorizations.push(tasks);
+  const scope = { projectId: 'project', sessionId: 'session', profileId: 'profile' };
+  const page = { pageId: 'allowed', targetId: 'target' };
+  const { authorizationId } = await tasks.issue(scope, {
+    origins: ['https://fixture.test'], pages: [page], capabilities: ['page-read', 'history-read', 'results-read'],
+    durationMs: 60000, maxOperations: 8,
+  });
+  const instanceId = 'synthetic';
+  const state = {
+    instanceId, active: null, profiles: [], projects: [{ id: scope.projectId, name: 'Demo' }],
+    session: {
+      ...scope, leaseEpoch: 8, controller: 'human', locked: false, selectedPageId: 'hidden',
+      pages: [
+        { ...page, generation: 1, openerPageId: 'hidden', url: 'https://fixture.test/path?secret=hidden', title: 'hidden' },
+        { pageId: 'hidden', targetId: 'other', generation: 4, url: 'https://fixture.test/' },
+      ],
+    },
+    runs: [{ id: 'run', projectId: scope.projectId, objective: 'x'.repeat(40000) }, { id: 'foreign', projectId: 'other' }],
+    validations: [
+      { id: 'hidden', runId: 'foreign', status: 'completed' },
+      ...Array.from({ length: 500 }, (_, i) => ({ id: 'v-' + i, runId: 'run', status: 'completed', input: 'hidden' })),
+    ],
+  };
+  const dispatch = makeDispatch({ tasks, state: () => state } as unknown as Studio);
+  const full = await dispatch('state', { authorizationId }, 'api');
+  assert.ok(Buffer.byteLength(JSON.stringify(full)) > 32768);
+  assert.equal(full.validations.length, 500);
+  const root = await mkdtemp(path.join(tmpdir(), 'bes-state-'));
+  try {
+    const api = await startApi({ root, instanceId, dispatch });
+    try {
+      const client = new BesClient({ connectionFile: api.connectionFile, authorizationId });
+      const result = await client.state();
+      assert.equal(result.session?.selectedPageId, null);
+      assert.equal(result.session?.pages.length, 1);
+      assert.equal(result.session?.pages[0].pageId, page.pageId);
+      assert.equal(result.session?.pages[0].origin, 'https://fixture.test');
+      assert.doesNotMatch(JSON.stringify(result), /hidden|foreign|secret/);
+      assert.equal(result.validations[0].id, 'v-0');
+      assert.ok(result.validations.length < 500);
+      assert.equal(result.validationsTruncated, true);
+      tasks.revoke(authorizationId);
+      await assert.rejects(client.state(), { code: 'AUTHORIZATION_REVOKED' });
+    } finally { await api.close(); }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
 
 async function mockStudio() {
   const pageA = { pageId: 'page-a', targetId: 'target-a', navigationGeneration: 3, view: {} };

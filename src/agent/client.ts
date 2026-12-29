@@ -38,8 +38,7 @@ const session = z.object({
     page.extend({
       generation: z.int(),
       openerPageId: id.nullish(),
-      url: z.string(),
-      title: z.string(),
+      origin: z.string().optional(),
     }),
   ),
 });
@@ -49,6 +48,7 @@ const state = z.object({
   active: z.object({ id, execution: z.string(), capture: z.string() }).nullable(),
   session: session.nullable(),
   validations: z.array(z.object({ id, runId: id, status: z.string(), executionId: id.nullish() })),
+  validationsTruncated: z.boolean().optional(),
 });
 
 /** Internal BES client. Scope one instance to one trusted connection and ordinary task. */
@@ -85,9 +85,20 @@ export class BesClient extends LocalTransport {
   async state(signal?: AbortSignal) {
     await this.health(signal);
     const data = state.parse(
-      await this.request('/state', { query: { authorizationId: this.taskId } }, signal),
+      await this.request(
+        '/state',
+        { query: { authorizationId: this.taskId, view: 'identities' } },
+        signal,
+      ),
     );
     check(data.instanceId === this.instanceId);
+    // An older HTTP host may ignore view=identities. Do not forward raw page data.
+    if (data.session) {
+      const visible = new Set(data.session.pages.map((item) => item.pageId));
+      for (const item of data.session.pages) {
+        if (item.openerPageId && !visible.has(item.openerPageId)) delete item.openerPageId;
+      }
+    }
     return data;
   }
 }
