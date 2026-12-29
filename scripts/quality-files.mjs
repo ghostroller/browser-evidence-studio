@@ -1,4 +1,5 @@
 // Incremental formatting adoption: complete files, never edited line fragments.
+const jdHomepageFiles = ['scripts/check-jd-homepage.ts', 'test/unit/jd-homepage.test.ts'];
 const mcpFiles = [
   'scripts/check-mcp.ts',
   'examples/bes-eval/mcp-tutorial.mts',
@@ -18,6 +19,7 @@ const mcpFiles = [
 ];
 export const formattedFiles = [
   ...mcpFiles,
+  ...jdHomepageFiles,
   'skills/browser-evidence-studio/scripts/deliver.mjs',
   'src/main/services/script-delivery.ts',
   'src/main/services/script-recovery.ts',
@@ -151,6 +153,7 @@ export const formattedFiles = [
 // are added only after their asynchronous boundaries have been reviewed.
 export const promiseFiles = [
   ...mcpFiles,
+  ...jdHomepageFiles,
   'src/shared/workspace-storage.ts',
   'scripts/resource-cleanup.ts',
   'scripts/check-hmr.ts',
@@ -162,6 +165,7 @@ export const promiseFiles = [
 
 export const typedFiles = [
   ...mcpFiles,
+  ...jdHomepageFiles,
   'src/shared/workspace-storage.ts',
   'src/contracts/workbench-state.ts',
   'src/renderer/app.tsx',
