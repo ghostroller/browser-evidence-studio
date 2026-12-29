@@ -541,6 +541,34 @@ export async function runProductJourney(studio:Studio,reopen=false){
       assert.equal(studio.active!.id,stoppingRun);assert.equal(studio.active!.controller,'human');assert.equal(studio.active!.locked,false);assert.equal((studio as any).workflow,undefined);
       await click('返回工作台');report.modalStop={activeWorker:true,runId:stoppingRun,validationId:stoppingValidation,quiescent:true,humanTakeover:true};
     }
+    if(!numeric){
+      mark('核对空白页身份、后台建页和独立执行页');
+      await click('新标签','document.querySelector("[data-browser-toolbar]")');
+      const before=await wait(async()=>studio.state().session,value=>!!value?.pages.some(item=>item.pageId===value.selectedPageId&&item.url==='about:blank'),'selected blank page');
+      assert(before?.selectedPageId);
+      const blank=before.selectedPageId;
+      await click('任务授权');
+      for(const label of ['运行登记脚本','读取当前页面','创建页面']){
+        const expression=`[...document.querySelectorAll('.task-capabilities label')].find(el=>el.textContent.trim()===${JSON.stringify(label)})?.querySelector('input')`;
+        if(!await read<boolean>(`(${expression}).checked`))await clickExpression(expression);
+      }
+      await fill('允许的精确来源（每行一个）',site.url);
+      await fill('最多操作数','100');
+      await click('授予这次任务');
+      const grant=await wait(()=>read<string>("[...document.querySelectorAll('.task-grant')].find(el=>[...el.querySelectorAll('button')].some(button=>button.textContent==='撤销此授权'))?.querySelector('code')?.textContent||''"),Boolean,'blank page grant');
+      assert.notEqual(grant,authorizationId);
+      await click('返回工作台');
+      const scope={instanceId:connection.instanceId,projectId:before.projectId,profileId:before.profileId,sessionId:before.sessionId,pageId:blank,runId:studio.state().active?.id,startUrl:site.url+'/orders',materialRevisionId:boundId,materialContentHash:fixed.contentHash};
+      const {stdout}=await promisify(execFile)('node',['test/desktop/mcp-blank.ts'],{windowsHide:true,env:{...process.env,BES_AUTHORIZATION_ID:grant,BES_BLANK_SCOPE:JSON.stringify(scope)}});
+      const launched:{executionId:string;runId:string;background:string}=JSON.parse(stdout);
+      const completed=await wait(async()=>studio.state().validations.find(item=>item.id===launched.executionId),v=>v?.status==='completed','execution from blank anchor');
+      assert.equal(completed?.runId,launched.runId);
+      const executionPage=studio.state().session?.selectedPageId;
+      assert(executionPage&&executionPage!==blank&&executionPage!==launched.background);
+      assert.equal(studio.state().active?.id,launched.runId);
+      report.regressions.mcpBlank={blank,executionPage,...launched,completed:true};
+      await click('任务授权');await click('撤销此授权');await click('返回工作台');
+    }
     report.journeys.U06={passed:true,results,implementationHash,authorizedExecutionWithoutActiveRecording:job.result.id,exportedFixedVersion:boundId};report.passed=true;
     await writeFile(path.join(studio.root,'journey-state.json'),JSON.stringify({processId:process.pid,draftId:knownDraftId,target:(await draft()).content.fields[0].target,revisionId:fixed.revisionId,contentHash:fixed.contentHash},null,2));
     }
