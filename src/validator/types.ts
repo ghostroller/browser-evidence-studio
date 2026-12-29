@@ -21,7 +21,7 @@ export interface SourceDocument {
   dom?: { node: SourceNode; ancestors: Array<Pick<SourceNode, 'ref' | 'attributes'>> };
 }
 export interface SourceReader {
-  read(sourceRef: string, budget: ReadBudget): Promise<SourceDocument | undefined>;
+  read(sourceRef: string, budget: ReadBudget, signal?: AbortSignal): Promise<SourceDocument | undefined>;
 }
 export interface FieldDiagnostic {
   fieldId: string; outputPath: string; entity?: JsonValue; actual?: JsonValue;

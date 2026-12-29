@@ -451,7 +451,19 @@ test('execute authorization pins manual script bytes and project revision withou
     });
   await register(directory);
   const session = { projectId, profileId: profile.id, sessionId: 'session', leaseEpoch: 1 };
-  const page = { pageId: 'page', targetId: 'target' };
+  const page = {
+    pageId: 'page',
+    targetId: 'target',
+    navigationGeneration: 1,
+    view: {
+      webContents: {
+        isDestroyed: () => false,
+        getURL: () => 'https://example.test/',
+        getTitle: () => 'fixture',
+        navigationHistory: { canGoBack: () => false, canGoForward: () => false },
+      },
+    },
+  };
   Object.assign(studio.window, { lock: vi.fn(), awaitInput: async () => {} });
   Object.assign(studio, {
     browser: {
@@ -478,6 +490,7 @@ test('execute authorization pins manual script bytes and project revision withou
       {
         ...session,
         authorizationId: grant.authorizationId,
+        pageId: page.pageId,
         leaseEpoch: studio.state().session?.leaseEpoch,
         startUrl: 'https://example.test',
         materialRevisionId,

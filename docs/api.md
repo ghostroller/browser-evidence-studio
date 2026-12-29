@@ -2,7 +2,7 @@
 
 [本机 stdio MCP](mcp.md) 的 27 个工具通过内部客户端调用同一服务。工具发现不签发授权，`GET /v1/capabilities` 也不代表当前任务已获得这些权限。普通授权的 `GET /v1/state` 可指定 `view=identities`，在 32 KiB 响应上限前只保留项目标识与名称、录制摘要、授权会话和页面身份、按现有顺序最多 20 项可见执行标识。页面只含目标、代际、来源站点与同范围内的父页标识。执行列表未列全时 `validationsTruncated` 为真。省略该参数时保留原响应契约。
 
-交付专项授权查询会返回服务端签发的 `deliveryBinding`，含环境、可选示范、环境配置修订和项目修订。MCP 在准备脚本前对照授权文件。对旧服务缺少绑定时拒绝交付，原 HTTP 提交字段不变。显式指定目标停止执行时还须匹配该任务、执行页、当前租约与导航代际，页面关闭后由可信端停止。
+交付专项授权查询会返回服务端签发的 `deliveryBinding`，含环境、可选示范、环境配置修订和项目修订。MCP 在准备脚本前对照授权文件。对旧服务缺少绑定时拒绝交付，原 HTTP 提交字段不变。HTTP 和 MCP 启停执行都要核对任务、执行页、当前租约与导航代际，页面关闭后由可信端停止。
 
 ## 本机 Agent 测试版
 
@@ -174,6 +174,10 @@ action 的取消也绑定该 job 的独立信号。HTTP 的 `running` 可能仍�
 
 验收启动 job 也有独立的取消信号，覆盖服务队列等待、旧 run 封存、新 run 创建、控制权转换和 worker 准备。取消排队中的启动不会停止其他执行，也不会在队列恢复后继续启动。启动 job 成功仅表示获得验收记录；之后停止正在运行的脚本使用当前 run 的 `/stop`，而不是取消已经成功的启动 job。
 
+启动请求携带 `authorizationId/projectId/sessionId/profileId/pageId/targetId/generation/leaseEpoch`、固定资料身份和输入。有活动 run 时须匹配其 runId。两种执行模式都须指向获授权且当前选中的页面。兼容旧 HTTP 请求省略 targetId，从起点执行的旧请求还可同时省略 generation。服务在异步授权前按 pageId 固定缺省身份，进入队列后和封存前后再次核对。已有登录绑定时按绑定入口启动，否则省略 startUrl 时从该页取起点。不得用后台页授权启动前台页。停止使用当前执行 runId 和原执行页的最新身份，允许执行页在后台或等待人工交接。旧 HTTP 停止请求可省略 targetId，仍须提供 generation。
+
+`assessExecution` 支持按 job 取消。服务在读取批次、来源和提交不可变报告前检查取消或撤权，已发出的读取可能先完成。开始写入前取消不新增报告，作业为 `cancelled`。开始写入后等待实际结果，成功保留报告和回执，写入失败仍为 `failed`。撤权或过期后旧授权不能读取作业或报告。已提交的报告保留，可用有效的同项目结果读取授权查询。
+
 页面写操作要求当前 `leaseEpoch`、相应任务能力与 agent 控制权；只读页面查询不要求交出人工控制权。人工交还控制只能在可信客户端确认，HTTP Bearer token 不能替代人工确认。`/state`、项目、profile、workflow 和 run 发现需要任务授权，并按项目和能力裁剪；`/health`、`/capabilities` 只需实例 Bearer。从 state 读取实际 `sessionId/profileId/pageId/generation/leaseEpoch`；只有当前存在录制或执行时才有可用于实时 run 路由的 runId，不按 URL 或活动窗口猜目标。
 
 普通 pages/snapshot/action/createPage 使用 session 路由，无需 active run；capabilities 的 `pageCommands.session` 明确 `requiresRecording:false` 和路由，`pageCommands.run` 明确 `requiresCurrentRecording:true`。旧 run 实时路由仍严格核对当前活动 run，封存 runId 不能代指 session。HTTP snapshot、checkpoint 和 action 必须携带 `pageId/generation`；checkpoint 仍要求录制。未知页面、过期代际、撤销授权和错误来源被拒绝；授权创建的后台页可以读取和操作，不改变前台选择。切换前台页递增 leaseEpoch，排队写操作在实际执行时重新核验。路径 ID 优先于请求体或查询中的同名 ID。服务继续使用 managed Puppeteer 操作闸门及取消边界；无录制时命令审计进入 session audit，不能写封存 store。
@@ -194,7 +198,7 @@ action 的取消也绑定该 job 的独立信号。HTTP 的 `running` 可能仍�
 | `POST /sessions/:sessionId/pages` | 需 `page-create`、当前 project/profile/page/generation/lease 及授权来源域；创建后台页并返回新 page/target/generation，不切换前台，不自动开启示范。取消中的创建不会遗留可操作页面；对应 `/runs/:runId/pages` 另要求精确活动 run |
 | `POST /runs/:runId/control` | 旧路由保留为拒绝；控制权只由可信客户端管理 |
 | `POST /sessions/:sessionId/actions` | `authorizationId/projectId/profileId/pageId/leaseEpoch/generation/type`；需 `page-act`，支持 navigate、click、fill、press、scroll、select。无录制可用；对应 `/runs/:runId/actions` 另要求精确活动 run |
-| `POST /runs/:runId/select-page` | 选择已登记页面；人工元素检查和暂停/继续人工输入仅在可信客户端界面提供 |
+| `POST /runs/:runId/select-page` | 选择已登记页面，回执只含 pageId 和更新后的 leaseEpoch。人工元素检查和暂停/继续人工输入仅在可信客户端界面提供 |
 | `POST /runs/:runId/pause-capture`、`resume-capture` | 暂停/继续采集，会形成显式证据缺口 |
 | `POST /runs/:runId/checkpoints`、`GET /runs/:runId/checkpoints` | runner/诊断的原始采集收据；保存/读取 `key/title/description/requirementIds` 和材料引用。普通用户创作使用可信 UI captureAndAuthor，不能要求再手工建卡片 |
 | `POST /runs/:runId/seal` | flush、核验引用/哈希后封存；封存后原件不可追加 |
@@ -203,7 +207,7 @@ action 的取消也绑定该 job 的独立信号。HTTP 的 `running` 可能仍�
 | `GET /runs/:runId/artifacts/:artifactId/content` | 显式二进制读取；哈希及 run 内路径校验。原始 checkpoint 截图只允许可信 UI 查看，普通任务授权返回 403；旧未标记截图同样受限 |
 | `GET /artifacts/:artifactId?runId=...`、`GET /artifacts/:artifactId/content?runId=...` | 附件读取的同等入口 |
 | `POST/GET /runs/:runId/handoffs` | 发起/读取人工交接；请求含 `pageId/instructions/completionCheck/timeoutMs` |
-| `POST /handoffs/:handoffId/cancel` | 停止等待中的 runner；人工交还与完成检查由可信客户端界面执行 |
+| `POST /handoffs/:handoffId/cancel` | 仅限当前待处理的交接，核对交接页。停止执行中的交接还须提供最新 generation 并匹配执行任务，回执范围同执行停止。人工交还与完成检查由可信客户端界面执行 |
 | `GET /projects/:projectId/workflows` | 需 `execute` 授权查询登记流程；登记由可信客户端完成 |
 | `POST /validations` | 按项目/session/profile/页面/lease 与 execute 授权启动固定资料的登记脚本；停录后使用此入口，不为启动另录人工示范。执行建立新的 validation run |
 | `POST/GET /runs/:runId/validations` | 已有活动 run 的启动/查询入口，启动请求含 `input`；仍需核验路由 run 身份，结果引用实际新 validation run |
@@ -212,7 +216,7 @@ action 的取消也绑定该 job 的独立信号。HTTP 的 `running` 可能仍�
 | `POST /projects/:projectId/operations/assessExecution` | 需 `results-read`；执行结束后传 `authorizationId/executionId/datasetIdentities:[{executionId,attemptId,datasetId}]`；返回异步 job，终态结果含 `reportId/overall` |
 | `POST /projects/:projectId/query/executionReport`、`executionReportItems` | 需 `results-read`；传 `authorizationId/executionId/reportId`，条目查询另传 `collection:"requirements"` 或 `"datasets"`、`limit/maxBytes`，读取持久机器报告及逐项来源判定 |
 | `GET /validations/:validationId/reviews` | 有界回读人工判定；新增判定须在可信客户端界面提交 |
-| `POST /runs/:runId/stop` | 停止自动化并确认静默后交还人工 |
+| `POST /runs/:runId/stop` | 需 page-act，只能停止本任务的在途执行。确认静默后交还人工，作业只保存 execution、controller、leaseEpoch，不返回页面列表 |
 
 ## 证据读取预算
 

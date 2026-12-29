@@ -12,7 +12,8 @@
 | 历史证据 | `GET /v1/runs/:runId/summary?authorizationId=...`、`gaps`、`events`、`checkpoints`、`artifacts`，随后按 ID 有界读正文；须有 `history-read` |
 | 页面动作 | `POST /v1/sessions/:sessionId/actions` 传 `authorizationId/projectId/profileId/pageId/generation/leaseEpoch/type` 和受支持参数；需 `page-act`，人工持有控制权时拒绝；无录制时写 session audit，旧 run 对应路由仍要求精确活动身份 |
 | 后台页面 | `POST /v1/sessions/:sessionId/pages` 传 `authorizationId/projectId/profileId/pageId/generation/leaseEpoch/startUrl`；需 page-create 及目标来源域授权。返回新 page/target/generation，不切换前台，不开启示范 |
-| 固定版验收 | `POST /v1/validations` 传 `authorizationId/projectId/sessionId/profileId/pageId/leaseEpoch/materialRevisionId/materialContentHash/input`，当前页模式另传 generation；停录后的 session 可独立启动。已有活动 run 可用 `/v1/runs/:runId/validations`。保存 jobId，查询终态后读实际 validationId 结果 |
+| 固定版验收 | `POST /v1/validations` 传 `authorizationId/projectId/sessionId/profileId/pageId/targetId/generation/leaseEpoch/materialRevisionId/materialContentHash/input`。两种模式都要指向已授权的选中页。旧请求可省略 targetId，从起点执行还可同时省略 generation，服务会固定并复核该页身份。停录后的 session 可独立启动。已有活动 run 用 `/v1/runs/:runId/validations`。保存 jobId，查询终态后读实际 validationId 结果 |
+| 停止执行 | `POST /v1/runs/:runId/stop` 传 `authorizationId/projectId/sessionId/profileId/pageId/targetId/generation/leaseEpoch`，需 page-act。用本任务正在执行的 runId 和原执行页最新代际，旧请求可省略 targetId。执行页关闭后由可信端停止。回执仅含 execution、controller、leaseEpoch |
 | 独立资料评估 | 执行结束后，`POST /v1/projects/:projectId/query/executionItems` 传 `authorizationId/executionId/collection:"datasets"/limit/maxBytes`，从持久结果取得 `executionId/attemptId/datasetId`；`POST /v1/projects/:projectId/operations/assessExecution` 传 `authorizationId/executionId/datasetIdentities:[{executionId,attemptId,datasetId}]`，轮询 job，保存返回的 `reportId/overall` |
 | 评估报告 | `POST /v1/projects/:projectId/query/executionReport` 传 `authorizationId/executionId/reportId`；`executionReportItems` 另传 `collection:"requirements"` 或 `"datasets"`、`limit/maxBytes`，逐项核对机器结论和来源状态 |
 
@@ -41,6 +42,8 @@ SourceNode 的属性、文本和源 URL 使用 `{status:"present",value:...}`、
 写操作 JSON 不超过 64 KiB。业务发现和读取带当前 `authorizationId`，按项目与能力裁剪；health/capabilities 只需实例 Bearer。设置稳定 `Idempotency-Key`，收到 202 后保存 jobId，再用 `/v1/jobs/:jobId?authorizationId=<原任务授权>` 查询。202 是受理；即使启动验收的 job 已 succeeded，也须继续读取返回 validationId 对应的实际执行结果。超时重试原 key 和原内容；改变请求应创建新 key。取消 job 的 JSON 体带原 `authorizationId`；`cancellationRequested` 不是停止确认。授权撤销或过期后不能从 job 缓存读取结果。
 
 取消 action job 只撤销该请求；`running` 也可能表示仍在服务队列等待，不能据此要求停止另一个操作。实际输入已开始时等待所属连接静默，继续查询最终状态；执行或审计失败仍是 failed，不能仅凭已发取消请求当作取消完成。
+
+独立评估作业在报告开始写入前取消或撤权，不会新增报告。写入开始后等待实际结果，已提交报告保留。撤权后须用新的有效结果读取授权查询。
 
 读取顺序为 run summary、gaps、选定 events/checkpoints、artifact。列表默认 8 KiB，正文默认 4 KiB；先用字段投影与 JSON path，确有需要才增加预算，跟随 nextCursor。不重复全量读取。`STALE_CURSOR` 表示索引代际变化，从原查询重开；不要修改或猜造游标。
 

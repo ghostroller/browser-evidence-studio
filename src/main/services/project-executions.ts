@@ -101,12 +101,13 @@ export class ProjectExecutions {
       close:async()=>{this.terminal.add(binding.executionId);await tail;this.active.delete(binding.executionId);await datasets.close();},
     };
   }
-  private async state(projectId:string,id:string):Promise<HostExecution>{
+  private async state(projectId:string,id:string,signal?:AbortSignal):Promise<HostExecution>{
     const directory=await this.directory(id),value=await this.json<HostExecution>(directory,'host-state.json');
     ensure(value.binding.projectId===projectId&&value.binding.executionId===id,'Execution belongs to another project',403);
     const binding=await this.json<ExecutionBinding>(directory,'binding.json');ensure(canonicalJson(value.binding)===canonicalJson(binding),'Execution projection binding mismatch',409);
     ensure(Array.isArray(value.steps)&&value.steps.every(item=>item.identity?.executionId===id)&&Array.isArray(value.datasets)&&value.datasets.every(item=>item.executionId===id),'Execution projection contains a foreign identity',409);
-    const catalog=await datasetCatalog(directory,id,await this.dataReader(id));
+    signal?.throwIfAborted();
+    const catalog=await datasetCatalog(directory,id,await this.dataReader(id),signal);
     if(!value.finishedAt){
       if(!this.active.has(id))value.status='interrupted';
       value.datasets=catalog.items;value.datasetCatalogIssues=catalog.issues;
@@ -167,9 +168,13 @@ export class ProjectExecutions {
     try{const start=await this.json<AttemptScope>(directory,`host-attempt-${executionId(attemptId)}-start.json`,4096),end=await this.json<{finishedAt:string}>(directory,`host-attempt-${attemptId}-end.json`,4096);return {...start,...end};}
     catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return;throw error;}
   }
-  async assess(projectId:string,id:string,selected?:DatasetIdentity[]):Promise<ReportSummary>{
-    const value=await this.state(projectId,id);ensure(value.finishedAt&&value.workflowAttemptId,'Execution must finish before independent assessment',409);
+  async assess(projectId:string,id:string,selected?:DatasetIdentity[],signal?:AbortSignal,authorize?:()=>void):Promise<ReportSummary>{
+    signal?.throwIfAborted();
+    const value=await this.state(projectId,id,signal);
+    signal?.throwIfAborted();
+    ensure(value.finishedAt&&value.workflowAttemptId,'Execution must finish before independent assessment',409);
     const directory=await this.directory(id),data=await this.dataReader(id);
+    signal?.throwIfAborted();
     const byName=new Map<string,DatasetSummary[]>();for(const item of value.datasets)byName.set(item.datasetId,[...(byName.get(item.datasetId)??[]),item]);
     const identities=selected??[...byName.values()].filter(items=>items.length===1).map(([item])=>({executionId:id,attemptId:item.attemptId,datasetId:item.datasetId}));
     ensure(identities.length<=64&&identities.every(identity=>identity.executionId===id&&value.datasets.some(item=>item.attemptId===identity.attemptId&&item.datasetId===identity.datasetId&&!item.diagnostic)),'Select only available datasets in the persisted execution result',403);
@@ -177,6 +182,7 @@ export class ProjectExecutions {
     // uniqueness. A workflow-level batch owns only observations outside steps.
     const allAttemptIds=[...new Set([value.workflowAttemptId,...value.steps.filter(item=>item.state==='running').map(item=>item.identity.attemptId)])];
     const scopes=(await Promise.all(allAttemptIds.map(attempt=>this.scope(directory,attempt)))).filter((item):item is AttemptScope=>!!item);
+    signal?.throwIfAborted();
     ensure(scopes.length===allAttemptIds.length,'Host attempt scope is incomplete; preserve and inspect execution originals',409);
     const reader=new EvidenceReader(path.join(this.root,'runs',value.runId));
     const [{ CapturedJsonSourceReader }, { CapturedDomSourceReader }, { ValidatorService }] = await Promise.all([
@@ -199,13 +205,22 @@ export class ProjectExecutions {
     const domSources=new CapturedDomSourceReader(async sourceRef=>{
       if(!/^dom-[a-f0-9-]{36}$/.test(sourceRef))return;
       const sample=await this.json<StoredSample>(directory,`sample-${sourceRef}.json`,16384).catch(error=>{if((error as NodeJS.ErrnoException).code==='ENOENT')return;throw error;});
+      signal?.throwIfAborted();
       if(!sample||sample.sourceRef!==sourceRef||sample.scope.executionId!==id||sample.scope.recordingId!==value.runId||!identities.some(identity=>identity.attemptId===sample.scope.attemptId)||sample.target.position.recordingId!==value.runId||sample.target.position.pageId!==value.pageId)return;
       return {replay:await this.materials.replay(value.runId,projectId),target:sample.target,scope:sample.scope};
     });
-    const sources={read:(reference:string,budget:ReadBudget)=>reference.startsWith('dom-')?domSources.read(reference,budget):jsonSources.read(reference,budget)};
+    const sources={read:(reference:string,budget:ReadBudget,abort?:AbortSignal)=>
+      (reference.startsWith('dom-')?domSources:jsonSources).read(reference,budget,abort)};
     const reviews={read:async()=>this.readReviews(directory,value)};
-    const report=await new ValidatorService(this.materials.service,data,sources,reviews).validate({attemptId:value.workflowAttemptId,datasetIdentities:identities,executedCodeFingerprint:value.codeFingerprint,executedInputFingerprint:value.inputFingerprint,snapshotVerified:value.snapshotVerified,assertions:value.assertions},{maxBytes:1024*1024,limit:2000});
-    const stored:StoredReport={reportId:randomUUID(),contentHash:hash(report),report};await this.original(directory,`report-${stored.reportId}.json`,stored);return reportSummary(stored);
+    const report=await new ValidatorService(this.materials.service,data,sources,reviews).validate({attemptId:value.workflowAttemptId,datasetIdentities:identities,executedCodeFingerprint:value.codeFingerprint,executedInputFingerprint:value.inputFingerprint,snapshotVerified:value.snapshotVerified,assertions:value.assertions},{maxBytes:1024*1024,limit:2000},signal);
+    signal?.throwIfAborted();
+    const stored:StoredReport={reportId:randomUUID(),contentHash:hash(report),report};
+    // Synchronous work may have crossed the grant deadline before its timer
+    // fired. Once the exclusive write begins, finish it or report its failure.
+    authorize?.();
+    signal?.throwIfAborted();
+    await this.original(directory,`report-${stored.reportId}.json`,stored);
+    return reportSummary(stored);
   }
   // A finished host result can become visible while its writer is closing.
   // Read committed originals through an independent reader so assessment and

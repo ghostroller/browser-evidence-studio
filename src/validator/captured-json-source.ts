@@ -32,12 +32,15 @@ function preservesNumber(value: number, source?: string): boolean {
 /** Adapts the production evidence reader; raw artifacts stay immutable and integrity-checked. */
 export class CapturedJsonSourceReader implements SourceReader {
   constructor(private readonly locate: (sourceRef: string) => Promise<CapturedSourceLocation | undefined>) {}
-  async read(sourceRef: string, budget: ReadBudget): Promise<SourceDocument | undefined> {
+  async read(sourceRef: string, budget: ReadBudget, signal?: AbortSignal): Promise<SourceDocument | undefined> {
+    signal?.throwIfAborted();
     if (!Number.isSafeInteger(budget.maxBytes) || budget.maxBytes < 1024 || budget.maxBytes > 1024 * 1024 || !Number.isSafeInteger(budget.limit) || budget.limit < 1 || budget.cursor) throw new ValidatorError('INVALID_BUDGET', 'Source reads require a 1 KiB–1 MiB explicit budget');
     const location = await this.locate(sourceRef);
+    signal?.throwIfAborted();
     if (!location) return undefined;
     const scope = structuredClone(location.scope);
     const metadata = await location.reader.artifactMetadata(sourceRef);
+    signal?.throwIfAborted();
     if (Buffer.byteLength(JSON.stringify(metadata)) > budget.maxBytes) throw new ValidatorError('SOURCE_LIMIT', 'Source metadata exceeds budget', 413);
     const base = { sourceRef, scope, capturedAt: metadata.createdAt, representation: 'network-json' as const, display: 'unknown' as const };
     if (metadata.id !== sourceRef || metadata.kind !== 'response-body' || !/json/i.test(metadata.mediaType)) return { ...base, content: { status: 'unsupported', reason: 'Source is not a captured JSON response body' } };
@@ -49,6 +52,7 @@ export class CapturedJsonSourceReader implements SourceReader {
     let cursor: string | undefined, body = '', bytes = 0, offset = 0;
     do {
       const page = await location.reader.artifact(sourceRef, { maxBytes: Math.min(budget.maxBytes, 16384), cursor });
+      signal?.throwIfAborted();
       if (typeof page.text !== 'string' || page.format !== 'utf8' || page.byteOffset !== offset || typeof page.readBytes !== 'number') return { ...base, requestUrl: source.url, content: { status: 'missing', reason: `Original body read was unavailable (${String(page.bodyStatus ?? page.format)})` } };
       body += page.text; bytes += Buffer.byteLength(page.text); offset += page.readBytes;
       if (bytes > budget.maxBytes || offset > metadata.capturedBytes) throw new ValidatorError('SOURCE_LIMIT', 'Source read exceeded its recorded length or byte budget', 413);

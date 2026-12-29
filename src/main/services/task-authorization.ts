@@ -60,9 +60,13 @@ export class TaskAuthorizations {
     return structuredClone(grant);
   }
   list(projectId: string): TaskAuthorization[] { return [...this.grants.values()].filter(item => item.projectId === projectId).map(item => this.get(item.authorizationId)); }
-  async check(id: string, capability: TaskCapability, scope: Pick<TaskScope, 'projectId'> & Partial<TaskScope>): Promise<TaskAuthorization> {
+  requireActive(id: string): TaskAuthorization {
     const grant = this.get(id);
     if (grant.status !== 'active') reject('AUTHORIZATION_REVOKED', `Task authorization is ${grant.status}`);
+    return grant;
+  }
+  async check(id: string, capability: TaskCapability, scope: Pick<TaskScope, 'projectId'> & Partial<TaskScope>): Promise<TaskAuthorization> {
+    const grant = this.requireActive(id);
     if (!grant.capabilities.includes(capability) || grant.projectId !== scope.projectId) reject('AUTHORIZATION_SCOPE', 'The requested capability or project is outside task authorization');
     for (const key of ['sessionId', 'profileId'] as const) if (scope[key] !== undefined && scope[key] !== grant[key]) reject('AUTHORIZATION_SCOPE', 'The browser session or profile differs from task authorization');
     if (scope.directory !== undefined && await normalizedTaskDirectory(scope.directory) !== grant.directory) reject('AUTHORIZATION_DIRECTORY', 'The registered workflow directory changed or resolves outside the authorized directory');

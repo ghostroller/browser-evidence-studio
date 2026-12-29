@@ -10,8 +10,37 @@ import { inspectRunRecovery, recoverRun, recoverRunIndexes } from './run-recover
 import { dispatchProject, PROJECT_METHODS } from './project-dispatch';
 const READ=new Set(['debugEvents','debugScreenshot','state','projects','project','profiles','workflows','runs','run','pages','snapshot','checkpoints','summary','gaps','events','artifacts','artifact','artifactContent','handoffs','validations','validation','validationStartGrant','reviews','history','replay']);
 function originAllowed(grant:{origins:string[]},url:string){try{return grant.origins.includes(new URL(url).origin);}catch{return false;}}
+function executionTarget(studio:Studio,body:Record<string,unknown>,method:string){
+  const starting=method==='startValidation';
+  const active=studio.active;
+  const handoff=method==='cancelHandoff'?active?.handoff:undefined;
+  if(method==='cancelHandoff'){
+    ensure(handoff&&body.handoffId===handoff.handoffId,'Unknown handoff',404);
+    ensure(['waiting','needs-attention'].includes(handoff.status)&&
+      (body.pageId===undefined||body.pageId===handoff.pageId),'Handoff is no longer pending on this page',409);
+  }
+  const pageId=handoff?.pageId??body.pageId;
+  const runId=handoff&&body.runId===undefined?active?.id:body.runId;
+  const session=studio.state().session;
+  const page=session?.pages.find(item=>item.pageId===pageId);
+  ensure(session&&session.sessionId===body.sessionId&&session.projectId===body.projectId&&
+    session.profileId===body.profileId&&page&&page.targetId&&Number.isSafeInteger(page.generation),
+    'Execution page or session changed',409);
+  // Legacy from-start requests may omit both fields. Resolve them only once,
+  // before authorization yields to directory checks or the Studio queue.
+  const legacyStart=starting&&body.executionMode!=='current-page-test'&&body.targetId===undefined;
+  ensure((body.targetId===undefined||body.targetId===page.targetId)&&
+    ((legacyStart||handoff?.owner==='agent')&&body.generation===undefined||body.generation===page.generation),
+    'Execution page or navigation generation changed',409);
+  if(starting)ensure(session.selectedPageId===page.pageId&&runId===active?.id,
+    'Selected execution page or recording changed',409);
+  else ensure(active&&runId===active.id,'Run is not active',409);
+  return {runId,pageId:page.pageId,targetId:page.targetId,generation:page.generation};
+}
 export function makeDispatch(studio:Studio){
   return async function dispatch(method:string,body:any={},source:'api'|'ui'='ui',context:{signal?:AbortSignal}={}):Promise<any>{
+    if(source==='api'&&method==='validate')method='startValidation';
+    const executionRequest=source==='api'&&['startValidation','stopRunner','cancelHandoff'].includes(method);
     if(method==='dailyArchive'){
       ensure(source==='ui','Trusted desktop only',403);
       return studio.dailyArchive(body);
@@ -76,13 +105,10 @@ export function makeDispatch(studio:Studio){
     const execute=async()=>{
     if(['checkpoint','startValidation','requestHuman'].includes(method))context.signal?.throwIfAborted();
     const runMethods=new Set(['checkpoint','control','pauseOperations','pauseCapture','seal','inspect','selectPage','requestHuman','cancelHandoff','startValidation','stopRunner','saveProfile']);
-    // Recheck explicit execution targets inside the queue. A discovery read before submission can race navigation.
-    if(source==='api'&&body.targetId!==undefined&&['startValidation','stopRunner'].includes(method)){
-      const session=studio.state().session;
-      const page=session?.pages.find(item=>item.pageId===body.pageId);
-      ensure(session&&body.sessionId===session.sessionId&&page&&page.targetId===body.targetId&&page.generation===body.generation,'Execution page or navigation generation changed',409);
-      if(method==='startValidation')ensure(session.selectedPageId===page.pageId&&body.runId===studio.active?.id,'Selected execution page or recording changed',409);
-      else studio.assertExecutionStop(body.authorizationId,page.pageId);
+    if(executionRequest){
+      executionTarget(studio,body,method);
+      if(method==='stopRunner'||method==='cancelHandoff'&&studio.active?.handoff?.owner==='runner')
+        studio.assertExecutionStop(body.authorizationId,body.pageId);
     }
     if(source==='api'&&method==='startValidation'&&!studio.active){ensure(body.runId===undefined,'A stopped recording cannot be an execution target; use POST /v1/validations',409);const session=studio.state().session;ensure(session&&body.sessionId===session.sessionId&&body.profileId===session.profileId&&body.leaseEpoch===session.leaseEpoch&&session.controller==='agent','Session lease is stale or not agent-owned',409);}
     if(source==='api'&&runMethods.has(method)&&!(method==='startValidation'&&!studio.active)){
@@ -231,6 +257,10 @@ export function makeDispatch(studio:Studio){
     }
     if(source==='api'&&method==='debugStop')return studio.debugStop(body);
     if(source==='api'&&['debugEvents','debugScreenshot','snapshot','pages','action','createPage','checkpoint','startValidation','validate','selectPage','requestHuman','cancelHandoff','stopRunner','cancelJob'].includes(method)){
+      if(executionRequest){
+        studio.tasks.requireActive(body.authorizationId);
+        body={...body,...executionTarget(studio,body,method)};
+      }
       const capability=['debugEvents','debugScreenshot','snapshot','pages'].includes(method)?'page-read':['startValidation','validate'].includes(method)?'execute':method==='createPage'?'page-create':'page-act';
       const scopedBody=capability==='page-read'&&!method.startsWith('debug')?{
         ...body,
@@ -246,6 +276,13 @@ export function makeDispatch(studio:Studio){
       }
       body=scopedBody;
       return studio.authorizedOperation({...scopedBody,type:method==='action'?body.type:undefined},capability,async signal=>{context={...context,signal};signal.throwIfAborted();const result=await invoke();
+        // Never cache a trusted desktop state snapshot in an HTTP job.
+        if(method==='stopRunner'||method==='cancelHandoff'){
+          if(!result)return null;
+          const {controller,leaseEpoch,execution}=result;
+          return {controller,leaseEpoch,execution};
+        }
+        if(method==='selectPage')return {pageId:body.pageId,leaseEpoch:result.session?.leaseEpoch};
         if(method==='pages'){const grant=studio.tasks.get(body.authorizationId);return {...result,items:result.items.filter((page:any)=>grant.pages.some(allowed=>allowed.pageId===page.pageId&&allowed.targetId===page.targetId)&&originAllowed(grant,page.url))};}
         return result;},context.signal);
     }

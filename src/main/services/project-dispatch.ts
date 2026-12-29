@@ -76,7 +76,8 @@ export async function dispatchProject(studio: Studio, method: string, body: any,
       case 'executionItems': return studio.executions.items(body.projectId,body.executionId,body.collection,budget);
       case 'datasetBatches': return studio.executions.batches(body.projectId,{executionId:body.executionId,attemptId:body.attemptId,datasetId:body.datasetId},budget);
       case 'datasetRecords': return studio.executions.records(body.projectId,{executionId:body.executionId,attemptId:body.attemptId,datasetId:body.datasetId},body.batchId,body);
-      case 'assessExecution': return studio.executions.assess(body.projectId,body.executionId,body.datasetIdentities);
+      case 'assessExecution': return studio.executions.assess(body.projectId,body.executionId,body.datasetIdentities,
+        operationSignal,source==='api'?()=>studio.tasks.requireActive(body.authorizationId):undefined);
       case 'executionReport': return studio.executions.reportSummary(body.projectId,body.executionId,body.reportId);
       case 'executionReports': return studio.executions.reports(body.projectId,body.executionId,budget);
       case 'executionReportItems': return studio.executions.reportItems(body.projectId,body.executionId,body.reportId,body.collection,budget);
@@ -133,5 +134,13 @@ export async function dispatchProject(studio: Studio, method: string, body: any,
       default: ensure(false, 'Unknown project operation', 404);
     }
   };
-  return source === 'ui' ? perform(signal) : studio.tasks.run(body.authorizationId, capability, { projectId: body.projectId }, perform, signal);
+  if(source==='ui')return perform(signal);
+  if(method==='assessExecution'&&signal){
+    // HTTP cancellation applies until the immutable write starts. The task
+    // signal still gates the receipt if access is revoked during the write.
+    signal.throwIfAborted();
+    return studio.tasks.run(body.authorizationId,capability,{projectId:body.projectId},
+      taskSignal=>perform(AbortSignal.any([taskSignal,signal])));
+  }
+  return studio.tasks.run(body.authorizationId, capability, { projectId: body.projectId }, perform, signal);
 }

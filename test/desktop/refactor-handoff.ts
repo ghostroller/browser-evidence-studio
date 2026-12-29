@@ -186,7 +186,7 @@ export async function runRefactorHandoffScenario(studio: Studio, siteUrl: string
     const created = await job(`/v1/runs/${state.data.active.id}/pages`, { ...base, startUrl: siteUrl + '/orders' });
     assert.equal(created.status, 'succeeded', JSON.stringify(created.error));
     const background = created.result;
-    assert.notEqual(background.pageId, identity.pageId); assert.equal(background.selectedPageId, identity.pageId);
+    assert.notEqual(background.pageId, identity.pageId); assert(!('selectedPageId' in background));
     const afterCreate = await request('GET', scoped('/v1/state'));
     assert.equal(afterCreate.data.active.selectedPageId, identity.pageId);
     assert(afterCreate.data.active.pages.some((item: any) => item.pageId === background.pageId));

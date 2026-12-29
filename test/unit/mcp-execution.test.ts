@@ -14,7 +14,108 @@ import { ProjectMaterials } from '@/main/services/project-materials';
 import { ProjectExecutions } from '@/main/services/project-executions';
 import { GateTransport, type ProtocolTransport } from '@/runner/gate';
 import { startWorkflow } from '@/runner/manager';
+import { ValidatorService } from '@/validator/service';
 import { connect, withFixture } from './mcp-fixture';
+
+function gate() {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { wait, release };
+}
+
+async function assessmentRaces(
+  studio: Studio,
+  mcp: Awaited<ReturnType<typeof connect>>,
+  key: { projectId: string; executionId: string },
+) {
+  const { tasks, executions, materials } = studio;
+  const list = async () => z.array(object).parse((await mcp.read('execution_reports', key)).items);
+  const dispatch = makeDispatch(studio);
+  const assess = executions.assess.bind(executions);
+  const validate = ValidatorService.prototype.validate;
+  const revision = materials.service.revision.bind(materials.service);
+
+  // A separate task is revoked on either side of the durable write. The
+  // original reader can still inspect what was actually committed.
+  for (const committed of [false, true]) {
+    const before = await list();
+    const { authorizationId } = await tasks.issue(
+      { projectId: key.projectId },
+      {
+        capabilities: ['results-read'],
+        origins: [],
+        pages: [],
+        durationMs: 60000,
+        maxOperations: 5,
+      },
+    );
+    const hook = committed
+      ? vi.spyOn(executions, 'assess').mockImplementationOnce(async (...args) => {
+          const result = await assess(...args);
+          tasks.revoke(authorizationId);
+          return result;
+        })
+      : vi.spyOn(materials.service, 'revision').mockImplementationOnce(async (...args) => {
+          const result = await revision(...args);
+          tasks.revoke(authorizationId);
+          return result;
+        });
+    try {
+      const body = { ...key, authorizationId };
+      await expect(dispatch('assessExecution', body, 'api')).rejects.toMatchObject({
+        code: 'AUTHORIZATION_REVOKED',
+      });
+      await expect(dispatch('executionReports', body, 'api')).rejects.toMatchObject({
+        code: 'AUTHORIZATION_REVOKED',
+      });
+      expect(await list()).toHaveLength(before.length + Number(committed));
+    } finally {
+      hook.mockRestore();
+    }
+  }
+
+  for (const committed of [false, true]) {
+    const prior = await list();
+    const entered = gate();
+    const resume = gate();
+    const hold = async <T>(value: T) => {
+      entered.release();
+      await resume.wait;
+      return value;
+    };
+    const hook = committed
+      ? vi
+          .spyOn(executions, 'assess')
+          .mockImplementationOnce(async (...args) => hold(await assess(...args)))
+      : vi.spyOn(ValidatorService.prototype, 'validate').mockImplementationOnce(async function (
+          this: ValidatorService,
+          ...args
+        ) {
+          return hold(await validate.apply(this, args));
+        });
+    try {
+      const job = await mcp.read('assess_execution', { ...key, idempotencyKey: randomUUID() });
+      await entered.wait;
+      expect(await mcp.read('job_cancel', { jobId: job.jobId })).toMatchObject({
+        cancellationRequested: true,
+      });
+      resume.release();
+      const done = await mcp.finish(job, committed ? 'succeeded' : 'cancelled');
+      expect(done.cancellationError).toBeUndefined();
+      const after = await list();
+      expect(after).toHaveLength(prior.length + Number(committed));
+      if (committed) {
+        const { reportId } = object.parse(done.result);
+        expect(after.some((report) => report.reportId === reportId)).toBe(true);
+      } else expect(done.result).toBeUndefined();
+    } finally {
+      resume.release();
+      hook.mockRestore();
+    }
+  }
+}
 
 it('rejects navigation during the final revision read before sealing the source', async () => {
   const page = { pageId: 'p', targetId: 'tab', navigationGeneration: 1 };
@@ -31,6 +132,7 @@ it('rejects navigation during the final revision read before sealing the source'
   const seal = vi.fn();
   const host = {
     active: run,
+    browserAuthorizationId: randomUUID(),
     projects: [project],
     profiles: [{ id: 'profile', projectId: 'project' }],
     browser: { runtime: run },
@@ -52,7 +154,9 @@ it('rejects navigation during the final revision read before sealing the source'
     launch.call(
       host,
       {
-        authorizationId: randomUUID(),
+        authorizationId: host.browserAuthorizationId,
+        projectId: run.projectId,
+        profileId: run.profileId,
         registeredDirectory: 'fixture',
         executionMode: 'from-start-validation',
         materialRevisionId: 'fixed',
@@ -282,10 +386,8 @@ it('starts a fixed synthetic worker over MCP, queries typed result pages and saf
       execution: 'ready',
       store: { manifest: { kind: 'validate', executionStart: target } },
     };
-    let entered!: () => void;
-    const waiting = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
+    const waiting = gate();
+    const workerSettled = gate();
     const studio = {
       instanceId,
       tasks,
@@ -307,7 +409,7 @@ it('starts a fixed synthetic worker over MCP, queries typed result pages and saf
       stopRunner: vi.fn(),
       async validate(body: Data, { signal }: { signal: AbortSignal }) {
         if (object.parse(body.input).wait) {
-          entered();
+          waiting.release();
           return new Promise<never>((_, reject) =>
             signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
           );
@@ -360,10 +462,18 @@ it('starts a fixed synthetic worker over MCP, queries typed result pages and saf
         }
       },
     };
+    const dispatch = makeDispatch(studio as unknown as Studio);
     const api = await startApi({
       root,
       instanceId,
-      dispatch: makeDispatch(studio as unknown as Studio),
+      dispatch(method, body, source, context) {
+        const request = dispatch(method, body, source, context);
+        // The synthetic worker also closes its dataset writer before returning
+        // the startup receipt. Wait for that work before polling the real job.
+        return method === 'startValidation' && body.generation === target.generation
+          ? request.finally(workerSettled.release)
+          : request;
+      },
     });
     onClose(() => api.close());
     const mcp = await connect(api.connectionFile, grant.authorizationId);
@@ -394,6 +504,7 @@ it('starts a fixed synthetic worker over MCP, queries typed result pages and saf
     expect((await finish(stale, 'failed')).error).toMatchObject({ status: 409 });
     const start = await read('execute', args);
     expect(start.accepted).toBe(true);
+    await workerSettled.wait;
     const completed = await finish(start);
     expect(completed.result).toMatchObject({ executionId, status: 'completed' });
     const key = { projectId, executionId };
@@ -437,6 +548,7 @@ it('starts a fixed synthetic worker over MCP, queries typed result pages and saf
     expect(
       (await read('execution_report_items', { ...reportQuery, collection: 'requirements' })).items,
     ).toHaveLength(1);
+    await assessmentRaces(studio as unknown as Studio, mcp, key);
     const ended = await read('execution_stop', { ...target, idempotencyKey: 'stop' });
     expect((await finish(ended, 'failed')).error).toMatchObject({ status: 409 });
     expect(studio.stopRunner).not.toHaveBeenCalled();
@@ -445,7 +557,7 @@ it('starts a fixed synthetic worker over MCP, queries typed result pages and saf
       input: { wait: true },
       idempotencyKey: 'waiting',
     });
-    await waiting;
+    await waiting.wait;
     const cancel = await read('job_cancel', { jobId: pending.jobId });
     expect(cancel).toMatchObject({ cancellationRequested: true });
     await finish(pending, 'cancelled');

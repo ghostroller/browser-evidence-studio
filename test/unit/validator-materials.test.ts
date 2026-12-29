@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DatasetBatch, ExecutionBinding } from '@/contracts/execution';
 import type { MaterialContent } from '@/contracts/materials';
 import type { JsonValue } from '@/contracts/workflow';
@@ -51,6 +51,24 @@ async function fixture(content = material()) {
 }
 
 describe('fixed material validation using real B/C stores', () => {
+  it('stops on revocation during a source read instead of assessing more references', async () => {
+    const f = await fixture();
+    await f.append();
+    const controller = new AbortController();
+    const reason = new Error('Synthetic revocation');
+    const reads: string[] = [];
+    const validator = new ValidatorService(f.materials, f.data, {
+      async read(ref) {
+        reads.push(ref);
+        controller.abort(reason);
+        throw reason;
+      },
+    });
+    await expect(validator.validate({ ...f.request, datasetIdentities: [f.identity] }, undefined, controller.signal))
+      .rejects.toBe(reason);
+    expect(reads).toEqual(['source-1']);
+  });
+
   it('C02-C05: same fixed numeric material gives pass / value fail / source inconclusive / type fail', async () => {
     const content = material();
     content.requirements[0].rules = [{ type:'row-count',count:2 },{type:'unique',field:'id'}];
@@ -227,6 +245,18 @@ describe('fixed material validation using real B/C stores', () => {
     const report = await new ValidatorService(f.materials, f.data, source).validate(f.request);
     expect(report.overall).toBe('pass');
     await expect(source.read(refs[0], { maxBytes: 1024, limit: 1 })).rejects.toMatchObject({ code: 'SOURCE_LIMIT' });
+    const controller = new AbortController();
+    const readChunk = reader.artifact.bind(reader);
+    const chunks = vi.spyOn(reader, 'artifact').mockImplementationOnce(async (...args) => {
+      const chunk = await readChunk(...args);
+      if (chunk.nextCursor) controller.abort(new Error('Stop after the first chunk'));
+      return chunk;
+    });
+    try {
+      await expect(new ValidatorService(f.materials, f.data, source).validate(f.request, undefined, controller.signal))
+        .rejects.toThrow('Stop after the first chunk');
+      expect(chunks).toHaveBeenCalledTimes(1);
+    } finally { chunks.mockRestore(); }
     const raw = await reader.artifactMetadata(refs[0]);
     await writeFile(path.join(runDir, raw.path!), 'tampered');
     const damaged = await new ValidatorService(f.materials, f.data, source).validate(f.request);

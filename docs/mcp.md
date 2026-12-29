@@ -67,7 +67,7 @@
 | `bes_execution_items` | 另传 `collection=steps` 或 `datasets`，分页读取。 |
 | `bes_dataset_batches` | 另传 `attemptId, datasetId`，分页读取已提交批次。 |
 | `bes_dataset_records` | 另传 `attemptId, datasetId, batchId`，可传 `fields` 及 `entity={field,equals}`，匹配值支持标量和 null。保留 `missingFields`、零、空值及缺口。 |
-| `bes_assess_execution` | 另传 `idempotencyKey`，在执行结束后显式生成独立机器报告，使用 BES 默认数据集选择。会写入新报告，无法提交人工判定。 |
+| `bes_assess_execution` | 另传 `idempotencyKey`，在执行结束后显式生成独立机器报告，使用 BES 默认数据集选择。开始写入前通过 `bes_job_cancel` 取消或撤权不会新增报告。写入开始后以实际提交结果为准，撤权后保留已提交报告，原授权不能再读。无法提交人工判定。 |
 | `bes_execution_reports` | 分页列出现有报告，空列表不表示通过。 |
 | `bes_execution_report` | 另传 `reportId`，读取固定报告摘要与结论。 |
 | `bes_execution_report_items` | 另传 `reportId` 和 `collection=requirements` 或 `datasets`，分页读明细。 |

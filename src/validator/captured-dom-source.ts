@@ -11,13 +11,17 @@ export interface CapturedDomLocation { replay: ArchiveReplayService; target: His
  * It never accepts script-provided observations or fetches the current live page. */
 export class CapturedDomSourceReader implements SourceReader {
   constructor(private readonly locate: (reference: string) => Promise<CapturedDomLocation | undefined>) {}
-  async read(sourceRef: string, budget: ReadBudget): Promise<SourceDocument | undefined> {
+  async read(sourceRef: string, budget: ReadBudget, signal?: AbortSignal): Promise<SourceDocument | undefined> {
+    signal?.throwIfAborted();
     if (!Number.isSafeInteger(budget.maxBytes) || budget.maxBytes < 1024 || budget.maxBytes > 1024 * 1024 || !Number.isSafeInteger(budget.limit) || budget.limit < 1 || budget.cursor) throw new Error('Invalid source read budget');
-    const located = await this.locate(sourceRef); if (!located) return undefined;
+    const located = await this.locate(sourceRef);
+    signal?.throwIfAborted();
+    if (!located) return undefined;
     const { replay } = located;
     const { target, scope } = structuredClone({ target: located.target, scope: located.scope });
     if (scope.recordingId !== target.position.recordingId) throw new Error('DOM sample recording scope differs from its target');
-    const window = await replay.window(target.position);
+    const window = await replay.window(target.position, signal);
+    signal?.throwIfAborted();
     if (window.gaps.some(gap => gap.category === 'structure' || gap.category === 'metadata')) throw new Error('DOM sample source position is not reliable');
     const model = new SourceModel(window.records), node = model.node(target);
     const ancestors: Array<Pick<SourceNode, 'ref' | 'attributes'>> = [];

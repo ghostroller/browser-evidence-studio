@@ -201,7 +201,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     const r=this.live(),page=r.pages.get(body.pageId??r.selectedPageId),project=this.projects.find(item=>item.id===r.projectId)!;
     ensure(page&&body.projectId===r.projectId&&body.profileId===r.profileId&&body.sessionId===this.browserSessionId,'Task browser identity is stale',409);
     if(capability!=='page-read')ensure(this.browserAuthorizationId===body.authorizationId,'This authorization does not own the agent browser lease',403);
-    const url=capability==='page-create'?body.startUrl:capability==='page-act'&&body.type==='navigate'?body.url:capability==='execute'&&body.executionMode!=='current-page-test'?(body.startUrl??this.current().page.url()):page.page.url();
+    const url=capability==='page-create'?body.startUrl:capability==='page-act'&&body.type==='navigate'?body.url:capability==='execute'&&body.executionMode!=='current-page-test'?(body.startUrl??page.page.url()):page.page.url();
     return this.tasks.run(body.authorizationId,capability,{projectId:r.projectId,sessionId:this.browserSessionId!,profileId:r.profileId,...(capability==='execute'?{directory:project.scriptDirectory}:{}),pageId:page.pageId,targetId:page.targetId,url},operation,signal);
   }
   protected navigationAllowed(url:string):boolean {
@@ -446,7 +446,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
       signal?.throwIfAborted();
       ensure(this.browser?.runtime===r&&r.leaseEpoch===leaseEpoch&&r.controller==='agent'&&r.pages.get(anchor.pageId)===anchor&&anchor.navigationGeneration===body.generation&&r.pages.get(page.pageId)===page,'Task page creation lost its browser lease',409);
       this.tasks.addPage(body.authorizationId,{pageId:page.pageId,targetId:page.targetId});
-      return {runId:this.active===r?r.id:undefined,sessionId:this.browserSessionId,profileId:r.profileId,pageId:page.pageId,targetId:page.targetId,generation:page.navigationGeneration,selectedPageId:r.selectedPageId};
+      return {runId:this.active===r?r.id:undefined,sessionId:this.browserSessionId,profileId:r.profileId,pageId:page.pageId,targetId:page.targetId,generation:page.navigationGeneration};
     }catch(error){
       if(page&&r.pages.get(page.pageId)===page){try{await this.closePageContents(page);}catch{this.window.remove(page.view);}await Promise.all([...(r.pageClosures??[])]);}
       throw error;
@@ -977,18 +977,31 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     }
     if(body.materialRevisionId)await this.materials.service.revision(project.id,body.materialRevisionId,body.materialContentHash);
     {
-      const live=this.browser?.runtime,selected=old?.pages.get(old.selectedPageId)??live?.pages.get(live.selectedPageId),url=selected?this.pageContents(selected)?.getURL():'about:blank';
-      // Fingerprint, profile and revision reads may have yielded to navigation or takeover.
-      // Do not seal the source or start a fresh run after losing an explicit API anchor.
-      if(body.authorizationId&&body.targetId!==undefined){
+      const live=this.browser?.runtime,selected=live?.pages.get(live.selectedPageId);
+      const url=selected?this.pageContents(selected)?.getURL():'about:blank';
+      const startUrl=loginBinding?.entry??body.startUrl??url??'about:blank';
+      // Sealing detaches the recording and advances the lease once. It must
+      // not silently replace the page pinned before the async preflight.
+      const checkAnchor=(sealed:boolean)=>{
         launch.abort.signal.throwIfAborted();
-        ensure(live&&this.active===old&&old?.id===body.runId&&this.browserSessionId===body.sessionId&&
-          live.controller==='agent'&&live.leaseEpoch===body.leaseEpoch&&live.selectedPageId===body.pageId&&
-          selected?.targetId===body.targetId&&selected?.navigationGeneration===body.generation,
+        if(!body.authorizationId)return;
+        ensure(live&&this.browser?.runtime===live&&(!old||live===old)&&old?.id===body.runId&&
+          this.active===(sealed?undefined:old)&&this.browserSessionId===body.sessionId&&
+          this.browserAuthorizationId===body.authorizationId&&live.projectId===body.projectId&&live.profileId===body.profileId&&
+          live.controller===(sealed?'human':'agent')&&live.leaseEpoch===body.leaseEpoch+(sealed?1:0)&&
+          live.selectedPageId===body.pageId&&selected&&live.pages.get(body.pageId)===selected&&
+          selected.targetId===body.targetId&&selected.navigationGeneration===body.generation&&
+          url!==undefined&&this.pageContents(selected)?.getURL()===url,
           'Execution anchor changed during preflight',409);
+      };
+      checkAnchor(false);
+      if(body.authorizationId){
+        await this.tasks.check(body.authorizationId,'execute',{projectId,sessionId:body.sessionId,profileId,
+          directory,pageId:body.pageId,targetId:body.targetId,url});
+        checkAnchor(false);
       }
-      if(old)await this.seal(launch);launch.abort.signal.throwIfAborted();
-      await this.startRun({projectId:project.id,profileId,url:loginBinding?.entry??body.startUrl??url??'about:blank',kind:'validate'},launch,{freshPage:!currentPageTest});
+      if(old){await this.seal(launch);checkAnchor(true);}
+      await this.startRun({projectId:project.id,profileId,url:startUrl,kind:'validate'},launch,{freshPage:!currentPageTest});
     }
     launch.abort.signal.throwIfAborted();const r=this.required(),p=this.current();launch.target??={pageId:p.pageId,targetId:p.targetId,generation:p.navigationGeneration};await this.control('agent',launch);launch.abort.signal.throwIfAborted();
     if(body.authorizationId){
