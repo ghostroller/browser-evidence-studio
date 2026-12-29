@@ -11,6 +11,7 @@ import {
 } from '@/contracts/archive';
 import type { WorkbenchValidationSummary } from '@/contracts/workbench-state';
 import { useWorkbenchClient } from '../lib/workbench-client';
+import { ArchiveExport } from './archive-export';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { NativeSelect } from './ui/native-select';
@@ -220,6 +221,7 @@ function TableView({ identity }: { identity: ArchiveRef }) {
           </Button>
         )}
       </div>
+      {query.relatedTo === undefined && <ArchiveExport scope={scope} />}
       {page && !selected && (
         <Checks
           checks={page.checks}

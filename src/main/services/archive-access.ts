@@ -1,12 +1,18 @@
 import { Worker } from 'node:worker_threads';
 import path from 'node:path';
-import { archiveFilters, type ArchiveRequest, type ArchiveResponse } from '@/contracts/archive';
+import {
+  archiveFilters,
+  archiveFormats,
+  type ArchiveRequest,
+  type ArchiveResponse,
+} from '@/contracts/archive';
 import { dailySummary } from '@/runner/result-archive';
 import { ensure } from '@/shared/errors';
 import type { ValidationRecord } from './validation-lifecycle';
 
 export interface ArchiveJob extends ArchiveRequest {
   root: string;
+  destination?: string;
   summary: NonNullable<ReturnType<typeof dailySummary>>;
 }
 
@@ -59,6 +65,7 @@ export function archiveJob(
           (typeof action.dataset === 'string' && action.dataset.length <= 128)) &&
         archiveFilters.includes(action.filter) &&
         (action.relatedTo === undefined || index(action.relatedTo))) ||
+        (action.kind === 'export' && archiveFormats.includes(action.format)) ||
         (action.kind === 'image' &&
           index(action.ordinal) &&
           typeof action.digest === 'string' &&
@@ -88,10 +95,26 @@ function runArchiveJob(job: ArchiveJob): Promise<ArchiveResponse> {
 
 /** One desktop owns its queue. Keep at most two scans and the latest waiting request of each kind. */
 export class ArchiveQueue {
+  private exporting = false;
   private active = 0;
   private pending = new Map<string, { start: () => void; cancel: () => void }>();
   constructor(private readonly run = runArchiveJob) {}
+  async export(
+    job: ArchiveJob,
+    choose: () => Promise<string | undefined>,
+  ): Promise<ArchiveResponse> {
+    ensure(!this.exporting && job.action.kind === 'export', '请等待上一次导出结束');
+    this.exporting = true;
+    try {
+      const destination = await choose();
+      if (!destination) return { kind: 'export', format: job.action.format, directory: null };
+      return await this.run({ ...job, destination });
+    } finally {
+      this.exporting = false;
+    }
+  }
   submit(job: ArchiveJob): Promise<ArchiveResponse> {
+    ensure(job.action.kind !== 'export', '导出需要选择保存位置');
     return new Promise((resolve, reject) => {
       const kind = job.action.kind;
       const start = () => {

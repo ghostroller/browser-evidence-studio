@@ -1,4 +1,4 @@
-import { WebContentsView, session, app, Menu, clipboard, shell, type Session } from 'electron';
+import { WebContentsView, session, app, Menu, clipboard, shell, dialog, type Session } from 'electron';
 import { archiveJob, ArchiveQueue } from './archive-access';
 import type { ArchiveRequest } from '@/contracts/archive';
 import { mkdir, readFile, readdir, stat, open } from 'node:fs/promises';
@@ -51,7 +51,12 @@ export class Studio extends StudioCore<ElectronPageIdentity,WebContentsView,Sess
   declare readonly window:StudioWindow;
   private readonly archiveQueue=new ArchiveQueue();
   dailyArchive(request:ArchiveRequest){
-    return this.archiveQueue.submit(archiveJob(this.root,this.validations,request));
+    const job=archiveJob(this.root,this.validations,request);
+    if(job.action.kind==='export')return this.archiveQueue.export(job,async()=>{
+      const result=await dialog.showOpenDialog(this.window.window,{title:'选择本次归档的导出位置',properties:['openDirectory','createDirectory']});
+      return result.canceled||this.window.window.isDestroyed()?undefined:result.filePaths[0];
+    });
+    return this.archiveQueue.submit(job);
   }
   constructor(root:string,window:StudioWindow,endpoint:string,lifecycleObserver?:ValidationLifecycleObserver){super(root,window,endpoint,app.getAppPath(),lifecycleObserver);this.replayHost=new ReplayHost(window,this.materials,root);window.onBrowserShortcut=action=>this.handleBrowserShortcut(action);}
   protected async providerSession(profile:Profile){assertProfileProvider(profile,'electron');return session.fromPartition(profile.storageRef??`persist:bes-${profile.projectId}-${profile.id}`);}

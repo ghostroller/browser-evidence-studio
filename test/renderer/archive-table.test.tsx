@@ -65,7 +65,7 @@ function page(title: string): ArchivePage {
 test('business table searches, filters, pages, inspects related data and opens only the selected PNG', async () => {
   const call = vi.fn(async (_method: string, body: unknown) => {
     const { action } = body as ArchiveRequest;
-    if (action.kind === 'image') return { ...action, png: 'aabb' };
+    if (action.kind !== 'rows') return { ...action, png: 'aabb' };
     if (action.relatedTo !== undefined) {
       return {
         ...page('关联商品'),
@@ -147,4 +147,28 @@ test('late requests cannot replace a newer query or a different validation', asy
   await act(async () => second.resolve(page('旧任务')));
   expect(screen.queryByText('旧任务')).toBeNull();
   expect(screen.getByText('新结果')).toBeTruthy();
+});
+
+test('export uses the selected format and scope with explicit cancel and failure feedback', async () => {
+  const call = vi
+    .fn()
+    .mockResolvedValueOnce(page('ready'))
+    .mockResolvedValueOnce({ kind: 'export', format: 'json', directory: null })
+    .mockRejectedValueOnce(Error('写入失败'))
+    .mockResolvedValueOnce({ kind: 'export', format: 'json', directory: 'BES-output' });
+  setTestWorkbenchClient({ call, bounds: vi.fn() });
+  render(<ArchiveTable run={run} />);
+  await screen.findByText('ready');
+  fireEvent.change(screen.getByLabelText('导出格式'), { target: { value: 'json' } });
+  const save = () => fireEvent.click(screen.getByText('导出本次全部'));
+  save();
+  await screen.findByText('已取消导出');
+  expect(call.mock.calls[1][1]).toMatchObject({
+    ref: { id: 'v1', runId: 'r', projectId: 'project' },
+    action: { kind: 'export', format: 'json' },
+  });
+  save();
+  await screen.findByText(/写入失败/);
+  save();
+  await screen.findByText(/已导出至 BES-output/);
 });

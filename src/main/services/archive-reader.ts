@@ -56,7 +56,7 @@ function readRecord(row: Raw) {
         : null;
   return { ordinal, id, image, error, content, data, dataset, links, orderId, duplicate: false };
 }
-type RecordRow = ReturnType<typeof readRecord>;
+export type RecordRow = ReturnType<typeof readRecord>;
 
 function related(a: RecordRow, b: RecordRow) {
   if (a.ordinal === b.ordinal) return false;
@@ -145,7 +145,7 @@ export function* issues(db: DatabaseSync): Generator<ArchiveIssue> {
   }
 }
 
-export function inspectIssues(db: DatabaseSync, job: ArchiveJob, page = 0): ArchiveChecks {
+function inspectIssues(db: DatabaseSync, job: ArchiveJob, page: number) {
   const checks: ArchiveChecks = {
     records: 0,
     duplicates: 0,
@@ -158,30 +158,35 @@ export function inspectIssues(db: DatabaseSync, job: ArchiveJob, page = 0): Arch
     emptyText: 0,
     issues: [],
   };
-  let missing = 0,
-    duplicates = 0,
+  const missingIds = new Set<string>();
+  let duplicates = 0,
     index = 0;
   for (const issue of issues(db)) {
     if (issue.kind === '重复') duplicates++;
-    else if (issue.kind === '漏项') missing++;
-    else checks.failures++;
+    else if (issue.kind === '漏项') {
+      ensure(
+        issue.id && issue.id.trim() && !issue.id.includes('\0') && !missingIds.has(issue.id),
+        '漏项编号无效或重复',
+      );
+      missingIds.add(issue.id);
+    } else checks.failures++;
     if (index++ >= page * archivePageSize && checks.issues.length < archivePageSize)
       checks.issues.push({ ...issue, reason: short(issue.reason, 1024) });
   }
   ensure(
     duplicates === job.summary.duplicates &&
       checks.failures === job.summary.failures &&
-      missing === (job.summary.missing ?? 0),
+      missingIds.size === (job.summary.missing ?? 0),
     '异常清单与运行时摘要不一致',
   );
-  if (job.summary.missing !== null) checks.missing = missing;
+  if (job.summary.missing !== null) checks.missing = missingIds.size;
   const absent = db
     .prepare(
       'SELECT count(*) AS n FROM records r LEFT JOIN images i ON r.image=i.sha256 WHERE r.image IS NOT NULL AND i.sha256 IS NULL',
     )
     .get();
   checks.missingImages = Number(absent?.n);
-  return checks;
+  return { checks, missingIds };
 }
 
 function matches(row: RecordRow, term: string) {
@@ -201,6 +206,32 @@ function matches(row: RecordRow, term: string) {
   return false;
 }
 
+export function scanArchive(
+  db: DatabaseSync,
+  job: ArchiveJob,
+  visit: (row: RecordRow) => void,
+  issuePage = 0,
+) {
+  const { checks, missingIds } = inspectIssues(db, job, issuePage);
+  for (const row of records(db)) {
+    ensure(!row.id || !missingIds.has(row.id), '漏项清单包含本次已有的记录编号');
+    checks.records++;
+    if (row.image) checks.images++;
+    if (row.duplicate) checks.duplicates++;
+    if (row.content === null) checks.noData++;
+    else if (row.data === null) checks.nullData++;
+    else if (row.data === '') checks.emptyText++;
+    visit(row);
+  }
+  ensure(
+    checks.records === job.summary.records &&
+      checks.images === job.summary.images &&
+      checks.duplicates === job.summary.duplicates,
+    '归档记录与运行时摘要不一致',
+  );
+  return checks;
+}
+
 function readPage(db: DatabaseSync, job: ArchiveJob, query: ArchiveQuery): ArchivePage {
   const selected =
     query.relatedTo === undefined
@@ -212,45 +243,45 @@ function readPage(db: DatabaseSync, job: ArchiveJob, query: ArchiveQuery): Archi
   const anchor = selected && readRecord(selected);
   const groups = new Map<string, number>();
   const search = query.search.trim().toLowerCase();
-  const checks = inspectIssues(db, job, query.issuePage);
-  const result: ArchivePage = { kind: 'rows', checks, datasets: [], rows: [], total: 0 };
-  for (const row of records(db)) {
-    checks.records++;
-    if (row.image) checks.images++;
-    if (row.duplicate) checks.duplicates++;
-    if (row.content === null) checks.noData++;
-    else if (row.data === null) checks.nullData++;
-    else if (row.data === '') checks.emptyText++;
-    if (row.ordinal === anchor?.ordinal) {
-      result.selected = {
-        ...present(row),
-        content: row.content?.slice(0, 131072) ?? null,
-        truncated: (row.content?.length ?? 0) > 131072,
-      };
-    }
-    if (anchor && !related(row, anchor)) continue;
-    groups.set(row.dataset, (groups.get(row.dataset) ?? 0) + 1);
-    ensure(groups.size <= 1000, '数据集超过 1000 组，无法载入选择列表。');
-    if (query.dataset !== null && row.dataset !== query.dataset) continue;
-    if (
-      (query.filter === '有截图' && !row.image) ||
-      (query.filter === '无截图' && row.image) ||
-      (query.filter === '异常记录' && !row.error) ||
-      (query.filter === '重复编号' && !row.duplicate)
-    )
-      continue;
-    if (search && !matches(row, search)) continue;
-    if (result.total++ >= query.page * archivePageSize && result.rows.length < archivePageSize)
-      result.rows.push(present(row));
-  }
-  ensure(
-    checks.records === job.summary.records &&
-      checks.images === job.summary.images &&
-      checks.duplicates === job.summary.duplicates,
-    '归档记录与运行时摘要不一致',
+  let total = 0;
+  const rows: ArchiveRow[] = [];
+  let detail: ArchivePage['selected'];
+  const checks = scanArchive(
+    db,
+    job,
+    (row) => {
+      if (row.ordinal === anchor?.ordinal) {
+        detail = {
+          ...present(row),
+          content: row.content?.slice(0, 131072) ?? null,
+          truncated: (row.content?.length ?? 0) > 131072,
+        };
+      }
+      if (anchor && !related(row, anchor)) return;
+      groups.set(row.dataset, (groups.get(row.dataset) ?? 0) + 1);
+      ensure(groups.size <= 1000, '数据集超过 1000 组，无法载入选择列表。');
+      if (query.dataset !== null && row.dataset !== query.dataset) return;
+      if (
+        (query.filter === '有截图' && !row.image) ||
+        (query.filter === '无截图' && row.image) ||
+        (query.filter === '异常记录' && !row.error) ||
+        (query.filter === '重复编号' && !row.duplicate)
+      )
+        return;
+      if (search && !matches(row, search)) return;
+      if (total++ >= query.page * archivePageSize && rows.length < archivePageSize)
+        rows.push(present(row));
+    },
+    query.issuePage,
   );
-  result.datasets = Array.from(groups, ([name, count]) => ({ name, count }));
-  return result;
+  return {
+    kind: 'rows',
+    checks,
+    selected: detail,
+    rows,
+    total,
+    datasets: Array.from(groups, ([name, count]) => ({ name, count })),
+  };
 }
 
 export function imageBytes(db: DatabaseSync, digest: string, preview = false) {
@@ -271,8 +302,8 @@ export function imageBytes(db: DatabaseSync, digest: string, preview = false) {
   return bytes;
 }
 
-export function readArchive(job: ArchiveJob): ArchiveResponse {
-  const { root, ref, summary, action } = job;
+export function withArchive<T>(job: ArchiveJob, visit: (db: DatabaseSync) => T): T {
+  const { root, ref, summary } = job;
   // Only dailySummary constructs this path, ignoring the report's file field.
   const file = path.join(root, summary.file);
   for (const entry of [root, path.dirname(file), file]) {
@@ -305,18 +336,28 @@ export function readArchive(job: ArchiveJob): ArchiveResponse {
         run.environment === ref.profileId &&
         run.version === ref.version &&
         run.input_hash === ref.inputHash &&
+        typeof run.created === 'string' &&
+        Number.isFinite(Date.parse(run.created)) &&
+        new Date(run.created).toISOString() === run.created &&
         typeof run.summary === 'string' &&
         JSON.stringify(dailySummary(JSON.parse(run.summary), ref.id, ref.projectId)) ===
           JSON.stringify(summary),
       '归档与运行报告不一致，已停止读取',
     );
+    return visit(db);
+  } finally {
+    db.close();
+  }
+}
+export function readArchive(job: ArchiveJob): ArchiveResponse {
+  const { action } = job;
+  ensure(action.kind !== 'export', '无效的查询');
+  return withArchive(job, (db) => {
     if (action.kind === 'image') {
       const record = db.prepare('SELECT image FROM records WHERE ordinal=?').get(action.ordinal);
       ensure(record?.image === action.digest, '截图与所选记录不匹配');
       return { ...action, png: imageBytes(db, action.digest, true).toString('base64') };
     }
     return readPage(db, job, action);
-  } finally {
-    db.close();
-  }
+  });
 }

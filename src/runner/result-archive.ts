@@ -55,6 +55,11 @@ export function isDailyResult(
 export function archiveResult(scope: ArchiveScope, value: unknown) {
   return persist(scope, value, false);
 }
+export const archiveSchema = `PRAGMA foreign_keys=ON; BEGIN;
+      CREATE TABLE run(task TEXT,version TEXT,input_hash TEXT,attempt TEXT,environment TEXT,created TEXT,summary TEXT);
+      CREATE TABLE images(sha256 TEXT PRIMARY KEY,png BLOB NOT NULL);
+      CREATE TABLE records(ordinal INTEGER PRIMARY KEY,id TEXT,content TEXT,image TEXT REFERENCES images,error TEXT);
+      CREATE TABLE issues(kind TEXT,id TEXT,ordinal INTEGER,reason TEXT);`;
 function persist(scope: ArchiveScope, value: unknown, failed: boolean) {
   const { task, version, inputHash, environment } = scope;
   const attempt = scope.attempt ?? randomUUID();
@@ -70,11 +75,7 @@ function persist(scope: ArchiveScope, value: unknown, failed: boolean) {
   closeSync(openSync(file, 'wx', 0o600));
   const db = new DatabaseSync(file);
   try {
-    db.exec(`PRAGMA foreign_keys=ON; BEGIN;
-      CREATE TABLE run(task TEXT,version TEXT,input_hash TEXT,attempt TEXT,environment TEXT,created TEXT,summary TEXT);
-      CREATE TABLE images(sha256 TEXT PRIMARY KEY,png BLOB NOT NULL);
-      CREATE TABLE records(ordinal INTEGER PRIMARY KEY,id TEXT,content TEXT,image TEXT REFERENCES images,error TEXT);
-      CREATE TABLE issues(kind TEXT,id TEXT,ordinal INTEGER,reason TEXT);`);
+    db.exec(archiveSchema);
     const issue = db.prepare('INSERT INTO issues VALUES(?,?,?,?)');
     const image = db.prepare('INSERT OR IGNORE INTO images VALUES(?,?)');
     const row = db.prepare('INSERT INTO records VALUES(?,?,?,?,?)');

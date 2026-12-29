@@ -19,7 +19,12 @@ export interface ArchiveQuery {
   relatedTo?: number;
   issuePage?: number;
 }
-export type ArchiveAction = ArchiveQuery | { kind: 'image'; ordinal: number; digest: string };
+export const archiveFormats = ['xlsx', 'csv', 'json', 'sqlite', 'images'] as const;
+export type ArchiveFormat = (typeof archiveFormats)[number];
+export type ArchiveAction =
+  | ArchiveQuery
+  | { kind: 'image'; ordinal: number; digest: string }
+  | { kind: 'export'; format: ArchiveFormat };
 export interface ArchiveRequest {
   ref: ArchiveRef;
   action: ArchiveAction;
@@ -62,4 +67,6 @@ export interface ArchivePage {
   selected?: ArchiveRow & { content: string | null; truncated: boolean };
 }
 export type ArchiveResponse =
-  ArchivePage | { kind: 'image'; ordinal: number; digest: string; png: string };
+  | ArchivePage
+  | { kind: 'image'; ordinal: number; digest: string; png: string }
+  | { kind: 'export'; directory: string | null; format: ArchiveFormat };

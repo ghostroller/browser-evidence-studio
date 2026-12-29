@@ -1,9 +1,12 @@
 import { expect, test, type TestContext } from 'vitest';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs';
+import { inflateRawSync, crc32 } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
-import type { ArchiveRef, ArchiveQuery } from '@/contracts/archive';
+import type { ArchiveRef, ArchiveQuery, ArchiveFormat } from '@/contracts/archive';
+import { exportArchive } from '@/main/services/archive-export';
+import { csvLine, workbook } from '@/main/services/archive-spreadsheet';
 import { archiveJob, ArchiveQueue } from '@/main/services/archive-access';
 import { readArchive } from '@/main/services/archive-reader';
 import { makeDispatch } from '@/main/services/dispatch';
@@ -47,7 +50,15 @@ function fixture(t: TestContext, expectedIds?: string[], issues?: string[]) {
       records: [
         {
           id: 'a',
-          data: { dataset: '订单', orderId: '0001', title: '苹果', note: null, empty: '' },
+          data: {
+            dataset: '订单',
+            orderId: '0001',
+            title: '苹果',
+            note: null,
+            empty: '',
+            formula: ' =SUM(A1)',
+            xml: '<f>&</f>',
+          },
           pngBase64,
         },
         { id: 'a', data: { dataset: '订单', orderId: 'other' } },
@@ -166,6 +177,37 @@ test('checks are run-wide even for one filtered page and distinguish no missing 
   change('DELETE FROM issues WHERE ordinal=1');
   expect(() => query()).toThrow('不一致');
 });
+test('a fixed execution cannot export using a different binding or environment', (t) => {
+  const { root, record } = fixture(t);
+  const executionId = 'fixed';
+  record.executionMode = 'from-start-validation';
+  record.result!.executionBinding = {
+    schemaVersion: 1,
+    projectId: ref.projectId,
+    executionId,
+    mode: record.executionMode,
+    codeFingerprint: ref.version,
+    inputFingerprint: ref.inputHash,
+    materialContentHash: 'hash',
+    materialRevisionId: 'revision',
+    environmentRef: 'instance/session/' + ref.profileId,
+  };
+  const request = {
+    ref: { ...ref, executionId },
+    action: { kind: 'export', format: 'json' },
+  } as const;
+  expect(archiveJob(root, [record], request).ref.executionId).toBe(executionId);
+  expect(() => archiveJob(root, [record], { ...request, ref })).toThrow('身份');
+  record.result!.executionBinding.environmentRef = 'instance/session/other';
+  expect(() => archiveJob(root, [record], request)).toThrow('身份');
+});
+test('missing IDs cannot repeat or already exist in this archive', (t) => {
+  const { change, query } = fixture(t, ['missing-a', 'missing-b']);
+  change("UPDATE issues SET id='a' WHERE id='missing-a'");
+  expect(() => query()).toThrow('已有');
+  change("UPDATE issues SET id='missing-b' WHERE kind='漏项'");
+  expect(() => query()).toThrow('重复');
+});
 test('a damaged archive cannot silently turn a healthy row into a missing value', (t) => {
   const { query, change } = fixture(t);
   change('UPDATE records SET content=NULL WHERE ordinal=0');
@@ -201,3 +243,124 @@ test.for(['task', 'attempt', 'environment', 'version', 'input_hash'])(
     expect(() => query()).toThrow('不一致');
   },
 );
+
+function sheet(bytes: Buffer, entry: string) {
+  let pos = 0;
+  while (bytes.readUInt32LE(pos) === 0x04034b50) {
+    const length = bytes.readUInt16LE(pos + 26);
+    const start = pos + 30 + length + bytes.readUInt16LE(pos + 28);
+    const end = start + bytes.readUInt32LE(pos + 18);
+    const name = bytes.toString('utf8', pos + 30, pos + 30 + length);
+    const xml = inflateRawSync(bytes.subarray(start, end));
+    expect(crc32(xml)).toBe(bytes.readUInt32LE(pos + 14));
+    if (name === entry) return xml.toString();
+    pos = end;
+  }
+  throw Error('entry missing ' + entry);
+}
+
+test('all five formats preserve whole-run context, duplicates and original evidence without overwrites', (t) => {
+  const { job, root, file, change } = fixture(t, ['gone'], ['@SUM(1)']);
+  change("CREATE TABLE unrelated(private TEXT); INSERT INTO unrelated VALUES ('unrelated')");
+  change(
+    "UPDATE run SET summary=json_set(summary,'$.preview[0].id','foreign-preview','$.extra','foreign-blob')",
+  );
+  const before = readFileSync(file);
+  const save = (format: ArchiveFormat) => {
+    const result = exportArchive({ ...job, destination: root, action: { kind: 'export', format } });
+    if (result.kind !== 'export' || !result.directory) throw Error('missing export');
+    const dir = result.directory;
+    expect(JSON.parse(readFileSync(path.join(dir, 'manifest.json'), 'utf8'))).toMatchObject({
+      format,
+      id: 'v1',
+      projectId: ref.projectId,
+      checks: { records: 25, missing: 1, failures: 2 },
+    });
+    return dir;
+  };
+  const csv = save('csv');
+  const csvBytes = readFileSync(path.join(csv, 'records.csv'));
+  expect(csvBytes.toString()).toContain('"\' =SUM(A1)"');
+  expect(csvBytes.toString().trimEnd().split('\r\n')).toHaveLength(26);
+  expect(readFileSync(path.join(csv, 'issues.csv'), 'utf8')).toContain('"\'@SUM(1)"');
+  expect(save('csv')).not.toBe(csv);
+  expect(readFileSync(path.join(csv, 'records.csv'))).toEqual(csvBytes);
+
+  const xlsx = readFileSync(path.join(save('xlsx'), 'records.xlsx'));
+  const data = sheet(xlsx, 'xl/worksheets/sheet1.xml');
+  expect(data).toContain('t="inlineStr"');
+  expect(data).toContain('>0001</t>');
+  expect(data).toContain('&lt;f&gt;&amp;&lt;/f&gt;');
+  expect(data).toContain('> =SUM(A1)</t>');
+  expect(data).not.toContain('<f>');
+  expect(sheet(xlsx, 'xl/worksheets/sheet2.xml')).toContain('漏项');
+  const json = save('json');
+  const rows = JSON.parse(readFileSync(path.join(json, 'records.json'), 'utf8'));
+  expect(rows).toHaveLength(25);
+  expect(rows[0].data).toMatchObject({
+    title: '苹果',
+    note: null,
+    empty: '',
+    formula: ' =SUM(A1)',
+  });
+  expect(rows[1].duplicate).toBe(true);
+  expect(rows[4]).not.toHaveProperty('data');
+  expect(rows[6].data).toBeNull();
+  expect(JSON.parse(readFileSync(path.join(json, 'issues.json'), 'utf8'))).toHaveLength(4);
+  const attachments = save('images');
+  expect(readdirSync(attachments).filter((name) => name.endsWith('.png'))).toHaveLength(1);
+  expect(JSON.parse(readFileSync(path.join(attachments, 'images.json'), 'utf8'))).toHaveLength(2);
+  expect(readFileSync(path.join(attachments, rows[0].image + '.png'), 'base64')).toBe(pngBase64);
+
+  const db = new DatabaseSync(path.join(save('sqlite'), 'records.sqlite'), { readOnly: true });
+  try {
+    expect(db.prepare('SELECT count(*) AS n FROM records').get()?.n).toBe(25);
+    expect(db.prepare('SELECT count(*) AS n FROM images').get()?.n).toBe(1);
+    expect(
+      db.prepare("SELECT name FROM sqlite_schema WHERE name='unrelated'").get(),
+    ).toBeUndefined();
+    expect(db.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok');
+    const summary = String(db.prepare('SELECT summary FROM run').get()?.summary);
+    expect(summary).not.toContain('foreign-');
+    expect(JSON.parse(summary).preview[0].id).toBe('a');
+  } finally {
+    db.close();
+  }
+  expect(readFileSync(file)).toEqual(before);
+});
+
+test('CSV protects cells and Excel never silently truncates', () => {
+  for (const value of [
+    '=1',
+    ' +2',
+    '-1',
+    '@test',
+    '\t=2',
+    '\n+2',
+    '\ufeff -2',
+    '\u200b＝1',
+    '＋1',
+    '＠x',
+  ]) {
+    expect(csvLine([value])).toBe('"\'' + value + '"\r\n');
+  }
+  expect(csvLine(['a,b', 'a"b', 'a\nb'])).toBe('"a,b","a""b","a\nb"\r\n');
+  expect(() => workbook([['x'.repeat(32768)]], [])).toThrow('32767');
+});
+
+test('cancelled exports write nothing and damaged image exports have no completion receipt', async (t) => {
+  const { job, change, root, record } = fixture(t);
+  const queue = new ArchiveQueue(async (input) => exportArchive(input));
+  const action = { kind: 'export', format: 'images' } as const;
+  const input = archiveJob(root, [record], { ref, action });
+  expect(() => queue.submit(input)).toThrow('位置');
+  const before = readdirSync(root);
+  await expect(queue.export(input, async () => undefined)).resolves.toMatchObject({
+    directory: null,
+  });
+  expect(readdirSync(root)).toEqual(before);
+  change("UPDATE images SET png=x'AA'");
+  await expect(queue.export({ ...job, action }, async () => root)).rejects.toThrow('校验失败');
+  const dir = readdirSync(root).find((n) => n.startsWith('BES-'))!;
+  expect(readdirSync(path.join(root, dir))).not.toContain('manifest.json');
+});
