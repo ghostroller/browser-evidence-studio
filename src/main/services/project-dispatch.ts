@@ -1,10 +1,8 @@
 import {authorizeDelivery,deliverScript} from './script-delivery';
 import {authorizeTutorial, queryTutorial} from './tutorial-access';
-import { implementationMapping } from './implementation-mapping';
 import type { Studio } from './studio';
 import { app } from 'electron';
 import path from 'node:path';
-import { exportFixedTaskHandoff } from './fixed-task-handoff';
 import type { TaskCapability } from './task-authorization';
 import { MATERIAL_COLLECTIONS, materialBudget, materialSummary } from './project-materials';
 import { parseReplayPosition } from '@/contracts/recording';
@@ -31,7 +29,11 @@ export async function dispatchProject(studio: Studio, method: string, body: any,
     ensure(source === 'ui', 'Workspace directory requires trusted UI', 403);
     return method === 'materialCatalog' ? studio.materials.service.workspaceCatalog(body.projectId) : materialSummary(await studio.materials.service.setWorkingDraft(body.projectId, body.draftId));
   }
-  if(method==='previewImplementation'||method==='confirmImplementation'){ensure(source==='ui','Mapping confirmation requires trusted UI',403);return implementationMapping(studio,body,method==='confirmImplementation');}
+  if(method==='previewImplementation'||method==='confirmImplementation'){
+    ensure(source==='ui','Mapping confirmation requires trusted UI',403);
+    const { implementationMapping } = await import('./implementation-mapping');
+    return implementationMapping(studio,body,method==='confirmImplementation');
+  }
   if (method === 'deliverScript') {
     ensure(source==='api','Use the authorized delivery endpoint',403);
     return deliverScript(studio,body,signal);
@@ -46,6 +48,7 @@ export async function dispatchProject(studio: Studio, method: string, body: any,
     ensure(source === 'ui'||source==='local-test', 'A fixed task handoff must be prepared in the trusted client', 403);
     ensure(typeof body.authorizationId === 'string' && typeof body.revisionId === 'string' && typeof body.contentHash === 'string', 'Choose a task authorization and fixed revision', 422);
     ensure(typeof studio.connection?.file === 'string', 'The current local API connection is unavailable', 409);
+    const { exportFixedTaskHandoff } = await import('./fixed-task-handoff');
     const grant = studio.tasks.get(body.authorizationId);
     const scriptDirectory = studio.projects.find(project => project.id === body.projectId)?.scriptDirectory;
     if (grant.directory) ensure(scriptDirectory, 'The registered workflow directory is unavailable', 409);

@@ -9,9 +9,6 @@ import { PersistentDatasetService, canonicalJson, executionId } from '@/runner/d
 import { fingerprintInput, fingerprintWorkflow } from '@/runner/fingerprint';
 import type { DatasetSummary, StepSummary, WorkflowPrepared, WorkflowRunResult } from '@/runner/manager';
 import type { StepEvent } from '@/runner/steps';
-import { CapturedJsonSourceReader } from '@/validator/captured-json-source';
-import { CapturedDomSourceReader } from '@/validator/captured-dom-source';
-import { ValidatorService } from '@/validator/service';
 import type { HumanReview, ValidationReport } from '@/validator/types';
 import { ensure } from '@/shared/errors';
 import type { ProjectMaterials } from './project-materials';
@@ -182,6 +179,11 @@ export class ProjectExecutions {
     const scopes=(await Promise.all(allAttemptIds.map(attempt=>this.scope(directory,attempt)))).filter((item):item is AttemptScope=>!!item);
     ensure(scopes.length===allAttemptIds.length,'Host attempt scope is incomplete; preserve and inspect execution originals',409);
     const reader=new EvidenceReader(path.join(this.root,'runs',value.runId));
+    const [{ CapturedJsonSourceReader }, { CapturedDomSourceReader }, { ValidatorService }] = await Promise.all([
+      import('@/validator/captured-json-source'),
+      import('@/validator/captured-dom-source'),
+      import('@/validator/service'),
+    ]);
     const jsonSources=new CapturedJsonSourceReader(async sourceRef=>{
       let metadata;try{metadata=await reader.artifactMetadata(sourceRef);}catch(error){if(['ENOENT','ARTIFACT_NOT_FOUND'].includes((error as {code:string}).code))return;throw error;}
       const source=metadata.source&&typeof metadata.source==='object'?metadata.source:undefined;

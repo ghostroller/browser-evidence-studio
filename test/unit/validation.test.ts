@@ -98,10 +98,10 @@ const hooks: RunnerHooks = {
   assertion: async () => {}, requestHuman: async () => {}, progress: async () => {},
 };
 
-async function withWorker(script: string, run: (directory: string, workerPath: string, transport: GateTransport, raw: ProtocolTransport) => Promise<void>): Promise<void> {
+async function withWorker(script: string, run: (directory: string, workerPath: string, transport: GateTransport, raw: ProtocolTransport) => Promise<void>, standalone = false): Promise<void> {
   const directory = await mkdtemp(path.join(tmpdir(), 'bes-runner-'));
   try {
-    await writeFile(path.join(directory, 'workflow.json'), JSON.stringify({ ...manifest, humanPoints: [{ id: 'confirm', description: 'Explicit synthetic confirmation' }] }));
+    if (!standalone) await writeFile(path.join(directory, 'workflow.json'), JSON.stringify({ ...manifest, humanPoints: [{ id: 'confirm', description: 'Explicit synthetic confirmation' }] }));
     await writeFile(path.join(directory, 'run.mjs'), 'export const run = async () => {};');
     await writeFile(path.join(directory, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\nimporters:\n  .: {}\n");
     const workerPath = path.join(directory, 'test-worker.mjs');
@@ -114,6 +114,45 @@ async function withWorker(script: string, run: (directory: string, workerPath: s
     await rm(directory, { recursive: true, force: true });
   }
 }
+
+test('standalone execution skips v1 placeholders without weakening workflow or version checks', async () => {
+  await withWorker(`
+    import { parentPort } from 'node:worker_threads';
+    parentPort.once('message', () => parentPort.close());
+    parentPort.postMessage({type:'complete',output:{count:2},nodeVersion:process.versions.node});
+  `, async (directory, workerPath, transport) => {
+    const result = await (await startWorkflow({directory,workerPath,transport,targetId:'explicit-target',input:{},hooks,dependencyLockPath:path.join(directory,'pnpm-lock.yaml')})).done;
+    assert.equal(result.status,'completed');
+    assert.equal(result.fingerprintBefore.standalone,'run.mjs');
+    assert.equal(parseWorkflowManifest(result.manifest).requirements[0].id,'development');
+    assert.deepEqual(result.validation.requirements,[]);
+    assert.equal(result.validation.coverageVerdict,'not-run');
+    assert.equal(result.validation.assertionVerdict,'not-run');
+    assert.equal(result.validation.overall,'not-run');
+    const replay = {...result,execution:result.status,knownSourceRefs:[]};
+    assert.equal(validateExecution({...replay,execution:'cancelled'}).overall,'fail');
+    assert.equal(validateExecution({...replay,fingerprintAfter:{...result.fingerprintAfter,sha256:'changed'}}).overall,'fail');
+    assert.equal(validateExecution({...replay,fingerprintBefore:{...result.fingerprintBefore,dependencyLockSha256:null}}).overall,'inconclusive');
+    const declared=execution();
+    declared.manifest.workflowId=result.manifest.workflowId;
+    assert.equal(validateExecution(declared).requirements[0].id,'orders');
+    assert.throws(()=>parseWorkflowManifest({...result.manifest,requirements:[]}),/Invalid workflow/);
+  },true);
+});
+
+test('standalone worker cannot submit a legacy checkpoint',async()=>{
+  await withWorker(`
+    import { parentPort } from 'node:worker_threads';
+    parentPort.postMessage({type:'reporter',id:1,method:'checkpoint',args:['development']});
+    setInterval(()=>{},100);
+  `,async(directory,workerPath,transport)=>{
+    const checkpoint=vi.fn(hooks.checkpoint);
+    const result=await (await startWorkflow({directory,workerPath,transport,targetId:'explicit-target',input:{},hooks:{...hooks,checkpoint}})).done;
+    assert.equal(result.status,'failed');
+    assert.equal(checkpoint.mock.calls.length,0);
+    assert.match(result.error??'',/Standalone scripts/);
+  },true);
+});
 
 test('a real worker exiting without completion cannot produce a validation pass', async () => {
   await withWorker('process.exit(0);', async (directory, workerPath, transport) => {

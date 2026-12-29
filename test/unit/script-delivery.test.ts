@@ -472,7 +472,7 @@ test('execute authorization pins manual script bytes and project revision withou
     durationMs: 60000,
     maxOperations: 4,
   });
-  const execute = (input: { year?: number } = { year: 2026 }) =>
+  const execute = (input: { year?: number } = { year: 2026 }, materialRevisionId = 'fixed') =>
     dispatch(
       'startValidation',
       {
@@ -480,12 +480,13 @@ test('execute authorization pins manual script bytes and project revision withou
         authorizationId: grant.authorizationId,
         leaseEpoch: studio.state().session?.leaseEpoch,
         startUrl: 'https://example.test',
-        materialRevisionId: 'fixed',
+        materialRevisionId,
         materialContentHash: 'hash',
         input,
       },
       'api',
     );
+  await expect(execute({}, '')).rejects.toThrow(/fixed material revision/);
   await expect(execute({})).rejects.toThrow(/year 必填/);
   await writeFile(file, source + '// changed');
   await expect(execute()).rejects.toThrow(/重新核对并授权/);

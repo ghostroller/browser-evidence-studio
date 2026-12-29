@@ -44,7 +44,7 @@ port.on('message', (message: HostMessage) => {
 async function main(): Promise<void> {
   send({type:'started',nodeVersion:process.versions.node});
   const options = workerData as WorkerInput;
-  const reporter = createReporter((method: ReporterMethod, args: unknown[]) => {
+  const reporter = options.standalone ? undefined : createReporter((method: ReporterMethod, args: unknown[]) => {
     cancellation.signal.throwIfAborted();
     const id = ++nextId;
     return new Promise((resolve, reject) => {
@@ -53,7 +53,7 @@ async function main(): Promise<void> {
     });
   }, cancellation.signal, options.execution);
   const { browser, page } = await connectManagedPage(transport, options.targetId, options.directPopups);
-  const steps = options.execution ? createStepRunner({ executionId: options.execution.binding.executionId, signal: cancellation.signal,
+  const steps = reporter && options.execution ? createStepRunner({ executionId: options.execution.binding.executionId, signal: cancellation.signal,
     save: event => reporter.stepEvent(event), interrupt: (identity, reason) => reporter.interruptStep(identity, originalError(reason)), selection: options.selection }) : undefined;
   const snapshotLoader = options.snapshot ? installSnapshotLoader(options.snapshot) : undefined;
   let primaryError: unknown;

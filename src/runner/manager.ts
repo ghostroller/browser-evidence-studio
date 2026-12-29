@@ -117,14 +117,17 @@ export async function startWorkflow(options: StartWorkflowOptions): Promise<Work
   const selection = parseStepSelection(options.selection);
   const loaded = await loadWorkflow(options.directory, options.manifest);
   const { manifest, entryPath: sourceEntryPath } = loaded;
-  const ajv = new Ajv({ allErrors: true, strict: true });
+  // Parameter headers are checked by resolveInputs. Only workflow.json can
+  // additionally declare schema files.
+  let schemas: Ajv | undefined;
+  const schemaCompiler = () => schemas ??= new Ajv({ allErrors: true, strict: true });
   const loadSchema = async (name: string) => {
     const schemaFile = await resolveRegisteredFile(options.directory, path.resolve(path.dirname(loaded.manifestPath), name));
-    return ajv.compile(JSON.parse(await readFile(schemaFile, 'utf8')));
+    return schemaCompiler().compile(JSON.parse(await readFile(schemaFile, 'utf8')));
   };
   if (manifest.inputSchema) {
     const validate = await loadSchema(manifest.inputSchema);
-    if (!validate(options.input)) throw new Error(`Workflow input violates schema: ${ajv.errorsText(validate.errors)}`);
+    if (!validate(options.input)) throw new Error(`Workflow input violates schema: ${schemaCompiler().errorsText(validate.errors)}`);
   }
   const validateOutput = manifest.outputSchema ? await loadSchema(manifest.outputSchema) : undefined;
   const fingerprintBefore = await fingerprintWorkflow(options.directory, options.dependencyLockPath);
@@ -403,6 +406,7 @@ export async function startWorkflow(options: StartWorkflowOptions): Promise<Work
     } else if (message.type === 'cdp.close') {
       options.transport.close('worker');
     } else if (message.type === 'reporter') {
+      if (loaded.standalone) { void stop('failed', 'Standalone scripts cannot submit workflow reports'); return; }
       if (reportCalls >= 64) { void stop('failed', 'Too many concurrent reporter operations; await their receipts'); return; }
       reportCalls += 1;
       const reported = report(message).then(value => send({ type: 'reply', id: message.id, value }), cause => {
@@ -419,7 +423,7 @@ export async function startWorkflow(options: StartWorkflowOptions): Promise<Work
       output = message.output;
       if (reportCalls > 0) { void stop('failed', 'Workflow completed with pending reporter operations'); return; }
       if (interruptedSteps.size) { void stop('failed', 'Workflow completed with unfinished step attempts'); return; }
-      if (validateOutput && !validateOutput(output)) { void stop('failed', `Output violates schema: ${ajv.errorsText(validateOutput.errors)}`); return; }
+      if (validateOutput && !validateOutput(output)) { void stop('failed', `Output violates schema: ${schemaCompiler().errorsText(validateOutput.errors)}`); return; }
       void options.transport.quiesce().then(() => {
         if (stopping) return;
         status = 'completed';

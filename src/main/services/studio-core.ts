@@ -894,8 +894,11 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     if(body.startUrl!==undefined)ensure(typeof body.startUrl==='string'&&(/^https?:\/\//.test(body.startUrl)||body.startUrl==='about:blank'),'Invalid validation start URL');
     ensure(!options.requireGrant||body.startUrl===undefined||body.startUrl===this.current().page.url(),'Start URL differs from the authorized page',409);
     body={...body,executionMode};
-    if(body.authorizationId)ensure(typeof body.materialRevisionId==='string'&&typeof body.materialContentHash==='string','Task execution requires a fixed material revision and content hash');
-    ensure((body.materialRevisionId===undefined)===(body.materialContentHash===undefined),'Material revision and content hash must be supplied together');
+    if(body.authorizationId || body.materialRevisionId!==undefined || body.materialContentHash!==undefined){
+      ensure(typeof body.materialRevisionId==='string' && body.materialRevisionId.trim() &&
+        typeof body.materialContentHash==='string' && body.materialContentHash.trim(),
+        body.authorizationId?'Task execution requires a fixed material revision and content hash':'Material revision and content hash must be supplied together');
+    }
     if(executionMode==='current-page-test'){
       const live=this.live(),page=this.current();
       ensure(body.projectId===live.projectId&&body.profileId===live.profileId&&body.pageId===page.pageId&&body.generation===page.navigationGeneration,'Current-page test requires the exact live page and document generation',409);
