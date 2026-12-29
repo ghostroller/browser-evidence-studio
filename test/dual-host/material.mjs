@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {click,fill,select,disclose,hasText,element,exactPositionOption,until,selectCard} from './ui.mjs';
+import {click,fill,select,disclose,hasText,element,openTools,exactPositionOption,until,selectCard} from './ui.mjs';
 import {readCurrent,pair,readJson} from './host.mjs';
 import {assertReplay,projectedClick,viewportEvidence,readReplay} from './replay-observe.mjs';
 import {stable} from './source-manifest.mjs';
@@ -42,7 +42,7 @@ export async function authorMaterial(c,mark){
 
 export async function nativeReadback(c,mark){
   if(c.host!=='electron')return;
-  const{ui}=c;await ui.bringToFront();await ui.keyboard.press('Escape');await ui.reload();await ui.waitForSelector('.material-card-list button');
+  const{ui}=c;await ui.bringToFront();await ui.keyboard.press('Escape');await ui.reload();await openTools(ui);await click(ui,'保存点工作区');await ui.waitForSelector('.material-card-list button');
   const recovery=await ui.evaluate(()=>[...document.querySelectorAll('button')].find(e=>/^读取修订 \d+ 并处理冲突$/.test(e.textContent.trim()))?.textContent.trim());
   if(recovery){const before=await readCurrent(c);await click(ui,recovery);await ui.waitForFunction(()=>![...document.querySelectorAll('button')].some(e=>/^读取修订 \d+ 并处理冲突$/.test(e.textContent.trim())));assert.deepEqual(await readCurrent(c),before)}
   await selectCard(ui,'B4 精确历史金额');await click(ui,'查看来源');

@@ -4,6 +4,8 @@
 
 脚本头部、受管表单与独立 Node 运行时首版已集成。目标是让用户换年份时只改一个值。脚本作者只维护一份参数声明和一份普通 Puppeteer 业务代码。头部只描述输入，不描述点击、循环、请求、选择器或执行顺序。
 
+桌面在“运行已有任务”登记目录后自动读取参数，Node 控制台点“刷新脚本参数”。两端由实际入口解析结果返回 `entryKind`，与是否设置参数头部无关。普通脚本（`standalone`）取得页面和输入，可以返回数据或写入日常归档。清单脚本（`workflow`）可以通过运行器提交数据批次。选择固定资料不会改变脚本接口。参见[日常结果与核验](daily-results.md)。
+
 ## 现有基础（5304813）
 
 - [Skill](../skills/browser-evidence-studio/SKILL.md) 要求交付 collect.mjs，导出 collect(page,input)，在 import.meta.main 分支独立启动。[入口识别](../src/runner/fingerprint.ts)支持 collect.mjs、collect.js、run.mjs，[worker](../src/runner/worker.ts)保留 run({page,input}) 等不同调用约定。架构文档中的 defineCollector 和包名仍为提案。

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Studio } from '@/main/services/studio';
 import type { ReplayPosition } from '@/contracts/recording';
+import { openWorkbenchTools } from './ui-layout';
 
 interface WorkbenchFixture { projectId: string; recordingId: string; replayPosition: ReplayPosition; executionId?: string; partialExecutionId?: string; brokenDatasetId?: string; targetSelector?: string }
 
@@ -40,6 +41,7 @@ export async function runRefactorWorkbenchUi(studio: Studio, fixture: WorkbenchF
     assert(found, `UI labeled input missing: ${name}`);
   };
   const openRun = async (runId: string) => {
+    await openWorkbenchTools(studio, click);
     await click('存档', `document.querySelector('.panel-tabs')`);
     const index = studio.runs.filter(run => run.projectId === fixture.projectId).findIndex(run => run.id === runId);
     assert(index >= 0, `Run ${runId} was not indexed in the project`);
@@ -82,7 +84,7 @@ export async function runRefactorWorkbenchUi(studio: Studio, fixture: WorkbenchF
   const alreadyAt = await evaluate<boolean>(`document.querySelector('.replay-timeline')?.textContent?.includes(${JSON.stringify(`event #${sequence}`)}) || false`);
   if (!alreadyAt) await click(`#${sequence}`, `document.querySelector('.replay-sequence')`);
   await wait(() => evaluate<string>(`document.querySelector('.replay-timeline')?.textContent || ''`), text => text.includes(`event #${sequence}`), 'exact replay position');
-  await click('任务资料', `document.querySelector('.panel-tabs')`);
+  await click('保存点工作区', `document.querySelector('.panel-tabs')`);
   await click('新建', `document.querySelector('.material-list')`);
   await wait(() => evaluate<boolean>(`!!document.querySelector('.material-editor .material-toolbar code')`), Boolean, 'new draft');
   await fillLabel('标题', 'D fixture checkpoint');
@@ -183,7 +185,7 @@ export async function runRefactorWorkbenchUi(studio: Studio, fixture: WorkbenchF
     const index = studio.state().validations.filter((item: any) => item.runId === record.runId).findIndex((item: any) => item.id === record.id);
     assert(index >= 0);
     await evaluate<void>(`document.querySelectorAll('.validation-list button')[${index}].click()`);
-    await wait(() => evaluate<string>(`document.querySelector('.result-center code')?.textContent || ''`), value => value === fixture.executionId, 'fixed result center');
+    await wait(() => evaluate<string>(`document.querySelector('.execution-details > code')?.textContent || ''`), value => value === fixture.executionId, 'fixed result center');
     await wait(() => evaluate<boolean>(`!!document.querySelector('.result-summary')`), Boolean, 'actual bound result summary');
     if(fixture.brokenDatasetId){
       await wait(()=>evaluate<string>(`document.querySelector('.result-center')?.textContent||''`),value=>value.includes(fixture.brokenDatasetId!)&&value.includes('INDEX_RECOVERY_REQUIRED')&&value.includes('unexpected-attempt')&&value.includes('2 条 / 1 批'),'mixed healthy and corrupt dataset catalog');
@@ -197,7 +199,7 @@ export async function runRefactorWorkbenchUi(studio: Studio, fixture: WorkbenchF
     const index=studio.state().validations.filter((item:any)=>item.runId===record.runId).findIndex((item:any)=>item.id===record.id);assert(index>=0);
     await wait(()=>evaluate<number>(`document.querySelectorAll('.validation-list button').length`),value=>value>index,'partial validation list');
     await evaluate<void>(`document.querySelectorAll('.validation-list button')[${index}].click()`);
-    await wait(()=>evaluate<string>(`document.querySelector('.result-center code')?.textContent||''`),value=>value===fixture.partialExecutionId,'partial fixed result center');
+    await wait(()=>evaluate<string>(`document.querySelector('.execution-details > code')?.textContent||''`),value=>value===fixture.partialExecutionId,'partial fixed result center');
     await wait(()=>evaluate<string>(`document.querySelector('.result-center')?.textContent||''`),value=>value.includes('partial')&&value.includes('2 条 / 1 批'),'partial step with committed records');
   }
   console.log('D trusted workbench UI PASS: 241-event replay/pause/seeks, moved source, scoped field/annotation selection, requirement edit, fixed version derive, grant/revoke, full/partial and mixed corrupt results');

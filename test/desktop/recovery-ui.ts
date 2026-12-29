@@ -7,7 +7,7 @@ import type { Studio } from '@/main/services/studio';
 import { EvidenceStore } from '@/evidence/store';
 import { registerValidation } from '@/main/services/validation-lifecycle';
 import { fingerprintInput, fingerprintWorkflow, loadWorkflow } from '@/runner/fingerprint';
-import { captureUiFrame, setUiTheme } from './ui-layout';
+import { captureUiFrame, openWorkbenchTools, setUiTheme } from './ui-layout';
 
 /** Synthetic files and the real trusted renderer; this never opens an account profile. */
 export async function runRecoveryUiScenarios(studio: Studio): Promise<void> {
@@ -43,6 +43,7 @@ export async function runRecoveryUiScenarios(studio: Studio): Promise<void> {
     await waitFor(() => evaluate<boolean>(`(() => {const button=Array.from((${scope})?.querySelectorAll('button')||[]).find(node=>node.textContent.trim()===${JSON.stringify(label)});if(!button||button.disabled)return false;if(button.getAttribute('role')==='tab'){button.focus();button.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0,ctrlKey:false}));button.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0}));}button.click();return true;})()`), Boolean, label);
   }
   async function openRecovery(id: string) {
+    await openWorkbenchTools(studio, click);
     await click('存档', `document.querySelector('.panel-tabs')`);
     await waitFor(() => evaluate<boolean>(`(() => {const button=document.querySelector('.recovery-run[data-run-id="${id}"]');if(!button)return false;if(button.getAttribute('role')==='tab'){button.focus();button.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0,ctrlKey:false}));button.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0}));}button.click();return true;})()`), Boolean, 'orphan archive recovery entry');
     await waitFor(() => evaluate<boolean>(`!!document.querySelector('.run-recovery[data-run-id="${id}"] [data-lock-state]')`), Boolean, 'ownership inspection');

@@ -102,11 +102,12 @@ export function makeDispatch(studio:Studio){
         const project=studio.projects.find(p=>p.id===body.projectId);ensure(project,'Unknown project',404);
         if(!project.scriptDirectory)return {schema:null};
         const {loaded,header,scriptFingerprint}=await studio.scriptInputs(project.scriptDirectory);
-        if(header)return {schema:header.schema,protocol:header.version,name:header.name,scriptFingerprint};
-        if(!loaded.manifest.inputSchema)return {schema:null,scriptFingerprint};
+        const entryKind=loaded.standalone?'standalone':'workflow';
+        if(header)return {schema:header.schema,protocol:header.version,name:header.name,scriptFingerprint,entryKind};
+        if(!loaded.manifest.inputSchema)return {schema:null,scriptFingerprint,entryKind};
         const file=await resolveRegisteredFile(project.scriptDirectory,path.resolve(path.dirname(loaded.manifestPath),loaded.manifest.inputSchema));
         ensure((await stat(file)).size<=262144,'Input schema is too large for the form',413);
-        return {schema:JSON.parse(await readFile(file,'utf8')),scriptFingerprint};
+        return {schema:JSON.parse(await readFile(file,'utf8')),scriptFingerprint,entryKind};
       }
       case 'workflows':{const p=studio.projects.find(p=>p.id===body.projectId);ensure(p,'Unknown project',404);return {items:p.scriptDirectory?[{directory:p.scriptDirectory,manifest:(await loadWorkflow(p.scriptDirectory)).manifest}]:[]};}
       case 'registerWorkflow':{const p=studio.projects.find(p=>p.id===body.projectId);ensure(p?.scriptDirectory,'Register directory in the client UI first',409);ensure(!body.directory||body.directory===p.scriptDirectory,'Directory does not match registration',403);return (await loadWorkflow(p.scriptDirectory)).manifest;}

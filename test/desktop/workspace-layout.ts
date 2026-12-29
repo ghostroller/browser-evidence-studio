@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { WebContents } from 'electron';
 import type { Studio } from '@/main/services/studio';
 import { startProductSite } from '../fixtures/product-site';
-import { captureUiFrame } from './ui-layout';
+import { captureUiFrame, openWorkbenchTools } from './ui-layout';
 
 /** Empty-root business writes use visible controls; service reads only assert
  * resulting identities. No fixture material injection or hidden dispatcher. */
@@ -75,8 +75,14 @@ export async function runWorkspaceLayoutScenarios(studio:Studio) {
   }
   async function disclose(text:string) {const el='[...document.querySelectorAll("summary")].find(el=>el.textContent.startsWith('+JSON.stringify(text)+')&&'+visible+')';if(!await read<boolean>('('+el+')?.parentElement.open'))await clickTarget(el);}
   try {
-    // Exercise the empty workspace too: flex-shrinking the status beside all
-    // three action buttons used to wrap its Chinese text one glyph per line.
+    // Empty projects offer the two task paths without the advanced evidence controls.
+    await wait(()=>read<boolean>("!!document.querySelector('.task-nav')"),Boolean,'task navigation');
+    assert.equal(await read<string>("document.querySelector('.task-nav [aria-pressed=true]')?.textContent.trim()"),'制作新任务');
+    assert(await read<boolean>("!document.querySelector('.evidence-strip,.material-workbench')"));
+    await click('新建项目');await fill('项目名称','布局回放复核');await fill('目录简介','整理两个页面保存点，为其中一个补充纯文字说明。');await click('创建项目');
+    await wait(async()=>studio.projects.length,n=>n===1,'project created');
+    await openWorkbenchTools(studio,click);
+    await wait(()=>read<boolean>("!!document.querySelector('.evidence-strip')?.getClientRects().length"),Boolean,'no-recording evidence footer');
     for (const [width,height] of [[1180,812],[1100,760],[1450,935]]) {
       window.setSize(width,height);await delay(500);
       const footer=await read<any>('(()=>{const el=document.querySelector(".evidence-strip"),status=el.querySelector(":scope > div"),text=status.querySelector("span"),r=el.getBoundingClientRect(),s=status.getBoundingClientRect(),t=text.getBoundingClientRect();return {viewport:innerWidth,width:r.width,height:r.height,statusWidth:s.width,textHeight:t.height,lineHeight:parseFloat(getComputedStyle(text).lineHeight),overflow:el.scrollWidth>el.clientWidth,buttons:[...el.querySelectorAll("button")].map(button=>{const b=button.getBoundingClientRect();return {top:b.top,bottom:b.bottom,right:b.right};}),statusBottom:s.bottom,right:r.right,bottom:r.bottom};})()');
@@ -87,12 +93,14 @@ export async function runWorkspaceLayoutScenarios(studio:Studio) {
       assert(footer.buttons.every((button:any)=>button.top>=footer.statusBottom-1&&button.right<=footer.right+1&&button.bottom<=footer.bottom+1),'History actions wrap below the status and remain inside the footer');
       await captureUiFrame(studio,'layout-empty-footer-'+width+'.png');
     }
-    await click('新建项目');await fill('项目名称','布局回放复核');await fill('目录简介','整理两个页面保存点，为其中一个补充纯文字说明。');await click('创建项目');
-    await wait(async()=>studio.projects.length,n=>n===1,'project created');
+    await click('制作新任务');
+    await wait(()=>read<boolean>("!document.querySelector('.evidence-strip')"),Boolean,'advanced controls collapsed');
     await click('添加环境');await fill('环境名称','合成登录页');await fill('登录入口',site.url+'/orders');await click('创建登录环境');
     await click('打开环境');await wait(async()=>!!studio.state().session,Boolean,'synthetic environment');
     await wait(()=>read<boolean>('!document.querySelector(".statusbar").textContent.includes("正在处理")'),Boolean,'environment settled');
     await click('开始录制');await wait(async()=>studio.active?.capture,v=>v==='recording','recording ready');
+    await openWorkbenchTools(studio,click);
+    await wait(()=>read<boolean>("!!document.querySelector('.material-workbench[data-view=checkpoints]')?.getClientRects().length"),Boolean,'visible checkpoint editor');
     for(const title of ['登录页面说明','登录入口复核']) {
       const before=await read<number>('document.querySelectorAll(".material-card-list button").length');
       await click('新增保存点');await wait(()=>read<number>('document.querySelectorAll(".material-card-list button").length'),n=>n>before,'visible card created');

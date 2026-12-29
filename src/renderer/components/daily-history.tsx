@@ -1,7 +1,68 @@
 import { statusLabel } from './status-badge';
 import React from 'react';
 import type { WorkbenchValidationSummary } from '@/contracts/workbench-state';
+import type { WorkbenchResult } from '@/contracts/workbench';
 import { Button } from './ui/button';
+
+type OutcomeProps = {
+  status: string;
+  daily?: WorkbenchValidationSummary['daily'];
+  check?: string;
+  source: string;
+  review: string;
+  runId: string;
+};
+
+function archiveLabel(daily: OutcomeProps['daily']) {
+  if (!daily) return '无归档摘要';
+  switch (daily.status) {
+    case 'completed':
+      return '已完成';
+    case 'partial':
+      return '部分异常';
+    case 'interrupted':
+      return '中断';
+    case 'failed':
+      return '失败';
+    default:
+      return '未知';
+  }
+}
+
+export function RunOutcome({ status, daily, check, source, review, runId }: OutcomeProps) {
+  return (
+    <section className="run-outcome" aria-label="本次结果摘要">
+      <small>
+        运行 <span>{runId}</span>
+      </small>
+      <dl>
+        <div>
+          <dt>脚本执行</dt>
+          <dd>{statusLabel(status)}</dd>
+        </div>
+        <div>
+          <dt>数据归档</dt>
+          <dd>
+            {archiveLabel(daily)}
+            {daily && ' · ' + daily.records + ' 条'}
+          </dd>
+        </div>
+        <div>
+          <dt>随跑检查</dt>
+          <dd>{check ? statusLabel(check) : '无检查摘要'}</dd>
+        </div>
+        <div>
+          <dt>来源核验</dt>
+          <dd>{source}</dd>
+        </div>
+        <div>
+          <dt>人工判定</dt>
+          <dd>{review}</dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
 
 export function DailyHistory({
   history,
@@ -15,15 +76,16 @@ export function DailyHistory({
   retry: (item: WorkbenchValidationSummary) => void;
 }) {
   const [limit, setLimit] = React.useState(5);
+  const debug = history
+    .filter((item) => item.executionMode === 'current-page-test')
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   const runs = history
     .filter((item) => item.executionMode !== 'current-page-test')
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   return (
     <section id="daily-history" tabIndex={-1} aria-label="日常运行">
       <strong>日常运行 · {runs.length} 次</strong>
-      <p className="hint">
-        选好项目和登录环境，核对已登记脚本与参数，选择从起点验证后运行。重试会创建新记录。
-      </p>
+      <p className="hint">从新页面开始的运行记录。重试前请核对当前代码和参数，旧记录会保留。</p>
       {!runs.length && <p>当前项目还没有从起点运行的记录。</p>}
       {runs.slice(0, limit).map((item, index) => {
         const d = item.daily;
@@ -38,22 +100,14 @@ export function DailyHistory({
         return (
           <details key={item.id} open={index === 0}>
             <summary>
-              {new Date(item.startedAt).toLocaleString()} · 脚本 {statusLabel(item.status)} · 验收{' '}
-              {statusLabel(item.validation?.overall ?? '未执行')}
+              {new Date(item.startedAt).toLocaleString()} · 脚本 {statusLabel(item.status)} ·
+              随跑检查 {statusLabel(item.validation?.overall ?? '无检查摘要')}
             </summary>
 
             {d && (
               <>
                 <p>
-                  归档{' '}
-                  {d.status === 'partial'
-                    ? '部分异常'
-                    : d.status === 'failed'
-                      ? '失败'
-                      : d.status === 'interrupted'
-                        ? '中断'
-                        : '已完成'}{' '}
-                  · {d.records} 条
+                  归档 {archiveLabel(d)} · {d.records} 条
                   {compare !== undefined && '（较上轮 ' + (compare > 0 ? '+' : '') + compare + '）'}{' '}
                   · 截图关联 {d.images}
                 </p>
@@ -78,6 +132,20 @@ export function DailyHistory({
         );
       })}
       {runs.length > limit && <Button onClick={() => setLimit(limit + 10)}>更多运行</Button>}
+      {debug.length > 0 && (
+        <details>
+          <summary>当前页调试 · {debug.length} 次</summary>
+          {debug.slice(0, limit).map((item) => (
+            <p key={item.id}>
+              {new Date(item.startedAt).toLocaleString()} · {statusLabel(item.status)}
+              <Button onClick={() => open(item.id)}>查看调试结果</Button>
+            </p>
+          ))}
+          {debug.length > limit && (
+            <Button onClick={() => setLimit(limit + 10)}>更多调试记录</Button>
+          )}
+        </details>
+      )}
     </section>
   );
 }
@@ -87,6 +155,40 @@ function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+export function ScriptOutput({
+  daily,
+  report,
+}: {
+  daily?: Daily;
+  report: NonNullable<WorkbenchResult<'validation'>['result']>;
+}) {
+  return (
+    <>
+      {daily && <DailyOutcome daily={daily} output={report.output} />}
+      {report.parameters && (
+        <section aria-label="运行参数">
+          <h3>本次运行参数</h3>
+          <p>以下为实际执行值。重试前请在执行面板核对当前输入。</p>
+          <pre>{JSON.stringify(report.parameters.input, null, 2)}</pre>
+          <p>使用默认值的字段 · {(report.parameters.defaulted ?? []).join('、') || '无'}</p>
+        </section>
+      )}
+      {report.output !== undefined &&
+        (daily ? (
+          <details>
+            <summary>脚本返回值（原始 JSON）</summary>
+            <pre>{JSON.stringify(report.output, null, 2)}</pre>
+          </details>
+        ) : (
+          <section>
+            <h3>脚本返回值</h3>
+            <pre>{JSON.stringify(report.output, null, 2)}</pre>
+          </section>
+        ))}
+    </>
+  );
+}
+
 export function DailyOutcome({ daily, output }: { daily: Daily; output: unknown }) {
   const preview: unknown = object(output) ? output.preview : undefined;
   const rows: unknown[] = Array.isArray(preview) ? preview.slice(0, 3) : [];
@@ -94,14 +196,7 @@ export function DailyOutcome({ daily, output }: { daily: Daily; output: unknown 
     <section className="daily-outcome" aria-label="归档概览">
       <h3>
         归档
-        {daily.status === 'completed'
-          ? '已完成'
-          : daily.status === 'partial'
-            ? '部分异常'
-            : daily.status === 'interrupted'
-              ? '中断'
-              : '失败'}{' '}
-        · {daily.records} 条记录
+        {archiveLabel(daily)} · {daily.records} 条记录
       </h3>
       <p>
         截图关联 {daily.images} · 重复 {daily.duplicates} · 漏项 {daily.missing ?? '未核对'} · 异常{' '}

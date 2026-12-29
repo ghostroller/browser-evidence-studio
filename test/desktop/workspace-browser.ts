@@ -6,6 +6,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { desktopCapturer, type WebContents } from 'electron';
 import type { Studio } from '@/main/services/studio';
+import { openWorkbenchTools } from './ui-layout';
 import { clickSyntheticHuman } from './native-input';
 
 async function startBrowserFixture(){
@@ -103,6 +104,7 @@ export async function runWorkspaceBrowserScenarios(studio:Studio){
     await pageClick('#download-slow');await wait(()=>studio.state().session?.downloads[0],download=>download?.state==='progressing','slow download');await click('取消下载');await wait(()=>studio.state().session?.downloads[0].state,state=>state==='cancelled','download cancelled');check('IA22','unrecorded native download, local content and visible cancel');
     await click('开始录制');await wait(()=>studio.active?.capture,state=>state==='recording','recording ready');const runId=studio.active!.id;await pageClick('#download');await wait(()=>studio.state().session?.downloads[0],download=>download?.state==='completed'&&download.evidence==='imported','recorded download imported');assert.equal(studio.state().session?.downloads[0].recordingId,runId);check('IA22','recorded download uses the current evidence writer');
     report.allocationFaults=await runWorkspaceBrowserAllocationFaults(studio,site.url);check('IA25','four allocation failure boundaries leave original view usable','real Electron allocations with explicit internal fault injection');check('IA25','initial navigation network failure remains an explicit retryable page','real loopback socket failure via visible address bar');
+    await openWorkbenchTools(studio,click);
     await click('选取元素（实时页）');await wait(()=>selected()?.inspecting,Boolean,'inspection ready');await pageClick('#increment');await wait(()=>studio.active?.selection,Boolean,'selection receipt');assert.equal(await studio.current().page.$eval('#count',element=>element.textContent),'4','Inspecting never invokes business click');
     await wait(()=>read<boolean>("[...document.querySelectorAll('button')].some(el=>el.textContent.trim()==='全局停止自动化'&&!el.disabled&&el.getClientRects().length)"),Boolean,'global stop visible while inspecting');await click('取消实时选择（Esc）');check('IA21','real inspection intercepts business-page clicks');check('IA24','global stop remains reachable during live selection (no active worker in this scenario)');
     await frame('03-recording');assert.equal(studio.profiles.find(profile=>profile.id===firstSession.profileId)!.storageRef,storageRef);report.runId=runId;report.passed=true;

@@ -36,11 +36,13 @@ export function WorkflowInputs({
   const client = useWorkbenchClient();
   const [schema, setSchema] = useState<Schema | null>(null),
     [error, setError] = useState(''),
+    [kind, setKind] = useState<'standalone' | 'workflow'>(),
     [revision, refresh] = useState(0),
     [name, setName] = useState<string>();
   useEffect(() => {
     let alive = true;
     setSchema(null);
+    setKind(undefined);
     setName(undefined);
     setError('');
     ready?.('');
@@ -51,6 +53,7 @@ export function WorkflowInputs({
           if (!alive) return;
           setSchema(result.schema as Schema | null);
           setName(result.name);
+          setKind(result.entryKind);
           ready?.(
             JSON.stringify([projectId, directory, result.scriptFingerprint]),
             result.scriptFingerprint,
@@ -121,6 +124,13 @@ export function WorkflowInputs({
       </button>
       {invalid && <p role="alert">{invalid}</p>}
       {error && <p role="alert">参数表单读取失败：{error}。原输入保留。</p>}
+      {kind && (
+        <p className="hint">
+          {kind === 'standalone'
+            ? '普通脚本 · 可返回数据或按次归档。此入口不支持提交来源核验批次，选择固定资料也不会改变这一点。'
+            : '清单脚本 · 可提交数据批次。独立核验还需固定资料和本次来源。'}
+        </p>
+      )}
       {supported && editable ? (
         <>
           {entries.map(([key, property]) => {

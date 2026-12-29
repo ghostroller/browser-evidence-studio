@@ -54,7 +54,7 @@ export async function startHost({host,root,chromium,buildManifestSha256},report)
     if(host==='electron'){
       const[port,endpoint]=(await fs.readFile(c.launch.dataRoot+'/DevToolsActivePort','utf8')).trim().split(/\r?\n/);
       c.eb=await pp.connect({browserWSEndpoint:`ws://127.0.0.1:${port}${endpoint}`,defaultViewport:null});
-      c.ui=await c.eb.waitForTarget(t=>t.url().includes('/main_window/index.html')).then(t=>t.page());await c.ui.waitForSelector('.evidence-strip');
+      c.ui=await c.eb.waitForTarget(t=>t.url().includes('/main_window/index.html')).then(t=>t.page());await c.ui.waitForSelector('.task-nav');
       assert.equal(c.launch.runtimeProvider,'electron');c.providerPid=c.launch.companionProcessId;
     }else{
       assert.equal(c.launch.runtimeProvider,'chromium');assertNoElectronDependency(ownedProcessTree([c.launcher.child.pid]));
@@ -92,7 +92,13 @@ async function checkLongTab(c,fixture){
   await c.live.goto(fixture.url+'/long-title');
   const title=await c.live.title();
   const selector='[data-browser-toolbar] [role="tablist"]';
-  await ui.waitForFunction((selector,title)=>document.querySelector(selector+' [role="tab"]')?.textContent===title,{},selector,title);
+  // The title can arrive before navigation commits. Wait for the visible address
+  // and completion of the selected page's load before sending the next command.
+  await ui.waitForFunction((selector,title,url)=>
+    document.querySelector(selector+' [role="tab"][aria-selected="true"]')?.textContent===title &&
+    document.querySelector('[aria-label="网页地址"]')?.value===url &&
+    !!document.querySelector('[data-browser-toolbar] button[aria-label="刷新"]:not(:disabled)'),
+  {},selector,title,c.live.url());
   const layout=async()=>ui.evaluate((selector,title)=>{
     const row=document.querySelector(selector);
     const tab=row.querySelector('[role="tab"]'), text=tab.querySelector('span');
@@ -130,6 +136,10 @@ export async function recordFixture(c,fixture){
   const{ui,report}=c;c.fixture=fixture;c.sourceUrl=fixture.url;report.fixture={url:fixture.url,label:fixture.label};
   if(c.host==='electron'){
     report.initialLayout=await ui.evaluate(()=>[innerWidth,...[...document.querySelectorAll('#workspace > [data-panel]')].map(el=>[el.clientWidth,el.style.flexGrow,getComputedStyle(el).flexGrow])]);await ui.screenshot({path:c.root+'/start.png'});await click(ui,'新建项目');await fill(ui,'项目名称','B4 同输入双宿主验收');await fill(ui,'目录简介','精确历史金额与运行时采样分离');await click(ui,'创建项目');
+    await ui.waitForSelector('[aria-label="制作任务"]',{visible:true});
+    assert.equal(await ui.$eval('.task-nav [aria-pressed=true]',e=>e.textContent.trim()),'制作新任务');
+    assert.equal(await ui.$eval('.task-nav [aria-expanded]',e=>e.getAttribute('aria-expanded')),'false');
+    assert.equal(await ui.$('.material-workbench'),null);
     await click(ui,'添加环境');await fill(ui,'环境名称','B4 无账号合成来源');await fill(ui,'登录入口',fixture.url);await click(ui,'创建登录环境');await click(ui,'打开环境');
     c.live=await c.eb.waitForTarget(t=>t.url().startsWith(fixture.url)).then(t=>t.page());await c.live.waitForSelector('#amount');
     await checkLongTab(c,fixture);
@@ -154,7 +164,7 @@ export async function recordFixture(c,fixture){
   await click(c.live,'更新金额到 14.00');await c.live.waitForFunction(()=>document.querySelector('#amount').textContent==='14.00');await delay(250);
   await click(c.live,'加载已知缺失资源');await c.live.waitForSelector('#known-missing');await delay(300);
   await click(ui,c.host==='node'?'停止录制并封存':'结束并封存');if(c.host==='node')await observedState(c,s=>!s.active&&s.session);
-  else await ui.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='开始录制'&&!button.disabled));
+  else await hasText(ui,'示范已封存');
   const runs=await fs.readdir(c.launch.dataRoot+'/runs');assert.equal(runs.length,1);c.recordingId=runs[0];c.runRoot=c.launch.dataRoot+'/runs/'+c.recordingId;
   const manifest=await until(()=>readJson(c.runRoot+'/manifest.json'),m=>m.status==='sealed','sealed original');assert.equal(manifest.projectId,c.projectId);assert.equal(manifest.profileId,c.profileId);assert.equal(!!manifest.versions.electron,c.host==='electron');
   if(c.host==='electron'){
@@ -167,7 +177,11 @@ export async function recordFixture(c,fixture){
     assert(longInlineImages>0,'expected a sealed long inline image');
     report.longInlineImages=longInlineImages;
     // Read via the client-issued authorization before any preview or material publication.
-    await click(ui,'任务授权');
+    assert.equal(await ui.$eval('[aria-label="制作任务"] .task-source code',e=>e.textContent.trim()),c.recordingId);
+    await click(ui,'交给 Agent');
+    await ui.waitForSelector('[aria-label="示范只读授权"]',{visible:true});
+    assert(await ui.$eval('[aria-label="示范只读授权"]', (e,id)=>e.innerText.includes(id),c.recordingId));
+    assert.equal(await ui.$('.task-capabilities'),null,'Tutorial handoff exposes no browser or execution grants');
     await click(ui,'授权 Agent 读取最近一次已封存示范');
     await hasText(ui,'tutorial-read');
     const connection=path.join(c.launch.dataRoot,'connection','agent-connection.json');
@@ -184,7 +198,9 @@ export async function recordFixture(c,fixture){
     await assert.rejects(fs.access(denied),{code:'ENOENT'});
     await ui.click('[aria-label="返回工作台"]');
     await ui.waitForSelector('[aria-label="返回工作台"]',{hidden:true});
-    await ui.screenshot({path:c.root+'/sealed.png'});await click(ui,'导出示范教程');await click(ui,'补转未完成的讲解');await hasText(ui,'未找到已保存的讲解片段');await click(ui,'预览教程');
+    await ui.screenshot({path:c.root+'/sealed.png'});await click(ui,'导出示范教程');
+    await ui.waitForFunction(id=>document.querySelector('.tutorial-editor')?.innerText.includes(id),{},c.recordingId);
+    await click(ui,'补转未完成的讲解');await hasText(ui,'未找到已保存的讲解片段');await click(ui,'预览教程');
     await hasText(ui,'下载已预览的教程 JSON');await ui.waitForSelector('.tutorial-output pre',{visible:true});
     const folder=path.join(c.root,'tutorial-download');await fs.mkdir(folder);
     const devtools=await ui.createCDPSession();
@@ -219,6 +235,11 @@ export async function recordFixture(c,fixture){
     }
     await ui.keyboard.press('Escape');
     await ui.waitForSelector('[aria-label="返回工作台"]',{hidden:true});
+    await click(ui,'审阅并登记脚本');
+    await ui.waitForSelector('[aria-label="日常运行"]',{visible:true});
+    assert.equal(await ui.$eval('.task-nav [aria-pressed=true]',e=>e.textContent.trim()),'运行已有任务');
+    assert.equal(await ui.$('.material-workbench'),null);
+    report.tutorial.handoffFromSealedRecording=true;
   }
   c.source=await recordingFacts(c.runRoot);assert(c.source.metadata?.metadataComplete);report.source={recordingId:c.recordingId,projectId:c.projectId,baseline:c.source.baseline,thirteen:c.source.thirteen,fourteen:c.source.fourteen,missing:c.source.missing,nodeId:c.source.sourceNodeId,frameId:c.source.metadata.frameId,mirrorScopeId:c.source.metadata.mirrorScopeId,manifest};
   report.sourceHashes=await originalHashes(c.runRoot);await c.live.screenshot({path:c.root+'/actual-source.png'});await fixture.close();c.fixture=undefined;report.sourceServerClosedAt=new Date().toISOString();report.sourceRequests=fixture.requests;

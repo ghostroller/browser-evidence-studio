@@ -4,7 +4,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Studio } from '@/main/services/studio';
 import { clickSyntheticHuman } from './native-input';
-import { captureUiFrame } from './ui-layout';
+import { captureUiFrame, openWorkbenchTools } from './ui-layout';
 import { startFixture } from '../fixtures/site';
 
 export async function runNativeInputScenarios(studio:Studio){
@@ -50,6 +50,7 @@ export async function runNativeInputScenarios(studio:Studio){
       while(Date.now()<until){if(await predicate())return;await delay(50);}
       throw new Error(`${label}: ${JSON.stringify(studio.window.presentationStatus())}`);
     };
+    await openWorkbenchTools(studio, label => ui.executeJavaScript(`Array.from(document.querySelectorAll('.task-nav button')).find(button=>button.textContent.trim()===${JSON.stringify(label)}).click()`));
     for(let i=0;i<5;i++){
       await ui.executeJavaScript(`Array.from(document.querySelectorAll('.evidence-strip button')).find(button=>button.textContent.trim()==='打开历史回放').click()`);
       await wait(()=>!!(studio.replayHost as any).active?.state?.status&&

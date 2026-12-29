@@ -56,6 +56,9 @@ function emptyWorkspace(method: string) {
 }
 
 async function showRecordingArchive() {
+  const tools = screen.getByRole('button',{name:'更多工具'});
+  await waitFor(()=>expect((tools as HTMLButtonElement).disabled).toBe(false));
+  if (tools.getAttribute('aria-expanded')!=='true') fireEvent.click(tools);
   await waitFor(() => expect((screen.getByRole('button', { name: '保存修改' }) as HTMLButtonElement).disabled).toBe(false));
   fireEvent.mouseDown(screen.getByRole('tab', { name: '存档' }), { button: 0, ctrlKey: false });
   fireEvent.click(await screen.findByRole('button', { name: '原始录制' }));
@@ -72,6 +75,31 @@ function recordingDiagnostics(runId: string) {
   return recording;
 }
 
+test('registered projects default to daily execution without initializing an editor or showing debug controls',async()=>{
+  stubLayout();
+  const current = {...state, projects:[{...state.projects[0],scriptDirectory:'registered'}, {id:'other',name:'New project'}]};
+  const call = vi.fn(async(method:string)=>{
+    if(method==='state')return current;
+    if(method==='workflowInputSchema')return {schema:null,entryKind:'standalone',scriptFingerprint:'code'};
+    if(method==='presentation')return;
+    return emptyWorkspace(method);
+  });
+  setTestWorkbenchClient({call,bounds:vi.fn()});
+  render(<ThemeProvider initial={{ theme:'light',layout:{} }}><App/></ThemeProvider>);
+  await screen.findByText(/普通脚本/);
+  expect(screen.getByRole('button',{name:'运行已有任务'}).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.queryByLabelText('运行方式')).toBeNull();
+  expect(screen.queryByText('合成站点')).toBeNull();
+  expect(screen.queryByRole('button',{name:'交给 Agent 控制'})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'制作新任务'}));
+  fireEvent.click(screen.getByRole('button',{name:'审阅并登记脚本'}));
+  await screen.findByText(/普通脚本/);
+  fireEvent.change(screen.getByLabelText('项目'),{target:{value:'other'}});
+  expect(screen.getByRole('button',{name:'制作新任务'}).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.queryByRole('button',{name:'交给 Agent'})).toBeNull();
+  expect(call.mock.calls.some(([method])=>method==='workingMaterialDraft'||method==='materialRevisions')).toBe(false);
+});
+
 test('urgent stop remains available during an unrelated pending request and targets the active run', async () => {
   stubLayout();
   const pendingSave = deferred<unknown>();
@@ -86,10 +114,9 @@ test('urgent stop remains available during an unrelated pending request and targ
   });
   setTestWorkbenchClient({ call, bounds: vi.fn() });
   render(<ThemeProvider initial={{ theme: 'light', layout: {} }}><App /></ThemeProvider>);
-  await waitFor(() => expect((screen.getByRole('button', { name: '保存修改' }) as HTMLButtonElement).disabled).toBe(false));
-  fireEvent.mouseDown(screen.getByRole('tab', { name: '实现与结果' }), { button: 0, ctrlKey: false });
-  await waitFor(() => expect((screen.getByRole('button', { name: '保存当前登录环境' }) as HTMLButtonElement).disabled).toBe(false));
-  fireEvent.click(screen.getByRole('button', { name: '保存当前登录环境' }));
+  await waitFor(() => expect((screen.getByRole('button', { name: '保存登录状态' }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole('button',{name:'运行已有任务'}));
+  fireEvent.click(screen.getByRole('button', { name: '保存登录状态' }));
   await waitFor(() => expect(call).toHaveBeenCalledWith('saveProfile', {}));
   const stop = screen.getByRole('button', { name: '停止并接管' }) as HTMLButtonElement;
   expect(stop.disabled).toBe(false);
@@ -125,7 +152,7 @@ test('quick project creation retries the same operation after a lost response',a
   const attempts=call.mock.calls.filter(([method])=>method==='createProject');expect(attempts).toHaveLength(2);expect(attempts[0][1].operationId).toBeTruthy();expect(attempts[1][1].operationId).toBe(attempts[0][1].operationId);expect(receipts.size).toBe(1);
 });
 
-test('first management project stays unused across modal close; explicit selection prepares one real workspace',async()=>{
+test('first management project stays unused across modal close; only opening tools prepares one real workspace',async()=>{
   stubLayout();await mkdir('output/app-management',{recursive:true});const root=await mkdtemp(path.resolve('output/app-management/case-'));
   const host={root,projects:[] as any[],profiles:[] as any[],state:()=>({})},management=new WorkspaceManagement(host),materials=new FileMaterialService(root);
   const materialBootstraps=new Map<string,ReturnType<FileMaterialService['workingDraft']>>();
@@ -156,13 +183,17 @@ test('first management project stays unused across modal close; explicit selecti
   fireEvent.click(reopened.getByRole('button',{name:'新建项目'}));fireEvent.change(reopened.getByLabelText('项目名称'),{target:{value:'Ready project'}});
   fireEvent.click(reopened.getByRole('button',{name:'创建项目'}));await reopened.findByText('项目已创建，可继续修改资料或设为当前浏览项目。');
   fireEvent.click(reopened.getByRole('button',{name:'设为当前浏览项目'}));
+  await reopened.findByText('已切换浏览项目；打开的浏览器环境保持原归属。');
+  fireEvent.click(reopened.getByRole('button',{name:'返回工作台'}));
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+  await waitFor(()=>expect((screen.getByLabelText('项目') as HTMLSelectElement).value).toBe(host.projects[0].id));
+  expect(materialBootstraps.has(host.projects[0].id)).toBe(false);
+  fireEvent.click(screen.getByRole('button',{name:'更多工具'}));
   await waitFor(()=>expect(call.mock.calls.some(([method,body])=>method==='workingMaterialDraft'&&body.projectId===host.projects[0].id)).toBe(true));
   // A transport invocation does not mean the real Windows writer has published.
   // Await that actual operation and the UI's authoritative ready state before disk assertions.
   const bootstrap=materialBootstraps.get(host.projects[0].id);expect(bootstrap).toBeDefined();
   await act(async()=>{await bootstrap;});
-  fireEvent.click(reopened.getByRole('button',{name:'返回工作台'}));
-  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
   await waitFor(()=>expect((screen.getByRole('button',{name:'保存修改'}) as HTMLButtonElement).disabled).toBe(false));
   expect((await materials.listDrafts(host.projects[0].id,{limit:50,maxBytes:24576})).items).toHaveLength(1);
   expect((await management.managementDependencies({projectId:host.projects[0].id})).canDelete).toBe(false);
@@ -388,6 +419,8 @@ test.each(['button','escape'])('management dirty input survives overlay %s close
 test('initial material bootstrap visibly disables section navigation until the authoritative draft is ready',async()=>{
  stubLayout();const gate=deferred<any>();const call=vi.fn(async(method:string)=>method==='state'?state:method==='presentation'?undefined:method==='workingMaterialDraft'?gate.promise:emptyWorkspace(method));setTestWorkbenchClient({call,bounds:vi.fn()});
  render(<ThemeProvider initial={{theme:'light',layout:{}}}><App/></ThemeProvider>);
+ await waitFor(()=>expect((screen.getByRole('button',{name:'更多工具'}) as HTMLButtonElement).disabled).toBe(false));
+ fireEvent.click(screen.getByRole('button',{name:'更多工具'}));
  await waitFor(()=>expect(call.mock.calls.some(([method])=>method==='workingMaterialDraft')).toBe(true));
  await waitFor(()=>expect((screen.getByRole('tab',{name:'存档'}) as HTMLButtonElement).disabled).toBe(true));expect(screen.getByText('正在处理资料，请稍候…')).toBeTruthy();
  await act(async()=>gate.resolve(emptyWorkspace('workingMaterialDraft')));await waitFor(()=>expect((screen.getByRole('tab',{name:'存档'}) as HTMLButtonElement).disabled).toBe(false));
@@ -412,13 +445,10 @@ test('live environment actions and capture label follow the open session', async
   const environment = await screen.findByLabelText('登录环境');
   await waitFor(() => expect((environment as HTMLSelectElement).value).toBe('profile-1'));
   const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
-  await waitFor(() => expect(button('保存修改').disabled).toBe(false));
-  const tab = screen.getByRole('tab', { name: '实现与结果' }) as HTMLButtonElement;
-  await waitFor(() => expect(tab.disabled).toBe(false));
-  fireEvent.mouseDown(tab, { button: 0, ctrlKey: false });
+  fireEvent.click(button('运行已有任务'));
   await screen.findByRole('button', { name: '运行脚本' });
   fireEvent.change(environment, { target: { value: 'other' } });
-  for (const name of ['检查登录状态', '保留环境', '保存当前登录环境', '运行脚本']) expect(button(name).disabled).toBe(true);
+  for (const name of ['检查登录状态', '保存登录状态', '运行脚本']) expect(button(name).disabled).toBe(true);
   expect(screen.getByText(/当前打开：Test profile · 登录已验证/)).toBeTruthy();
   fireEvent.change(environment, { target: { value: 'profile-1' } });
   expect(button('检查登录状态').disabled).toBe(false);

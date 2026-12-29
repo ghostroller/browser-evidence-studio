@@ -401,9 +401,18 @@ export async function buildTutorial(
   };
 }
 
-export function latestDemonstration(runs: WorkbenchRunSummary[], projectId: string) {
+export function latestDemonstration(
+  runs: WorkbenchRunSummary[],
+  projectId: string,
+  includeInterrupted = false,
+) {
   return runs
-    .filter((r) => r.projectId === projectId && r.kind === 'demonstrate' && r.status === 'sealed')
+    .filter(
+      (r) =>
+        r.projectId === projectId &&
+        r.kind === 'demonstrate' &&
+        (r.status === 'sealed' || (includeInterrupted && r.status === 'interrupted')),
+    )
     .sort(
       (a, b) =>
         Date.parse(b.createdAt ?? '') - Date.parse(a.createdAt ?? '') || b.id.localeCompare(a.id),

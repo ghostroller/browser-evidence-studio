@@ -28,7 +28,7 @@ async function start(phase){
   const launcher=await launchWithRedactedConsole({command:electron,args:['.'],cwd:repo,env,logPath:output+'/'+phase+'.log'});
   const result={phase,pid:launcher.child.pid,startedAt:new Date().toISOString()};report.phases.push(result);
   const endpoint=await until(async()=>{try{const latest=JSON.parse(await fs.readFile(dataRoot+'/diagnostics/latest.json'));if(latest.processId!==launcher.child.pid||latest.stage!=='ui-ready')return;const[port,browserPath]=(await fs.readFile(dataRoot+'/DevToolsActivePort','utf8')).trim().split(/\r?\n/);return`ws://127.0.0.1:${port}${browserPath}`}catch{}if(launcher.child.exitCode!==null)throw Error('Legacy fixture Electron exited before ready')},Boolean,'owned legacy-profile Electron ready',60000);
-  const browser=await pp.connect({browserWSEndpoint:endpoint,defaultViewport:null}),ui=await browser.waitForTarget(t=>t.url().includes('/main_window/index.html')).then(t=>t.page());await ui.waitForSelector('.evidence-strip');
+  const browser=await pp.connect({browserWSEndpoint:endpoint,defaultViewport:null}),ui=await browser.waitForTarget(t=>t.url().includes('/main_window/index.html')).then(t=>t.page());await ui.waitForSelector('.task-nav');
   assertLegacyProfilePreserved(await readWorkspace());return{launcher,browser,ui,result};
 }
 async function openProfile(id,expected){
@@ -41,7 +41,7 @@ try{
   const before=await sourceBuildManifest();await fs.writeFile(output+'/source-manifest-before.json',JSON.stringify(before,null,2));
   current=await start('initial');assert.deepEqual(await fs.readFile(dataRoot+'/workspace.json'),initial,'Startup read does not rewrite legacy metadata');
   let page=await openProfile(LEGACY_PROFILE_ID,false);await click(page,'登录合成账户');await page.waitForSelector('#logged-in');assert.equal(report.loginPosts,1);
-  await click(current.ui,'检查登录状态');await hasText(current.ui,'登录已验证');assert.equal(assertLegacyProfilePreserved(await readWorkspace()).loginStatus,'verified');await click(current.ui,'保留环境');assert.equal(assertLegacyProfilePreserved(await readWorkspace()).loginStatus,'unknown','Saving persistent state does not re-certify login');
+  await click(current.ui,'检查登录状态');await hasText(current.ui,'登录已验证');assert.equal(assertLegacyProfilePreserved(await readWorkspace()).loginStatus,'verified');await click(current.ui,'保存登录状态');assert.equal(assertLegacyProfilePreserved(await readWorkspace()).loginStatus,'unknown','Saving persistent state does not re-certify login');
   await click(current.ui,'关闭浏览器会话');page=await openProfile(LEGACY_PROFILE_ID,true);await page.screenshot({path:output+'/same-process-retained-login.png'});await click(current.ui,'关闭浏览器会话');
   await click(current.ui,'添加环境');await fill(current.ui,'环境名称','B4 独立空环境');await fill(current.ui,'登录入口',origin+'/orders');await click(current.ui,'创建登录环境');const second=(await readWorkspace()).profiles.find(p=>p.id!==LEGACY_PROFILE_ID);assert(second);assert.notEqual(second.storageRef,LEGACY_STORAGE_REF);await openProfile(second.id,false);await click(current.ui,'关闭浏览器会话');await openProfile(LEGACY_PROFILE_ID,true);
   const partitions=await fs.readdir(dataRoot+'/Partitions');assert(partitions.includes(LEGACY_STORAGE_REF.slice('persist:'.length)));report.partitionDirectories=partitions;report.relativeLegacyPartition='Partitions/'+LEGACY_STORAGE_REF.slice('persist:'.length);assert.equal((await fs.stat(dataRoot+'/'+report.relativeLegacyPartition)).isDirectory(),true);

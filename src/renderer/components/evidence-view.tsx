@@ -1,4 +1,4 @@
-import { DailyOutcome } from './daily-history';
+import { ScriptOutput, RunOutcome } from './daily-history';
 import type { WorkbenchValidationSummary } from '@/contracts/workbench-state';
 import { useWorkbenchClient } from '../lib/workbench-client';
 import type { WorkbenchClient } from '@/contracts/workbench';
@@ -142,9 +142,9 @@ export function InterruptedValidationView({ record, checkpoints, historyError, a
       <h3>{interrupted ? '执行未形成完整验收报告' : '尚无完整验收报告'}</h3>
       <StatusBadge value={record.status} />
     </div>
+    <RunOutcome status={record.status} runId={record.runId} source="无完整报告" review="无完整报告" />
     <p>{record.recovery?.reason || record.error || '当前没有可确认的完成报告，不能据此判定需求通过。'}</p>
     {record.error && record.error !== record.recovery?.reason && <p className="error-inline">{record.error}</p>}
-    <p>运行：<code>{record.runId}</code></p>
     <p>已保存的 checkpoint 和附件仍可单独查看；{historyError ? '本次材料读取失败，不能当作没有证据。' : `当前页已读取 ${checkpoints.length} 个 checkpoint。`}</p>
     <p className="hint">重新执行会创建新的 run。旧控制权、人工等待和未完成的自动化步骤不会继续。</p>
     <div className="recovery-actions">
@@ -296,15 +296,11 @@ export function ValidationView({ daily, record, onReview, checkpoints, checkpoin
     return metadata ? `bes-artifact://${runId}/${metadata.id}` : null;
   };
   return <div className="validation-report">
-    {daily && <DailyOutcome daily={daily} output={report.output} />}
-    {report.parameters && <section aria-label="运行参数"><h3>本次运行参数</h3>
-      <p>以下为实际执行值。重试前请在执行面板核对当前输入。</p>
-      <pre>{JSON.stringify(report.parameters.input, null, 2)}</pre>
-      <p>使用默认值的字段 · {items(report.parameters.defaulted).join('、') || '无'}</p>
-    </section>}
-    {report.output !== undefined && (daily ? <details><summary>脚本返回值（原始 JSON）</summary><pre>{JSON.stringify(report.output, null, 2)}</pre></details> : <section><h3>脚本返回值</h3><pre>{JSON.stringify(report.output, null, 2)}</pre></section>)}
+    <RunOutcome status={record.status} runId={record.runId} daily={daily} check={result.overall}
+      source="未绑定固定资料" review={reviewError ? '读取失败' : recentReview || items(reviewPage).length || reviewPage?.nextCursor ? '已有判定，见下方' : reviewLoading || !reviewPage ? '正在读取' : '暂无判定'} />
+    <ScriptOutput report={report} daily={daily} />
     <div className="verdict-summary">
-      <div><span>机器总评</span><StatusBadge value={result.overall} /></div>
+      <div><span>随跑检查</span><StatusBadge value={result.overall} /></div>
       <div><span>需求覆盖</span><StatusBadge value={result.coverageVerdict} /></div>
       <div><span>业务断言</span><StatusBadge value={result.assertionVerdict} /></div>
       <div><span>执行版本</span><StatusBadge value={result.versionVerdict} /></div>

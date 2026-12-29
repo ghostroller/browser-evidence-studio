@@ -777,10 +777,18 @@
 .panel-busy { margin: 0; padding: 5px 12px; color: var(--muted-foreground); font-size: 12px; border-bottom: 1px solid var(--border); }
 
 /* Keep the demonstration guidance in the scrolling pane. */
-.material-panel:has(.demo-guide) { overflow: auto; }
-.material-panel .demo-guide + .material-workbench { height: auto; overflow: visible; }
-.demo-guide { display: grid; gap: 4px; background: var(--info-background); padding: 10px 12px; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
-.demo-guide strong { color: var(--info); font-size: 13px; }
+.task-nav { display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px; padding: 8px; border-bottom: 1px solid var(--border); }
+.task-nav [data-slot="button"] { min-width: 0; padding-inline: 6px; font-size: 13px; }
+.task-nav [aria-pressed="true"], .task-nav [aria-expanded="true"] { color: var(--primary-foreground); background: var(--primary); }
+.task-start { display: grid; align-content: start; gap: 10px; padding: 16px; line-height: 1.65; font-size: 13px; overflow-y: auto; overflow-wrap: anywhere; }
+.task-start h2 { font-size: 17px; font-weight: 600; }
+.task-start p { margin: 0; }
+.task-start small, .task-source, .run-outcome small, .run-outcome dt { color: var(--muted-foreground); font-size: 12px; }
+.task-source { display: grid; gap: 4px; padding: 10px; background: var(--muted); border-radius: 6px; }
+.task-register { display: grid; gap: 8px; margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--border); }
+.run-outcome { margin-bottom: 12px; overflow-wrap: anywhere; }
+.run-outcome dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); gap: 10px; padding: 12px; border-radius: 6px; background: var(--muted); margin-top: 6px; }
+.run-outcome dd { margin: 4px 0 0; font-weight: 600; font-size: 13px; }
 .session-controls .run-controls { flex: 1 1 auto; justify-content: flex-end; }
 .session-controls .run-controls > [data-slot="button"]:first-child { flex: none; }
 .speech-note, .run-controls small { font-size: 11px; color: var(--muted-foreground); overflow-wrap: anywhere; }

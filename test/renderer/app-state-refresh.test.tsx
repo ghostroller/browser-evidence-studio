@@ -173,7 +173,7 @@ test('the refresh after opening an environment progresses despite newer pending 
     async () => ({}),
   );
   await act(async () => {});
-  expect((screen.getByRole('button', { name: '保存修改' }) as HTMLButtonElement).disabled).toBe(
+  expect((screen.getByRole('button', { name: '打开环境' }) as HTMLButtonElement).disabled).toBe(
     false,
   );
   await act(async () => {
@@ -264,7 +264,7 @@ test('a disposed mutation cannot start a fresh state read through its old client
   );
   const view = directRender(element(oldClient));
   await waitFor(() =>
-    expect((screen.getByRole('button', { name: '保存修改' }) as HTMLButtonElement).disabled).toBe(
+    expect((screen.getByRole('button', { name: '打开环境' }) as HTMLButtonElement).disabled).toBe(
       false,
     ),
   );
@@ -316,6 +316,12 @@ async function replaceDuringCommand(command: 'openEnvironment' | 'syntheticSite'
     </WorkbenchClientProvider>
   );
   const view = directRender(element(client(oldCall)));
+  await waitFor(() =>
+    expect((screen.getByRole('button', { name: '更多工具' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    ),
+  );
+  fireEvent.click(screen.getByRole('button', { name: '更多工具' }));
   await waitFor(() =>
     expect((screen.getByRole('button', { name: '保存修改' }) as HTMLButtonElement).disabled).toBe(
       false,

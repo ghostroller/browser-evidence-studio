@@ -120,7 +120,7 @@ export class NodeOwnerServer {
           ensure(project?.scriptDirectory&&(project.revision??0)===b.expectedRevision,'请核对已登记脚本',409);
           const {header,loaded,scriptFingerprint}=await studio.scriptInputs(project.scriptDirectory);
           assertOwner();
-          return {scriptFingerprint,protocol:header?.version,schema:header?.schema??loaded.manifest.inputSchema??null};
+          return {scriptFingerprint,protocol:header?.version,schema:header?.schema??loaded.manifest.inputSchema??null,entryKind:loaded.standalone?'standalone':'workflow'};
         }
         case 'registerWorkflow':return studio.updateProject(b);
         case 'createProfile':return studio.createProfile(b);

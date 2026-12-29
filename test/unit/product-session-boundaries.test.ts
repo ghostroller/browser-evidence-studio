@@ -12,6 +12,24 @@ function fixture(sealed=false){
   return {studio,runtime,parent,popup,store};
 }
 
+it('reports all locked pages when startup has not attached every recorder yet',()=>{
+  const {studio,runtime,parent,popup}=fixture();
+  Object.assign(runtime,{id:'new-recording',controller:'none',capture:'starting',locked:true});
+  Object.assign(studio,{active:runtime,validations:[],state:Studio.prototype.state});
+  for(const page of [parent,popup]){
+    Object.assign(page.view.webContents,{
+      getURL:()=> 'https://example.test/'+page.pageId,getTitle:()=>page.pageId,
+      navigationHistory:{canGoBack:()=>false,canGoForward:()=>false},getZoomFactor:()=>1,
+    });
+  }
+  Object.assign(parent,{capture:{inspecting:true}});
+  const current:ReturnType<Studio['state']>=studio.state();
+  expect(current.active).toMatchObject({id:'new-recording',capture:'starting',controller:'none',locked:true,validationStartGrant:null});
+  for (const view of [current.active,current.session]) {
+    expect(view?.pages.map(page=>[page.pageId,page.inspecting])).toEqual([['parent',true],['popup',false]]);
+  }
+});
+
 it('marks a destroyed popup before draining its recorder even when Puppeteer lags',async()=>{
   const {studio,runtime,popup}=fixture();
   const order:string[]=[];

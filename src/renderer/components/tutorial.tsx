@@ -123,7 +123,32 @@ export function Microphone({ runId }: { runId?: string }) {
   );
 }
 
+export function TutorialIdentity({ run }: { run: WorkbenchRunSummary }) {
+  const started = Date.parse(run.createdAt ?? '');
+  return (
+    <p className="hint">
+      {Number.isFinite(started) ? (
+        <time dateTime={run.createdAt}>{new Date(started).toLocaleString('zh-CN')} 开始</time>
+      ) : (
+        '开始时间未知'
+      )}
+      {run.projectId && (
+        <>
+          {' '}
+          · 项目 <code>{run.projectId}</code>
+        </>
+      )}
+      <br />
+      录制 <code>{run.id}</code>
+    </p>
+  );
+}
+
 export function Tutorial({ run }: { run: WorkbenchRunSummary }) {
+  return <TutorialEditor key={JSON.stringify([run.projectId, run.id, run.status])} run={run} />;
+}
+
+function TutorialEditor({ run }: { run: WorkbenchRunSummary }) {
   const client = useWorkbenchClient();
   const [pending, setPending] = useState(false);
   const [preview, setPreview] = useState('');
@@ -132,12 +157,15 @@ export function Tutorial({ run }: { run: WorkbenchRunSummary }) {
   const [samples, setSamples] = useState(true);
   const [goal, setGoal] = useState(safeText(run.objective));
   const round = useRef(0);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    setPending(false);
+    setPreview('');
+    setSpeech('');
+    setError('');
+    return () => {
       round.current++;
-    },
-    [],
-  );
+    };
+  }, [client]);
   const [speech, setSpeech] = useState('');
   async function retrySpeech() {
     const token = ++round.current;
@@ -205,7 +233,11 @@ export function Tutorial({ run }: { run: WorkbenchRunSummary }) {
     <section className="tutorial-editor">
       <div className="tutorial-options">
         <h3>离线教程</h3>
-        <p>让 Agent 先读示范，再与你确认需求。仅分享已核对的文件。</p>
+        <TutorialIdentity run={run} />
+        {run.status === 'interrupted' && (
+          <p role="alert">这次示范已中断。只能导出可读部分，请核对缺口后再分享。</p>
+        )}
+        <p>以下选择仅适用于离线文件，不会改变在线授权。仅分享已核对的文件。</p>
 
         <label>
           业务目标与起点（请勿填写登录凭据）
@@ -270,9 +302,9 @@ export function Tutorial({ run }: { run: WorkbenchRunSummary }) {
         <details>
           <summary>如何注册 BES Skill</summary>
           <p>
-            将仓库 skills/browser-evidence-studio 整个目录放入外部 Agent 的技能目录（Codex 可用
-            ~/.agents/skills/），保留 references。新建会话，确认能找到
-            browser-evidence-studio。仅提供已检查的教程文件，要求生成独立 Puppeteer
+            打开“连接信息”查看 Skill 路径。将 browser-evidence-studio 整个目录放入外部 Agent
+            的技能目录（Codex 可用 ~/.agents/skills/），保留 references。新建会话，确认能找到
+            browser-evidence-studio。请 Agent 先读已核对的教程文件，确认需求后生成独立 Puppeteer
             脚本。在线补查需另行授权。
           </p>
         </details>

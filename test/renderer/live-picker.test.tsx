@@ -37,6 +37,8 @@ test('live picker requires human control and shows only a selection from the cur
   setTestWorkbenchClient({ call, bounds: vi.fn() });
   render(<ThemeProvider initial={{ theme: 'light', layout: {} }}><App /></ThemeProvider>);
 
+  await waitFor(()=>expect((screen.getByRole('button',{name:'更多工具'}) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole('button',{name:'更多工具'}));
   const start = await screen.findByRole('button', { name: '选取元素（实时页）' });
   await waitFor(() => expect((start as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(start);

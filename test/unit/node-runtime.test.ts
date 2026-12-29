@@ -45,7 +45,7 @@ test('owner transport requires exact origin/instance, one-use ticket and strict 
   const inspect=(body:Record<string,unknown>)=>send('/owner/rpc',{instanceId,method:'scriptInputs',body},auth.token);
   expect((await inspect({projectId:'p',expectedRevision:2,directory:'other'})).status).toBe(400);
   expect((await inspect({projectId:'p',expectedRevision:1})).status).toBe(409);
-  expect(await (await inspect({projectId:'p',expectedRevision:2})).json()).toEqual({protocol:1,schema:{required:['year']},scriptFingerprint:'b'.repeat(64)});
+  expect(await (await inspect({projectId:'p',expectedRevision:2})).json()).toEqual({protocol:1,schema:{required:['year']},scriptFingerprint:'b'.repeat(64),entryKind:'workflow'});
   expect((await send('/owner/rpc',{instanceId,method:'revokeOwner',body:{}},auth.token)).status).toBe(200);
   expect((await send('/owner/rpc',{instanceId,method:'createProject',body:{name:'Synthetic',objective:'',operationId:'after-revoke'}},auth.token)).status).toBe(401);expect(writes).toBe(1);expect(cancellations).toBe(2);expect(revocations).toBe(2);
 });

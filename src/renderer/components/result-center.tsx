@@ -1,10 +1,14 @@
 import { ResultOverview, RecordPreview, StepHistory, type RecordCheck } from './result-overview';
+import type { WorkbenchResult } from '@/contracts/workbench';
+import { RunOutcome, ScriptOutput } from './daily-history';
+import type { BrowserExecutionSummary, BrowserReportSummary } from '@/contracts/browser-results';
+import type { WorkbenchValidationSummary } from '@/contracts/workbench-state';
 import type { DatasetRecord } from '@/contracts/workbench-project';
 import { useWorkbenchClient, scopedWorkbenchCall } from '../lib/workbench-client';
 import { electronResultClient, scopedResultCall, type ResultWorkbenchClient, type NativeResultCall } from '../lib/result-workbench-client';
 import React, { useCallback, useMemo, useEffect, useRef, useState } from 'react';
 import type { DatasetIdentity } from '@/contracts/execution';
-import type { ValidatedRequirement } from '@/validator/types';
+import type { ValidatedRequirement, ValidationReport } from '@/validator/types';
 import { sameReplayPosition, type HistoricalTarget, type ReplayPosition } from '@/contracts/recording';
 import { Button } from './ui/button';
 import { NativeSelect } from './ui/native-select';
@@ -28,8 +32,87 @@ export interface ResultSourceLocation { position: ReplayPosition; target?: Histo
 const valueText = (value: unknown) => value === undefined ? '未取得' : JSON.stringify(value);
 const coverageText = (value: ValidatedRequirement['businessCoverage']) => value === 'source-proven' ? '来源分页与输出实体集合已核对' : value === 'configured-count-and-uniqueness' ? '配置的条数与去重检查通过；自然语言业务全量仍需范围依据' : '业务范围尚缺证明；批次完整不代表全部业务数据';
 
-/** Reads C's actual attempts and F's fixed report through E's bounded facade. */
-type ResultCenterProps = { projectId: string; executionId: string; onOpenSource?(location: ResultSourceLocation): void; client?: ResultWorkbenchClient; readable?: boolean };
+/** The run catalog and fixed execution are loaded independently, sometimes during settlement. */
+function matchingRun(
+  run: WorkbenchValidationSummary | undefined,
+  execution: BrowserExecutionSummary,
+  projectId: string,
+  executionId: string,
+) {
+  const binding = execution.binding;
+  if (!run || !binding || binding.projectId !== projectId || binding.executionId !== executionId ||
+      run.projectId !== projectId || !execution.runId || run.runId !== execution.runId ||
+      !execution.validationId || run.id !== execution.validationId ||
+      (run.executionMode !== undefined && run.executionMode !== binding.mode) ||
+      (run.executionId ?? run.executionBinding?.executionId) !== executionId) return;
+  const recorded = run.executionBinding;
+  if (recorded && (recorded.executionId !== executionId || recorded.projectId !== projectId ||
+      recorded.materialRevisionId !== binding.materialRevisionId || recorded.materialContentHash !== binding.materialContentHash ||
+      recorded.codeFingerprint !== binding.codeFingerprint || recorded.inputFingerprint !== binding.inputFingerprint ||
+      ('environmentRef' in binding && recorded.environmentRef !== binding.environmentRef) ||
+      recorded.mode !== binding.mode)) return;
+  if (run.daily && (run.daily.version !== binding.codeFingerprint || run.daily.inputHash !== binding.inputFingerprint)) return;
+  return run;
+}
+
+function FixedScriptOutput({run, execution}: {run: WorkbenchValidationSummary; execution: BrowserExecutionSummary}) {
+  const client = useWorkbenchClient();
+  const [attempt, retry] = useState(0);
+  const [value, setValue] = useState<WorkbenchResult<'validation'>>();
+  const [error,setError] = useState('');
+  const {id,projectId,runId,executionId} = run;
+  useEffect(()=>{
+    if (!attempt) return;
+    let current = true;
+    setError('');
+    void client.call('validation',{id}).then(record=>{
+      if(!current)return;
+      if(record.id!==id || record.runId!==runId || record.projectId!==projectId || record.result?.executionBinding?.executionId!==executionId) {
+        throw new Error('脚本报告与本次执行身份不一致。');
+      }
+      setValue(record);
+    }).catch(reason=>{if(current)setError(String(reason));});
+    return ()=>{current=false;};
+  },[client,attempt,id,projectId,runId,executionId]);
+  if(!value) return <div>
+    {error && <p role="alert">{error}</p>}
+    <Button disabled={attempt>0&&!error} onClick={()=>retry(n=>n+1)}>{error?'重新读取脚本报告':attempt?'正在读取脚本报告…':'查看脚本返回与实际输入'}</Button>
+  </div>;
+  const report = value.result;
+  if (!report?.executionBinding || !matchingRun({...run, executionBinding:report.executionBinding}, execution,projectId,report.executionBinding.executionId)) {
+    return <p role="alert">脚本报告与固定资料、代码或输入不一致，未显示内容。</p>;
+  }
+  return <details className="validation-report" open>
+    <summary>脚本返回与实际输入</summary>
+    {!report.parameters && <p>此次报告没有单独记录参数。</p>}
+    {report.output === undefined && <p>此次报告没有脚本返回值。</p>}
+    <ScriptOutput report={report} daily={run.daily}/>
+  </details>;
+}
+
+function reportOutcome(report: BrowserReportSummary, requirements: Page<ValidatedRequirement>) {
+  const { items, nextCursor, outputTruncated } = requirements;
+  const partial = nextCursor || outputTruncated ||
+    (report.counts?.requirements !== undefined && items.length !== report.counts.requirements);
+  const verdicts = items.map(item => item.sourceVerdict);
+  let source = '报告未记录来源结论';
+  if (verdicts.includes('fail')) source = '已读需求中有来源不通过';
+  else if (partial) source = '需求未读全';
+  else if (verdicts.includes('inconclusive')) source = '所选报告证据不足';
+  else if (verdicts.includes('not-run')) source = '有需求未核验';
+  else if (items.length && verdicts.every(value => value === 'pass')) source = '所选报告全部来源通过';
+
+  // A saved report only contains the reviews available at assessment time.
+  let review = '报告未记录判定信息';
+  if (report.reasons?.some(reason => reason.startsWith('Human review read failed:'))) review = '报告未能读取判定';
+  else if (items.length && items.every(item => Array.isArray(item.humanReviews))) {
+    const count = items.reduce((total, item) => total + item.humanReviews.length, 0);
+    review = (partial ? '报告已读部分 ' : '报告生成时 ') + count + ' 条';
+  }
+  return { source, review };
+}
+
+type ResultCenterProps = { projectId: string; executionId: string; run?: WorkbenchValidationSummary; onOpenSource?(location: ResultSourceLocation): void; client?: ResultWorkbenchClient; readable?: boolean };
 export function ResultCenter(props: ResultCenterProps) {
   return props.client ? <ResultCenterView {...props} client={props.client}/> : <ElectronResultCenter {...props}/>;
 }
@@ -39,8 +122,8 @@ function ElectronResultCenter(props: ResultCenterProps) {
   const nativeCall = useMemo(() => scopedWorkbenchCall(native, { projectId: props.projectId, executionId: props.executionId }), [native, props.projectId, props.executionId]);
   return <ResultCenterView {...props} client={client} nativeCall={nativeCall}/>;
 }
-function ResultCenterView({ projectId, executionId, onOpenSource, client, nativeCall, readable = true }: ResultCenterProps & { client: ResultWorkbenchClient; nativeCall?: NativeResultCall }) {
-  const [execution, setExecution] = useState<any>(null);
+function ResultCenterView({ projectId, executionId, run, onOpenSource, client, nativeCall, readable = true }: ResultCenterProps & { client: ResultWorkbenchClient; nativeCall?: NativeResultCall }) {
+  const [execution, setExecution] = useState<BrowserExecutionSummary | null>(null);
   const [steps, setSteps] = useState<Page<Step>>(empty);
   const [datasets, setDatasets] = useState<Page<Dataset>>(empty);
   const [selected, setSelected] = useState<Record<string, string>>({});
@@ -49,10 +132,10 @@ function ResultCenterView({ projectId, executionId, onOpenSource, client, native
   const [batch, setBatch] = useState<Batch | null>(null);
   const [records, setRecords] = useState<Page<DatasetRecord>>(empty);
   const [assessment, setAssessment] = useState<Assessment | null>(null);
-  const [report, setReport] = useState<any>(null);
+  const [report, setReport] = useState<BrowserReportSummary | null>(null);
   const [savedReports, setSavedReports] = useState<Page<SavedReport>>(empty);
   const [requirements, setRequirements] = useState<Page<ValidatedRequirement>>(empty);
-  const [reportDatasets, setReportDatasets] = useState<Page<any>>(empty);
+  const [reportDatasets, setReportDatasets] = useState<Page<ValidationReport['datasets'][number]>>(empty);
   const [reviewId, setReviewId] = useState('');
   const [decision, setDecision] = useState<'accept' | 'reject' | 'exception'>('accept');
   const [reason, setReason] = useState('');
@@ -109,7 +192,7 @@ function ResultCenterView({ projectId, executionId, onOpenSource, client, native
   const stepDepth = steps.depth ?? 1, datasetDepth = datasets.depth ?? 1;
   const executionStatus = execution?.status;
   const uniqueScope = useMemo(() => {
-    if (!nativeCall || executionStatus !== 'completed' || !execution.workflowAttemptId || execution.datasetCatalogIssues?.length ||
+    if (!nativeCall || !execution || executionStatus !== 'completed' || !execution.workflowAttemptId || execution.datasetCatalogIssues?.length ||
       datasets.nextCursor || datasets.outputTruncated || !datasets.items.length || datasets.items.length > 64) return null;
     const seen = new Set<string>();
     for (const item of datasets.items) {
@@ -156,7 +239,9 @@ function ResultCenterView({ projectId, executionId, onOpenSource, client, native
       call('executionReportItems', { reportId: id, collection: 'datasets', limit: 30, maxBytes: 24576 }),
     ]);
     if (!current(scope) || token !== reportRequest.current || reportRef.current !== id) return;
-    if(head.reportId!==id || (head.binding?.executionId && head.binding.executionId!==executionId))throw new Error('报告与所选执行不匹配。');
+    if(head.reportId!==id || (head.binding?.executionId && head.binding.executionId!==executionId) ||
+      (head.binding?.projectId && head.binding.projectId!==projectId) ||
+      (head.attemptId && execution?.workflowAttemptId && head.attemptId!==execution.workflowAttemptId))throw new Error('报告与所选执行不匹配。');
     setReport(head); setRequirements(reqs); setReportDatasets(data); scrollToResult();
     } catch(failure) {
       if(current(scope) && token===reportRequest.current && reportRef.current===id) setReadFailure(String(failure));
@@ -288,13 +373,28 @@ function ResultCenterView({ projectId, executionId, onOpenSource, client, native
     } catch (failure) { if (owns()) setError(`来源定位失败：${String(failure)}。原报告仍保留，可检查存档或重新准备来源。`); }
   };
   if (loadedScope !== scope) return <div className="result-center" role="status">{readable ? '正在读取执行身份与已保存结果…' : '连接恢复前已暂停结果读取，请先恢复授权连接。'}</div>;
-  const executing=['starting','running','waiting-human','stopping','finalizing'].includes(executionStatus);
+  const executing=['starting','running','waiting-human','stopping','finalizing'].includes(executionStatus ?? '');
+  const linkedRun = nativeCall && execution ? matchingRun(run, execution, projectId, executionId) : undefined;
+  const unavailable = assessment ? (readFailure ? '所选报告读取失败' : '正在读取所选报告')
+    : savedReports.items.length ? '请选择已保存报告' : '暂无独立报告';
+  const outcome = report ? reportOutcome(report, requirements) : { source: unavailable, review: unavailable };
+  const noBatches = !executing && !execution?.datasetCatalogIssues?.length && !datasets.nextCursor &&
+    (execution?.counts?.datasets === undefined || execution.counts.datasets === datasets.items.length) &&
+    !datasets.outputTruncated && datasets.items.every(item => !item.diagnostic && item.committedBatches === 0);
   const choices = datasets.items.filter(item=>scopeSelection[item.datasetId]===item.attemptId);
   const needsSelection = !choices.length && datasets.items.some(item=>!item.diagnostic);
   const actionable=!!onOpenSource && !!nativeCall && !pending;
   const inspect=(detail:RecordCheck)=>void openSource(sourceOf(detail));
   return <div ref={resultRoot} className="result-center">
-    <div className="detail-title"><h3>执行结果中心</h3>{execution&&<StatusBadge value={execution.status}/>}</div>
+    <div className="detail-title"><h3>执行结果中心</h3>{execution&&!nativeCall&&<StatusBadge value={execution.status}/>}</div>
+    {nativeCall && execution && <>
+      <RunOutcome status={execution.status} runId={execution.runId} daily={linkedRun?.daily}
+        check={linkedRun ? linkedRun.validation?.overall : 'unknown'} source={outcome.source}
+        review={notice ? '已追加判定，报告快照未变' : outcome.review} />
+      {linkedRun && !executing && <FixedScriptOutput key={JSON.stringify([projectId,executionId,linkedRun.runId,linkedRun.id])} run={linkedRun} execution={execution} />}
+      {!linkedRun && <p className="hint">运行记录未匹配，归档和随跑检查未知。</p>}
+      {noBatches && <p className="hint">本次没有提交核验批次。日常归档中的记录不会自动成为来源核验批次。</p>}
+    </>}
     {report && <ResultOverview overall={report.overall} requirements={requirements.items} more={!!requirements.nextCursor || !!requirements.outputTruncated} open={actionable ? inspect:undefined}/>}
     {execution && !report && <div role="status" className="result-next">
       {assessment ? (readFailure?<><strong>报告读取失败</strong> {readFailure} <Button onClick={()=>void openSavedReport(assessment.reportId)}>重试读取报告</Button></>:'正在读取报告…') :

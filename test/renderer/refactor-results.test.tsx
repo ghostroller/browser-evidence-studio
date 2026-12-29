@@ -3,6 +3,7 @@ import { setTestWorkbenchClient, clearTestWorkbenchClient } from './workbench-te
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from './workbench-test-client';
 import { afterEach, expect, test, vi } from 'vitest';
+import type { WorkbenchValidationSummary } from '@/contracts/workbench-state';
 import { ResultCenter } from '@/renderer/components/result-center';
 
 afterEach(() => { cleanup(); clearTestWorkbenchClient(); });
@@ -88,8 +89,98 @@ test('assesses an explicitly selected dataset attempt and keeps machine and huma
   fireEvent.change(screen.getByLabelText('理由'), { target: { value: 'Reviewed a partial range only' } });
   fireEvent.click(screen.getByRole('button', { name: '保存人工判定' }));
   await screen.findByText(/人工判定已追加保存/);
+  expect(screen.getByLabelText('本次结果摘要').textContent).toContain('已追加判定，报告快照未变');
   expect(call).toHaveBeenCalledWith('reviewExecution', expect.objectContaining({ projectId: 'project-one', executionId: 'execution-one', reportId: 'report-one', requirementId: 'orders', decision: 'accept', reason: 'Reviewed a partial range only' }));
   expect(screen.getByText(/机器总评/)).toBeTruthy();
+});
+
+const binding = {
+  schemaVersion: 1, projectId: 'project', executionId: 'fixed', mode: 'from-start-validation',
+  materialRevisionId: 'revision', materialContentHash: 'm', environmentRef: 'environment',
+  codeFingerprint: 'code', inputFingerprint: 'input',
+} as const;
+const run: WorkbenchValidationSummary = {
+  id: 'fixed', runId: 'recording', projectId: 'project', profileId: 'profile', directory: 'trusted',
+  executionId: 'fixed', executionBinding: binding, startedAt: '2026-12-29T00:00:00Z', status: 'completed',
+  daily: { status: 'completed', records: 37, images: 0, duplicates: 0, missing: null, failures: 0,
+    version: 'code', inputHash: 'input', file: 'daily.sqlite' },
+  validation: { overall: 'inconclusive', coverageVerdict: 'not-run', assertionVerdict: 'inconclusive',
+    executionVerdict: 'pass', versionVerdict: 'pass', requirements: [], warnings: [] },
+};
+const execution = { binding, validationId: 'fixed', runId: 'recording', status: 'completed', workflowAttemptId: 'attempt' };
+
+test('a fixed run can open its exact script output without treating the archive as a batch', async()=>{
+  const call = vi.fn(async (method:string)=>method==='execution'?execution:method==='validation'?{...run,result:{executionBinding:binding,output:{preview:[{id:'sample',content:'daily only'}]},parameters:{input:{year:2026},defaulted:[]}}}:{items:[]});
+  setTestWorkbenchClient({call,bounds:vi.fn()});
+  render(<ResultCenter projectId="project" executionId="fixed" run={run}/>);
+  fireEvent.click(await screen.findByText('查看脚本返回与实际输入'));
+  expect(await screen.findByText('daily only')).toBeTruthy();
+  expect(screen.getByLabelText('运行参数').textContent).toContain('2026');
+  expect(call).toHaveBeenCalledWith('validation',{id:run.id});
+  expect(call.mock.calls.some(([method])=>method==='assessExecution')).toBe(false);
+});
+
+test('fixed outcome joins only the matching recording, validation, project, binding and archive', async () => {
+  const call = vi.fn(async (method: string) => method === 'execution' ? execution : { items: [] });
+  setTestWorkbenchClient({ call, bounds: vi.fn() });
+  const center = (value: WorkbenchValidationSummary) => <ResultCenter projectId="project" executionId="fixed" run={value}/>;
+  const view = render(center(run));
+  const outcome = await screen.findByLabelText('本次结果摘要');
+  expect(outcome.textContent).toContain('recording');
+  expect(outcome.textContent).toContain('37 条');
+  expect(outcome.textContent).toContain('证据不足');
+  expect(outcome.textContent).toContain('暂无独立报告');
+  expect(screen.getByText(/日常归档中的记录不会自动成为来源核验批次/)).toBeTruthy();
+  for (const mismatch of [
+    { projectId: 'other' }, { id: 'other' }, { runId: 'other' }, { executionId: 'other' },
+    { executionBinding: { ...binding, materialContentHash: 'other' } },
+    { daily: { ...run.daily!, inputHash: 'other' } },
+  ]) {
+    view.rerender(center({ ...run, ...mismatch }));
+    expect(outcome.textContent).not.toContain('37 条');
+    expect(outcome.textContent).not.toContain('证据不足');
+    expect(screen.getByText(/运行记录未匹配/)).toBeTruthy();
+  }
+  expect(call.mock.calls.some(([method]) => method === 'assessExecution')).toBe(false);
+});
+
+test('source and human summaries follow only the selected report and its loaded requirement pages', async () => {
+  const call = vi.fn(async (method: string, request?: unknown) => {
+    const { reportId, collection, cursor } = request as { reportId?: string; collection?: string; cursor?: string };
+    if (method === 'execution') return execution;
+    if (method === 'executionReports') return { items: ['paged', 'missing', 'broken', 'checked'].map(id => ({ reportId: id, overall: 'fail' })) };
+    if (method === 'executionReport') {
+      if (reportId === 'broken') throw new Error('Unavailable report');
+      return { reportId, binding, attemptId: 'attempt', overall: 'fail', counts: { requirements: reportId === 'paged' ? 2 : 1 } };
+    }
+    if (method === 'executionReportItems' && collection === 'requirements') {
+      if (reportId === 'missing') return { items: [{ requirementId: 'old' }] };
+      if (cursor) return { items: [{ requirementId: 'second', sourceVerdict: 'fail', humanReviews: [{ decision: 'reject' }] }] };
+      return { items: [{ requirementId: 'first', sourceVerdict: 'pass', humanReviews: [] }],
+        ...(reportId === 'paged' ? { nextCursor: 'more', outputTruncated: true } : {}) };
+    }
+    return { items: [] };
+  });
+  setTestWorkbenchClient({ call, bounds: vi.fn() });
+  render(<ResultCenter projectId="project" executionId="fixed" run={run}/>);
+  const outcome = await screen.findByLabelText('本次结果摘要');
+  const open = (id: string) => fireEvent.click(screen.getByRole('button', { name: id + ' · fail' }));
+  expect(outcome.textContent).toContain('请选择已保存报告');
+  open('paged');
+  await waitFor(() => expect(outcome.textContent).toContain('需求未读全'));
+  expect(outcome.textContent).toContain('报告已读部分 0 条');
+  fireEvent.click(screen.getByRole('button', { name: '后续需求' }));
+  await waitFor(() => expect(outcome.textContent).toContain('已读需求中有来源不通过'));
+  expect(outcome.textContent).toContain('报告生成时 1 条');
+  open('missing');
+  await waitFor(() => expect(outcome.textContent).toContain('报告未记录来源结论'));
+  expect(outcome.textContent).toContain('报告未记录判定信息');
+  open('checked');
+  await waitFor(() => expect(outcome.textContent).toContain('所选报告全部来源通过'));
+  expect(outcome.textContent).toContain('报告生成时 0 条');
+  open('broken');
+  await waitFor(() => expect(outcome.textContent).toContain('所选报告读取失败'));
+  expect(outcome.textContent).not.toContain('所选报告全部来源通过');
 });
 
 test('late dataset, batch and record responses stay with their exact execution and attempt', async () => {

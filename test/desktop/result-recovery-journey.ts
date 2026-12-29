@@ -6,6 +6,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import puppeteer, { type ElementHandle } from 'puppeteer-core';
 import type { Studio } from '@/main/services/studio';
+import { openWorkbenchTools } from './ui-layout';
 
 /** Empty synthetic instance; production UI owns every task, report, and review
  * write. Only standalone workflow input files are authored directly. Faults are
@@ -50,12 +51,13 @@ export async function runResultRecoveryJourney(studio: Studio) {
   async function screenshot(name: string) { await page!.screenshot({ path: path.join(proof, name + '.renderer.png') }); }
   async function treeHashes(root: string) { const values: Record<string, string> = {}; async function walk(relative: string) { for (const entry of await readdir(path.join(root, relative), { withFileTypes: true })) { const item = path.join(relative, entry.name); if (entry.isDirectory()) await walk(item); else values[item.split(path.sep).join("/")] = hash(await readFile(path.join(root, item))); } } await walk(''); return values; }
   try {
-    window.setSize(1450, 935); await page.waitForSelector('.evidence-strip'); await idle();
+    window.setSize(1450, 935); await page.waitForSelector('.task-nav'); await idle();
     await click('新建项目'); await fill('项目名称', '结果上下文与失败恢复'); await fill('目录简介', '报告必须绑定实际选择，失败不能堵住返回'); await click('创建项目'); await idle();
     await click('添加环境'); await fill('环境名称', '无账号合成环境'); await fill('登录入口', origin); await click('创建登录环境'); await idle(); await click('打开环境'); await idle();
     const live = await browser.waitForTarget(t => t.url().startsWith(origin)).then(t => t.page()); assert(live); await live.waitForSelector('[data-amount]');
     const projectId = studio.projects[0].id, profileId = studio.profiles[0].id;
     await click('开始录制'); await until(() => studio.active?.capture, value => value === 'recording', 'real recording ready'); await idle();
+    await openWorkbenchTools(studio, click);
     await click('标为字段');
     await until(()=>studio.current().capture?.inspecting,Boolean,'first selection started');
     await page.keyboard.press('Escape');
@@ -156,7 +158,7 @@ export async function runResultRecoveryJourney(studio: Studio) {
       window.setSize(width, height); await delay(200); await (await control('input', '理由')).evaluate(e => e.scrollIntoView({ block: 'center' }));
       const layout: { width: number; height: number; pageOverflow: boolean; target?: string | null; scope?: string | null } = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, pageOverflow: document.documentElement.scrollWidth > innerWidth + 1, target: document.querySelector('[aria-label="人工判定目标"]')?.textContent, scope: document.querySelector('[aria-label="本报告数据集范围"]')?.textContent })); assert.equal(layout.pageOverflow, false); report.layouts.push(layout); await screenshot(`review-result-${width}`);
     }
-    await page.reload(); await page.waitForSelector('.evidence-strip'); await idle(); await click('实现与结果');
+    await page.reload(); await openWorkbenchTools(studio, click); await idle(); await click('实现与结果');
     await click('查看需求、数据与验收'); await hasText('执行结果中心'); await openReport(second.reportId);
     assert.equal(await (await control('input', '理由')).evaluate(e => (e as HTMLTextAreaElement).value), ''); assert.equal((await storedReports()).length, 3);
     assert.equal(hash(await readFile(fixedFile)), hash(fixedBytes)); assert.deepEqual(await originals(), originalHashes);

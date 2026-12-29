@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Studio } from '@/main/services/studio';
-import { captureUiFrame, runUiLayoutScenarios, setUiTheme } from './ui-layout';
+import { captureUiFrame, openWorkbenchTools, runUiLayoutScenarios, setUiTheme } from './ui-layout';
 
 /** Exercise persisted judgments and project-scoped comparisons using a completed synthetic validation. */
 export async function runReviewUiScenarios(studio: Studio): Promise<void> {
@@ -40,6 +40,7 @@ export async function runReviewUiScenarios(studio: Studio): Promise<void> {
   async function openReport() {
     await waitFor(() => evaluate<boolean>(`(() => {const select=document.querySelector('select[aria-label="项目"]');if(!select||select.disabled||!Array.from(select.options).some(option=>option.value===${JSON.stringify(project.id)}))return false;select.value=${JSON.stringify(project.id)};select.dispatchEvent(new Event('change',{bubbles:true}));return true;})()`), Boolean, 'select validation project');
     await waitFor(() => evaluate<string>(`document.querySelector('select[aria-label="项目"]')?.value || ''`), value => value === project.id, 'project selected');
+    await openWorkbenchTools(studio, click);
     await click('存档', `document.querySelector('.panel-tabs')`);
     const visibleRuns = studio.runs.filter(run => run.projectId === project.id);
     await waitFor(() => evaluate<number>(`document.querySelectorAll('.run-list .run-item').length`), count => count === visibleRuns.length, 'fresh project archive list');
@@ -64,6 +65,7 @@ export async function runReviewUiScenarios(studio: Studio): Promise<void> {
   await waitFor(() => evaluate<boolean>(`!document.querySelector('[role="dialog"]') && document.querySelector('select[aria-label="登录环境"]')?.selectedOptions[0]?.textContent === 'UI 合成环境'`), Boolean, 'profile created and selected through UI');
   const createdProject = studio.projects.find(item => item.name === 'UI 新建项目');
   assert(createdProject && studio.profiles.some(item => item.name === 'UI 合成环境' && item.projectId === createdProject.id), 'New profile retains the project binding');
+  await openWorkbenchTools(studio, click);
   assert(await evaluate<boolean>(`document.querySelectorAll('.checkpoint-card').length === 0 && Array.from(document.querySelectorAll('.evidence-strip button')).every(button=>button.disabled)`), 'New project cannot display or open the previous project\'s workspace evidence');
   await setUiTheme(studio, 'light');
   await captureUiFrame(studio, 'ui-empty-light.png');
@@ -156,7 +158,8 @@ export async function runUiScenarios(studio: Studio): Promise<void> {
   const run = studio.active;
   if (run) {
     assert.equal(run.controller, 'human', 'UI scenario requires a synthetic run with human control');
-    await waitFor(() => evaluate<string>(`document.querySelector('.evidence-strip').textContent`), text => text.includes(run.id.slice(0, 12)), 'renderer receives active run state');
+    await openWorkbenchTools(studio, click);
+    await waitFor(() => evaluate<boolean>(`document.querySelector('select[aria-label="项目"]')?.value === ${JSON.stringify(run.projectId)} && document.querySelector('select[aria-label="登录环境"]')?.value === ${JSON.stringify(run.profileId)} && document.querySelector('.evidence-strip')?.textContent.includes('本次录制')`), Boolean, 'active recording in the selected project and environment');
     const expected = await evaluate<{ x: number; y: number; width: number; height: number }>(`(() => { const r=document.querySelector('.native-browser').getBoundingClientRect(); return {x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)}; })()`);
     assert(expected.width > 350 && expected.height > 180, 'Native browser has usable layout bounds');
     await waitFor(() => studio.current().view.getBounds(), actual => (['x', 'y', 'width', 'height'] as const).every(field => Math.abs(actual[field] - expected[field]) <= 2), 'native bounds follow renderer ResizeObserver');
@@ -167,7 +170,7 @@ export async function runUiScenarios(studio: Studio): Promise<void> {
     await waitIdle();
     const pausedLease = run.leaseEpoch;
     await setUiTheme(studio, 'dark');
-    await click('连接与环境');
+    await click('连接信息');
     await waitFor(() => studio.current().view.getVisible(), value => !value, 'paused dialog hides the native view');
     await click('返回工作台');
     await waitFor(() => studio.current().view.getVisible(), Boolean, 'paused dialog close restores native view');
@@ -183,7 +186,7 @@ export async function runUiScenarios(studio: Studio): Promise<void> {
     assert.equal(studio.window.mask.getVisible(), true);
     await waitIdle();
     const agentLease = run.leaseEpoch;
-    await setUiTheme(studio, 'dark'); await click('连接与环境');
+    await setUiTheme(studio, 'dark'); await click('连接信息');
     await waitFor(() => studio.current().view.getVisible(), value => !value, 'agent dialog hides native view');
     const managed = studio.current();
     const clicksBeforeDialogAction = await managed.page.$eval('#action-count', element => Number(element.textContent));
@@ -191,7 +194,7 @@ export async function runUiScenarios(studio: Studio): Promise<void> {
     await assert.rejects(studio.action({type:'click',selector:'#increment',pageId:managed.pageId,generation:managed.navigationGeneration,leaseEpoch:agentLease}),/input_not_ready|overlay|not presented/);
     assert.equal(await managed.page.$eval('#action-count',element=>Number(element.textContent)),clicksBeforeDialogAction,'Covered action must not dispatch a click');
     assert.equal(managed.view.getVisible(), false, 'The action cannot uncover the browser below the dialog');
-    assert(await evaluate<boolean>(`document.querySelector('.overlay-heading h2')?.textContent==='连接与已验证环境'`), 'The dialog remains open during hidden-view execution');
+    assert(await evaluate<boolean>(`document.querySelector('.overlay-heading h2')?.textContent==='连接信息'`), 'The dialog remains open during hidden-view execution');
     assert.equal(run.controller, 'agent'); assert.equal(run.leaseEpoch, agentLease);
     await click('返回工作台');
     await waitFor(() => studio.current().view.getVisible(), Boolean, 'agent dialog close restores native view');
@@ -204,24 +207,26 @@ export async function runUiScenarios(studio: Studio): Promise<void> {
     await waitIdle();
   }
 
-  await click('连接与环境');
-  await waitFor(() => evaluate<string>(`document.querySelector('.overlay-heading h2')?.textContent || ''`), text => text === '连接与已验证环境', 'connection overlay');
+  await click('连接信息');
+  await waitFor(() => evaluate<string>(`document.querySelector('.overlay-heading h2')?.textContent || ''`), text => text === '连接信息', 'connection overlay');
   if (run) await waitFor(() => studio.current().view.getVisible(), value => !value, 'overlay hides native business view');
   assert.equal(studio.window.mask.getVisible(), false, 'Hidden native view cannot cover the trusted dialog');
   await click('返回工作台');
   await waitFor(() => evaluate<boolean>(`!document.querySelector('[role="dialog"]')`), Boolean, 'close dialog');
   if (run) await waitFor(() => studio.current().view.getVisible(), Boolean, 'native view restored');
 
-  await click('执行', `document.querySelector('.panel-tabs')`);
-  await waitFor(() => evaluate<string>(`document.querySelector('.panel-heading h2')?.textContent || ''`), text => text === '受控复跑', 'validation tab');
+  await openWorkbenchTools(studio, click);
+  await click('实现与结果', `document.querySelector('.panel-tabs')`);
+  await waitFor(() => evaluate<string>(`document.querySelector('.panel-heading h2')?.textContent || ''`), text => text === '运行脚本与查看历史', 'validation tab');
   assert(await evaluate<boolean>(`!!Array.from(document.querySelectorAll('button')).find(button => button.textContent === '登记脚本目录')`));
-  await click('保存点');
-  await captureUi('ui.png', `!document.querySelector('[role="dialog"]') && document.querySelector('.panel-heading h2')?.textContent === '保存关键结果' && document.querySelector('.panel-tabs button.selected')?.textContent === '保存点'`);
+  await click('保存点工作区');
+  await captureUi('ui.png', `!document.querySelector('[role="dialog"]') && document.querySelector('.material-workbench[data-view="checkpoints"]')?.getClientRects().length > 0 && document.querySelector('.panel-tabs button.selected')?.textContent === '保存点工作区'`);
 
   if (run) {
     await click('打开证据时间线');
     await waitFor(() => evaluate<string>(`document.querySelector('.overlay-heading h2')?.textContent || ''`), text => text === '证据与验收存档', 'real stored archive');
     await waitFor(() => studio.current().view.getVisible(), value => !value, 'archive hides native view');
+    await waitFor(() => evaluate<string>(`document.querySelector('.archive-meta code')?.textContent || ''`), value => value === run.id, 'full recording identity from opened archive');
     const count = await waitFor(() => evaluate<number>(`document.querySelectorAll('.checkpoint-archive-list button').length`), count => count > 0, 'saved checkpoint list mounted');
     if (count) {
       await evaluate<void>(`document.querySelector('.checkpoint-archive-list button').click()`);

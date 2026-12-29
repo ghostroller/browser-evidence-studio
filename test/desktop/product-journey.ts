@@ -5,6 +5,7 @@ import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Studio } from '@/main/services/studio';
+import { openWorkbenchTools } from './ui-layout';
 import { startProductSite } from '../fixtures/product-site';
 import { recordNativeWindow } from './native-window-evidence';
 import { implementExportedProductTask } from './product-implementer';
@@ -31,6 +32,16 @@ export async function runProductJourney(studio:Studio,reopen=false){
   async function target(expression:string,wc=ui){return wait<any>(()=>read<any>(`(()=>{const el=${expression};if(!el||el.disabled||!(${visible}))return null;el.scrollIntoView({block:'center',inline:'nearest'});const r=el.getBoundingClientRect();return{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};})()`,wc),Boolean,expression);}
   async function clickExpression(expression:string,wc=ui){const point=await target(expression,wc);assert(await read<boolean>(`(()=>{const el=${expression},hit=document.elementFromPoint(${point.x},${point.y});return !!el&&!!hit&&(el===hit||el.contains(hit));})()`,wc),'Visible target must receive the native click: '+expression);wc.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...point});wc.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...point});await delay(350);}
   async function click(name:string,scope='document'){if(name==='编辑保存点')await returnToSummary();mark('点击 '+name);await clickExpression(`[...${scope}.querySelectorAll('button')].find(el=>(el.textContent.trim()===${JSON.stringify(name)}||el.getAttribute('aria-label')===${JSON.stringify(name)})&&${visible})`);}
+  async function openMaterials(){
+    await openWorkbenchTools(studio,click);
+    await click('保存点工作区');
+    await wait(()=>read<boolean>("!!document.querySelector('.material-workbench[data-view=checkpoints]')?.getClientRects().length"),Boolean,'visible checkpoint workspace');
+  }
+  async function expectTask(name:string){
+    await wait(()=>read<string>("document.querySelector('.task-nav [aria-pressed=true]')?.textContent.trim()||''"),value=>value===name,'primary action '+name);
+    assert.equal(await read("document.querySelector('.task-nav [aria-expanded]')?.getAttribute('aria-expanded')"),'false');
+    assert(await read<boolean>("!document.querySelector('.material-workbench,.panel-tabs,select[aria-label=固定任务资料版本]')"),'Default task flow leaves advanced tools unopened');
+  }
   async function fill(label:string,value:string,scope='document'){mark('填写 '+label);const expression=`[...${scope}.querySelectorAll('label')].find(el=>el.firstChild?.textContent.trim()===${JSON.stringify(label)}&&${visible})?.querySelector('input,textarea')`;await clickExpression(expression);ui.sendInputEvent({type:'keyDown',keyCode:'A',modifiers:['control']});ui.sendInputEvent({type:'keyUp',keyCode:'A',modifiers:['control']});await delay(120);await ui.insertText(value);await delay(220);if(await read<string>(`(${expression}).value`)!==value){ui.sendInputEvent({type:'keyDown',keyCode:'A',modifiers:['control']});ui.sendInputEvent({type:'keyUp',keyCode:'A',modifiers:['control']});await delay(120);await ui.insertText(value);await delay(220);}assert.equal(await read<string>(`(${expression}).value`),value,'Visible input committed: '+label);}
   async function choose(label:string,text:string){mark('选择 '+label+' / '+text);const expression=`(document.querySelector('select[aria-label=${JSON.stringify(label)}]')||[...document.querySelectorAll('label')].find(el=>el.firstChild?.textContent.trim()===${JSON.stringify(label)})?.querySelector('select'))`;await clickExpression(expression);const index=await read<number>(`[...(${expression}).options].findIndex(el=>el.textContent.includes(${JSON.stringify(text)}))`);assert(index>=0);ui.sendInputEvent({type:'keyDown',keyCode:'HOME'});for(let i=0;i<index;i++)ui.sendInputEvent({type:'keyDown',keyCode:'DOWN'});ui.sendInputEvent({type:'keyDown',keyCode:'ENTER'});await delay(250);}
   async function disclose(name:string){if(name==='更多操作')await returnToSummary();const expression=`[...document.querySelectorAll('summary')].find(el=>el.textContent.trim()===${JSON.stringify(name)}&&${visible})`;await wait(()=>read<boolean>(`!!(${expression})`),Boolean,'disclosure '+name);if(!await read<boolean>(`(${expression}).parentElement.open`))await clickExpression(expression);}
@@ -70,14 +81,20 @@ export async function runProductJourney(studio:Studio,reopen=false){
         assert.equal(record.result?.parameters?.input.year,year);
         assert.equal(record.result?.inputSha256,createHash('sha256').update(JSON.stringify({year})).digest('hex'));
       }
-      await click('实现与结果');
+      await expectTask('运行已有任务');
       await wait(()=>read<boolean>("document.querySelector('[aria-label=日常运行]')?.innerText.includes('3 次')"),Boolean,'recovered history');
       await click('查看本次结果');
       await wait(()=>read<boolean>("document.querySelector('[aria-label=运行参数] pre')?.innerText.includes('2025')"),Boolean,'recovered input');
+      const summary=await read<{run:string; labels:string[]; source:string}>(`(()=>{const outcome=document.querySelector('[aria-label="本次结果摘要"]');return {run:outcome.querySelector('small span').textContent,labels:[...outcome.querySelectorAll('dt')].map(el=>el.textContent),source:outcome.innerText}})()`);
+      assert.equal(summary.run,rows[0].runId);
+      assert.deepEqual(summary.labels,['脚本执行','数据归档','随跑检查','来源核验','人工判定']);
+      assert(summary.source.includes('未绑定固定资料'));
+      report.dailySummary=summary;
       report.passed=true;
       return report;
     }
     if(reopen&&authoringFault){
+      await openMaterials();
       await wait(()=>read<boolean>("!!document.querySelector('.material-card-list button')"),Boolean,'restored interrupted editor');
       const text=await read<string>('document.body.innerText');
       if(text.includes('查询采集操作状态'))await click('查询采集操作状态');
@@ -92,6 +109,7 @@ export async function runProductJourney(studio:Studio,reopen=false){
     }else if(reopen){
       const saved=JSON.parse(await readFile(path.join(studio.root,'journey-state.json'),'utf8'));
       assert.notEqual(saved.processId,process.pid);knownDraftId=saved.draftId;
+      await openMaterials();
       await wait(()=>read<boolean>("!!document.querySelector('.material-card-list button')"),Boolean,'restored working draft');
       await selectCard('字段现场示例');await openField();await disclose('查看绑定来源');
       await click('查看来源');await wait(()=>read<boolean>("!!document.querySelector('.replay-timeline')"),Boolean,'reopened source');
@@ -105,13 +123,14 @@ export async function runProductJourney(studio:Studio,reopen=false){
     }else{
     await click('新建项目');await fill('项目名称','订单金额检查');await fill('目录简介','取得当前合成账户的两条订单实付金额，单位元，按页面显示保留。');await click('创建项目');
     await wait(async()=>studio.projects.length,n=>n===1,'UI-created project');
+    await expectTask('制作新任务');
     await click('添加环境');await fill('环境名称','合成账户环境');await fill('登录入口',site.url+'/orders');await fill('登录说明','点击登录合成账户一');await disclose('高级登录检查（可选）');await fill('登录完成标记（CSS）','#logged-in');await click('创建登录环境');
     await click('打开环境');await wait(async()=>studio.state().session,Boolean,'environment page');assert.equal(studio.runs.length,0);assert.equal(studio.active,undefined);await wait(()=>read<boolean>("!document.querySelector('.statusbar').textContent.includes('正在处理')"),Boolean,'environment navigation ready');
     if(process.env.BES_TEST_PHASE==='product-daily'){
       const script=path.join(studio.root,'daily-script');
       await mkdir(script);
       await writeFile(path.join(script,'collect.mjs'),await readFile('test/fixtures/daily-collect.txt'));
-      await click('实现与结果');await fill('脚本目录',script);await click('登记脚本目录');
+      await click('运行已有任务');await expectTask('运行已有任务');await fill('脚本目录',script);await click('登记脚本目录');
       for(const year of [2024,2026,2025]){
         if(year!==2024)await click('核对参数后重试');
         await fill('采集年度',String(year));
@@ -144,7 +163,7 @@ export async function runProductJourney(studio:Studio,reopen=false){
         }
         await click('结束并封存');
         await wait(async()=>studio.active,v=>!v,'sealed');
-        await click('实现与结果');
+        await click('运行已有任务');
       }
       report.passed=true;
       return report;
@@ -156,7 +175,7 @@ export async function runProductJourney(studio:Studio,reopen=false){
     }
     await clickExpression("[...document.querySelectorAll('button')].find(el=>el.textContent==='登录合成账户一')",studio.current().view.webContents);
     await wait(()=>read<boolean>("!!document.querySelector('#logged-in')",studio.current().view.webContents),Boolean,'logged in');
-    await click('检查登录状态');assert.equal(studio.profiles[0].loginStatus,'verified');await click('保留环境');await click('关闭浏览器会话');await click('打开环境');
+    await click('检查登录状态');assert.equal(studio.profiles[0].loginStatus,'verified');assert.equal(await read<number>("[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='保存登录状态'&&b.getClientRects().length).length"),1);await click('保存登录状态');await click('关闭浏览器会话');await click('打开环境');
     await wait(()=>read<boolean>("!!document.querySelector('#logged-in')",studio.current().view.webContents),Boolean,'persistent login');await click('检查登录状态');assert.equal(studio.runs.length,0);
     if(process.env.BES_TEST_PHASE==='product-login'){
       const script=path.join(studio.root,'bound-script');
@@ -164,7 +183,7 @@ export async function runProductJourney(studio:Studio,reopen=false){
       await mkdir(script);
       await writeFile(path.join(script,'collect.mjs'),await readFile('test/fixtures/daily-collect.txt','utf8')+
         '\nexport async function checkLogin(page){return page.evaluate(()=>{const id=document.querySelector("#logged-in")?.textContent;return id?{status:"verified",account:id}:{status:"expired"}})}');
-      await click('实现与结果');await fill('脚本目录',script);await click('登记脚本目录');
+      await click('运行已有任务');await fill('脚本目录',script);await click('登记脚本目录');
       await clickExpression("[...document.querySelectorAll('summary')].find(el=>el.textContent.startsWith('脚本登录绑定'))");
       const bind=async(account:string)=>{
         await fill('业务入口',site.url+'/orders');
@@ -186,7 +205,7 @@ export async function runProductJourney(studio:Studio,reopen=false){
           assert.equal(row.status,'completed');assert.equal(row.daily?.images,1);
           assert.equal((await studio.validation(row.id)).result?.parameters?.input.year,2025);
         }
-        await click('结束并封存');await wait(async()=>studio.active,v=>!v,'bound seal');await click('实现与结果');
+        await click('结束并封存');await wait(async()=>studio.active,v=>!v,'bound seal');await click('运行已有任务');
       };
       await bind('合成账户二已登录');await run('账号不符');
       await bind('合成账户一已登录');
@@ -201,7 +220,7 @@ export async function runProductJourney(studio:Studio,reopen=false){
       await wait(async()=>studio.state().session,v=>!v,'environment released');
       await click('添加环境');await fill('环境名称','另一合成环境');await fill('登录入口',site.url+'/orders');await click('创建登录环境');
       await wait(async()=>studio.profiles.length,n=>n===2,'second environment created');
-      await choose('登录环境','另一合成环境');await click('实现与结果');
+      await choose('登录环境','另一合成环境');await click('运行已有任务');
       await wait(()=>read<boolean>("[...document.querySelectorAll('button')].some(el=>el.textContent==='运行脚本'&&el.disabled&&el.title.includes('绑定的登录环境'))"),Boolean,'wrong environment disabled');
       assert.equal(studio.state().validations.length,3);
       await choose('登录环境','合成账户环境');
@@ -221,6 +240,7 @@ export async function runProductJourney(studio:Studio,reopen=false){
     await popupCycle('未录制环境');assert.equal(studio.runs.length,0);
     report.journeys.U01={passed:true,storageRef:studio.profiles[0].storageRef,recordingsBeforeDemonstration:0};
     await click('开始录制');await wait(async()=>studio.active?.capture,value=>value==='recording','recording ready');
+    await openMaterials();
     await click('新增保存点');await wait(async()=>(await draft()).content.checkpoints.length,n=>n===1,'unified savepoint');await click('编辑保存点');
     await fill('标题','订单列表');await fill('说明','这两条订单的实付金额需要保留元单位。');await click('存档');await click('保存点工作区');
     assert.equal(await read(`document.querySelector('[aria-label=编辑保存点] textarea')?.value`),'这两条订单的实付金额需要保留元单位。');await click('保存修改');
@@ -303,9 +323,12 @@ export async function runProductJourney(studio:Studio,reopen=false){
     assert.deepEqual(await originalHashes(),beforeOriginals);
     const second=await wait(draft,value=>!!value.baseRevisionId&&value.baseRevisionId!==revision.revisionId,'second published revision');const implementationRevision=await studio.materials.service.revision(studio.projects[0].id,second.baseRevisionId!);
     report.journeys.U05={...report.journeys.U05,copyId:copy.id,derivedFrom:copy.derivedFrom,secondRevisionId:implementationRevision.revisionId,firstUnchanged:true,originalFilesUnchanged:Object.keys(beforeOriginals).length};
-    for(const fixed of [revision,implementationRevision]){
-      await clickExpression(`[...document.querySelectorAll('.material-revision')].find(el=>el.textContent.includes(${JSON.stringify(fixed.revisionId)}))?.querySelector('button')`);
-      await wait(()=>read<string>("document.querySelector('[aria-label=固定版本只读]')?.innerText||''"),value=>value.includes(fixed.contentHash),'fixed version view');
+    for(const [index,fixed] of [revision,implementationRevision].entries()){
+      if(index)await click('返回版本列表');
+      const number='V'+(index+1)+' ';
+      await clickExpression(`[...document.querySelectorAll('[aria-label=资料版本目录] .archive-list-entry')].find(el=>el.querySelector('strong')?.innerText.startsWith(${JSON.stringify(number)}))?.querySelector('button')`);
+      await disclose('版本标识与目录管理');
+      await wait(()=>read<string>("document.querySelector('[aria-label=固定版本只读] .archive-identity')?.innerText||''"),value=>value.includes(fixed.revisionId)&&value.includes(fixed.contentHash),'fixed version identity and hash');
       const text=await read<string>("document.querySelector('[aria-label=固定版本只读]').innerText");assert.equal(text.includes('订单列表副本'),fixed.revisionId===implementationRevision.revisionId);
       assert.equal(await read<boolean>("!!document.querySelector('[aria-label=编辑保存点],[aria-label=编辑字段],[aria-label=编辑注释]')"),false,'Fixed archive must not expose another working editor');
     }
@@ -314,7 +337,7 @@ export async function runProductJourney(studio:Studio,reopen=false){
     await click('任务授权');await clickExpression("[...document.querySelectorAll('.task-capabilities label')].find(el=>el.textContent.trim()==='导出交接包')?.querySelector('input')");
     await fill('有效分钟数','10');await fill('最多操作数','100');await click('授予这次任务');await choose('交接资料版本',implementationRevision.revisionId.slice(0,16));await click('准备交给 Agent');
     const handoffNotice=await wait(()=>read<string>("document.querySelector('.task-authorizations .notice')?.textContent||''"),value=>value.includes('固定交接已保存'),'implementation handoff export');
-    const taskFile=handoffNotice.split('固定交接已保存：')[1].split('。将 task.md')[0];
+    const taskFile=handoffNotice.split('固定交接已保存到 ')[1].split('。将 task.md')[0];
     const consumed=await implementExportedProductTask(path.dirname(taskFile),implementation,site.url+'/orders');assert.equal(consumed.revisionId,implementationRevision.revisionId);
     await click('撤销此授权');await click('返回工作台');
     await click('实现与结果');await fill('脚本目录',implementation);await click('登记脚本目录');await click('读取实现器映射');await click('确认映射并保存工作副本');await archiveVersion();
@@ -374,9 +397,9 @@ export async function runProductJourney(studio:Studio,reopen=false){
       await wait(async()=>studio.state().validations.find(item=>item.id===execution.id)?.status,value=>value==='completed','execution completion');
       await click('用于验收');await click('查看数据');await clickExpression("document.querySelector('.result-data button')");
       await click('核验所选数据');
-      await wait(()=>read<string>("document.querySelector('.result-center')?.innerText||''"),value=>value.includes('独立')||value.includes('source:'),'saved visible report');
+      const displayedId=await wait(()=>read<string>("document.querySelector('.result-center [aria-label=人工判定目标] code')?.innerText||''"),Boolean,'saved visible report');
       const reports=await studio.executions.reports(studio.projects[0].id,execution.id,{limit:10,maxBytes:24576});
-      const saved=reports.items[0] as any;assert(saved);
+      const saved=reports.items[0] as any;assert(saved);assert.equal(displayedId,saved.reportId);
       const expected=variant==='good'?'pass':variant==='unverified'?'inconclusive':'fail';assert.equal(saved.overall,expected);
       results.push({variant,executionId:execution.id,materialRevisionId:boundId,reportId:saved.reportId,overall:saved.overall});
       if(variant==='missing'||variant==='duplicate'){

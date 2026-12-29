@@ -33,6 +33,22 @@ async function until<T>(read: () => T | Promise<T>, accept: (value: T) => boolea
   throw new Error(`UI layout timed out: ${label}; last=${JSON.stringify(last)}`);
 }
 
+/** Reuse each journey's input driver and wait for the visible tools to finish opening. */
+export async function openWorkbenchTools(studio: Studio, click: (label: string) => Promise<unknown>): Promise<void> {
+  const ui = studio.window.window.webContents;
+  const expanded = await until<string | undefined>(
+    () => ui.executeJavaScript(`document.querySelector('.task-nav button[aria-expanded]:not(:disabled)')?.getAttribute('aria-expanded')`),
+    value => value === 'true' || value === 'false',
+    'project tools available',
+  );
+  if (expanded === 'false') await click('更多工具');
+  await until(
+    () => ui.executeJavaScript(`!!document.querySelector('.task-nav [aria-expanded=true]') && !!document.querySelector('.panel-tabs [role=tab]:not(:disabled)')?.getClientRects().length`),
+    Boolean,
+    'visible project tools',
+  );
+}
+
 export async function setUiTheme(studio: Studio, theme: 'light' | 'dark'): Promise<void> {
   const ui = studio.window.window.webContents;
   const dark = theme === 'dark';
