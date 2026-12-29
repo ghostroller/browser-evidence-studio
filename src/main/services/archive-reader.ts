@@ -5,6 +5,8 @@ import { DatabaseSync, type SQLOutputValue } from 'node:sqlite';
 import {
   archivePageSize,
   type ArchivePage,
+  type ArchiveChecks,
+  type ArchiveIssue,
   type ArchiveQuery,
   type ArchiveResponse,
   type ArchiveRow,
@@ -30,13 +32,15 @@ function readRecord(row: Raw) {
       Number.isSafeInteger(ordinal) &&
       ordinal >= 0 &&
       nullableText(id) &&
+      (id === null || (!!id.trim() && id.length <= 512)) &&
       nullableText(image) &&
-      (!image || /^[0-9a-f]{64}$/.test(image)) &&
+      (image === null || /^[0-9a-f]{64}$/.test(image)) &&
       nullableText(error) &&
       nullableText(content),
     '归档记录已损坏',
   );
   const data: unknown = content === null ? undefined : JSON.parse(content);
+  ensure((id !== null && content !== null) || !!error, '编号或数据缺失且没有对应的异常记录');
   const fields = object(data) ? data : undefined;
   const label = fields?.dataset ?? fields?.datasetId;
   const dataset = typeof label === 'string' && label.trim() && label.length <= 128 ? label : '';
@@ -95,7 +99,11 @@ export function* records(db: DatabaseSync) {
   const seen = new Set<string>();
   let next = 0;
   for (const raw of db
-    .prepare('SELECT ordinal,id,image,error,content FROM records ORDER BY ordinal')
+    .prepare(
+      `SELECT r.ordinal,r.id,r.image,r.error,r.content,i.duplicates,i.failures FROM records r
+      LEFT JOIN (SELECT ordinal,sum(kind='重复') AS duplicates,sum(kind='记录异常') AS failures
+        FROM issues WHERE ordinal IS NOT NULL GROUP BY ordinal) i ON i.ordinal=r.ordinal ORDER BY r.ordinal`,
+    )
     .iterate()) {
     const row = readRecord(raw);
     ensure(row.ordinal === next++, '归档记录序号不连续');
@@ -103,8 +111,94 @@ export function* records(db: DatabaseSync) {
       row.duplicate = seen.has(row.id);
       seen.add(row.id);
     }
+    ensure(
+      (raw.duplicates ?? 0) === Number(row.duplicate) &&
+        (raw.failures ?? 0) === Number(!!row.error),
+      '记录异常或重复编号与清单不一致',
+    );
     yield row;
   }
+}
+
+export function* issues(db: DatabaseSync): Generator<ArchiveIssue> {
+  for (const row of db
+    .prepare(
+      `SELECT i.kind,i.id,i.ordinal,i.reason,r.ordinal AS row_number,r.id AS record_id,r.error
+    FROM issues i LEFT JOIN records r ON r.ordinal=i.ordinal ORDER BY i.rowid`,
+    )
+    .iterate()) {
+    const { kind, id, ordinal, reason } = row;
+    ensure(
+      nullableText(id) &&
+        (id === null || id.length <= 512) &&
+        typeof reason === 'string' &&
+        ((kind === '采集异常' && ordinal === null && id === null) ||
+          (kind === '漏项' && ordinal === null && !!id) ||
+          ((kind === '重复' || kind === '记录异常') &&
+            typeof ordinal === 'number' &&
+            ordinal === row.row_number &&
+            id === row.record_id &&
+            (kind === '重复' ? !!id : row.error === reason))),
+      '归档异常条目损坏或归属不一致',
+    );
+    yield { kind, id, ordinal, reason };
+  }
+}
+
+export function inspectIssues(db: DatabaseSync, job: ArchiveJob, page = 0): ArchiveChecks {
+  const checks: ArchiveChecks = {
+    records: 0,
+    duplicates: 0,
+    missing: null,
+    failures: 0,
+    images: 0,
+    missingImages: 0,
+    noData: 0,
+    nullData: 0,
+    emptyText: 0,
+    issues: [],
+  };
+  let missing = 0,
+    duplicates = 0,
+    index = 0;
+  for (const issue of issues(db)) {
+    if (issue.kind === '重复') duplicates++;
+    else if (issue.kind === '漏项') missing++;
+    else checks.failures++;
+    if (index++ >= page * archivePageSize && checks.issues.length < archivePageSize)
+      checks.issues.push({ ...issue, reason: short(issue.reason, 1024) });
+  }
+  ensure(
+    duplicates === job.summary.duplicates &&
+      checks.failures === job.summary.failures &&
+      missing === (job.summary.missing ?? 0),
+    '异常清单与运行时摘要不一致',
+  );
+  if (job.summary.missing !== null) checks.missing = missing;
+  const absent = db
+    .prepare(
+      'SELECT count(*) AS n FROM records r LEFT JOIN images i ON r.image=i.sha256 WHERE r.image IS NOT NULL AND i.sha256 IS NULL',
+    )
+    .get();
+  checks.missingImages = Number(absent?.n);
+  return checks;
+}
+
+function matches(row: RecordRow, term: string) {
+  const pending = [row.id ?? undefined, row.error ?? undefined, row.data];
+  while (pending.length) {
+    const item = pending.pop();
+    if (item === undefined) continue;
+    if (Array.isArray(item)) {
+      for (const value of item) pending.push(value);
+    } else if (object(item)) {
+      for (const [name, value] of Object.entries(item)) {
+        if (name.toLowerCase().includes(term)) return true;
+        pending.push(value);
+      }
+    } else if (String(item).toLowerCase().includes(term)) return true;
+  }
+  return false;
 }
 
 function readPage(db: DatabaseSync, job: ArchiveJob, query: ArchiveQuery): ArchivePage {
@@ -118,14 +212,15 @@ function readPage(db: DatabaseSync, job: ArchiveJob, query: ArchiveQuery): Archi
   const anchor = selected && readRecord(selected);
   const groups = new Map<string, number>();
   const search = query.search.trim().toLowerCase();
-  const result: ArchivePage = { kind: 'rows', datasets: [], rows: [], total: 0 };
-  let count = 0,
-    images = 0,
-    duplicates = 0;
+  const checks = inspectIssues(db, job, query.issuePage);
+  const result: ArchivePage = { kind: 'rows', checks, datasets: [], rows: [], total: 0 };
   for (const row of records(db)) {
-    count++;
-    if (row.image) images++;
-    if (row.duplicate) duplicates++;
+    checks.records++;
+    if (row.image) checks.images++;
+    if (row.duplicate) checks.duplicates++;
+    if (row.content === null) checks.noData++;
+    else if (row.data === null) checks.nullData++;
+    else if (row.data === '') checks.emptyText++;
     if (row.ordinal === anchor?.ordinal) {
       result.selected = {
         ...present(row),
@@ -144,18 +239,14 @@ function readPage(db: DatabaseSync, job: ArchiveJob, query: ArchiveQuery): Archi
       (query.filter === '重复编号' && !row.duplicate)
     )
       continue;
-    if (
-      search &&
-      ![row.id, row.content, row.error].some((value) => value?.toLowerCase().includes(search))
-    )
-      continue;
+    if (search && !matches(row, search)) continue;
     if (result.total++ >= query.page * archivePageSize && result.rows.length < archivePageSize)
       result.rows.push(present(row));
   }
   ensure(
-    count === job.summary.records &&
-      images === job.summary.images &&
-      duplicates === job.summary.duplicates,
+    checks.records === job.summary.records &&
+      checks.images === job.summary.images &&
+      checks.duplicates === job.summary.duplicates,
     '归档记录与运行时摘要不一致',
   );
   result.datasets = Array.from(groups, ([name, count]) => ({ name, count }));

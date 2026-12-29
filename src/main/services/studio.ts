@@ -1,5 +1,5 @@
 import { WebContentsView, session, app, Menu, clipboard, shell, type Session } from 'electron';
-import { archiveJob, runArchiveJob } from './archive-access';
+import { archiveJob, ArchiveQueue } from './archive-access';
 import type { ArchiveRequest } from '@/contracts/archive';
 import { mkdir, readFile, readdir, stat, open } from 'node:fs/promises';
 import path from 'node:path';
@@ -49,8 +49,9 @@ export class Studio extends StudioCore<ElectronPageIdentity,WebContentsView,Sess
   readonly runtimeProvider='electron' as const;
   readonly replayHost:ReplayHost;
   declare readonly window:StudioWindow;
+  private readonly archiveQueue=new ArchiveQueue();
   dailyArchive(request:ArchiveRequest){
-    return runArchiveJob(archiveJob(this.root,this.validations,request));
+    return this.archiveQueue.submit(archiveJob(this.root,this.validations,request));
   }
   constructor(root:string,window:StudioWindow,endpoint:string,lifecycleObserver?:ValidationLifecycleObserver){super(root,window,endpoint,app.getAppPath(),lifecycleObserver);this.replayHost=new ReplayHost(window,this.materials,root);window.onBrowserShortcut=action=>this.handleBrowserShortcut(action);}
   protected async providerSession(profile:Profile){assertProfileProvider(profile,'electron');return session.fromPartition(profile.storageRef??`persist:bes-${profile.projectId}-${profile.id}`);}

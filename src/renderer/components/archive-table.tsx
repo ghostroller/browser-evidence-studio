@@ -6,6 +6,7 @@ import {
   type ArchiveQuery,
   type ArchiveRef,
   type ArchivePage,
+  type ArchiveChecks,
   type ArchiveRow,
 } from '@/contracts/archive';
 import type { WorkbenchValidationSummary } from '@/contracts/workbench-state';
@@ -98,6 +99,72 @@ function Screenshot({ scope, row }: { scope: ArchiveRef; row: ArchiveRow }) {
   );
 }
 
+function Checks({
+  checks,
+  page: active,
+  turn,
+  inspect,
+}: {
+  checks: ArchiveChecks;
+  page?: number;
+  turn: (page: number) => void;
+  inspect: (ordinal: number) => void;
+}) {
+  const page = active ?? 0;
+  const total = checks.duplicates + checks.failures + (checks.missing ?? 0);
+  return (
+    <section className="archive-checks" aria-label="本次归档轻量检查">
+      <strong>轻量检查 · 整次运行 {checks.records} 条</strong>
+      <p>
+        重复 {checks.duplicates} · 漏项 {checks.missing ?? '未核对'} · 异常 {checks.failures} ·
+        截图关联 {checks.images}
+      </p>
+      <p>
+        整条数据缺失 {checks.noData} · 空值 (null) {checks.nullData} · 空字符串 {checks.emptyText}
+      </p>
+      {checks.missingImages > 0 && (
+        <p role="alert">有 {checks.missingImages} 条记录的截图附件缺失。</p>
+      )}
+      <p className="hint">
+        只核对本次归档的条数、编号与异常清单。
+        {checks.missing === null && '未提供预期编号，无法判断漏项。'}正式来源核验与人工判定另列。
+      </p>
+      {total > 0 && (
+        <details open={active !== undefined || undefined}>
+          <summary>异常清单 · {total} 项</summary>
+          <ul>
+            {checks.issues.map((issue, i) => (
+              <li key={i}>
+                <strong>{issue.kind}</strong> {issue.id ?? ''} {issue.reason}
+                {issue.ordinal !== null && (
+                  <Button size="xs" onClick={() => inspect(issue.ordinal!)}>
+                    查看第 {issue.ordinal + 1} 条
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {total > archivePageSize && (
+            <div className="archive-tools">
+              第 {page + 1} / {Math.ceil(total / archivePageSize)} 页
+              <Button size="xs" disabled={page === 0} onClick={() => turn(page - 1)}>
+                上一页异常
+              </Button>
+              <Button
+                size="xs"
+                disabled={(page + 1) * archivePageSize >= total}
+                onClick={() => turn(page + 1)}
+              >
+                下一页异常
+              </Button>
+            </div>
+          )}
+        </details>
+      )}
+    </section>
+  );
+}
+
 function TableView({ identity }: { identity: ArchiveRef }) {
   const client = useWorkbenchClient();
   const [scope] = useState(identity);
@@ -153,6 +220,14 @@ function TableView({ identity }: { identity: ArchiveRef }) {
           </Button>
         )}
       </div>
+      {page && !selected && (
+        <Checks
+          checks={page.checks}
+          page={query.issuePage}
+          turn={(issuePage) => change({ page: query.page, issuePage })}
+          inspect={inspect}
+        />
+      )}
       {selected && (
         <div className="archive-selection">
           <strong>

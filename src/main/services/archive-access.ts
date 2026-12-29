@@ -51,6 +51,7 @@ export function archiveJob(
     action &&
       ((action.kind === 'rows' &&
         index(action.page) &&
+        (action.issuePage === undefined || index(action.issuePage)) &&
         action.page <= summary.records &&
         typeof action.search === 'string' &&
         action.search.length <= 256 &&
@@ -68,7 +69,7 @@ export function archiveJob(
 }
 
 /** A new read-only connection per request. Scanning JSON never runs on the UI or main thread. */
-export function runArchiveJob(job: ArchiveJob): Promise<ArchiveResponse> {
+function runArchiveJob(job: ArchiveJob): Promise<ArchiveResponse> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(path.join(import.meta.dirname, 'archive-worker.js'), {
       workerData: job,
@@ -83,4 +84,35 @@ export function runArchiveJob(job: ArchiveJob): Promise<ArchiveResponse> {
       else reject(Error('归档处理未完成，请重试。'));
     });
   });
+}
+
+/** One desktop owns its queue. Keep at most two scans and the latest waiting request of each kind. */
+export class ArchiveQueue {
+  private active = 0;
+  private pending = new Map<string, { start: () => void; cancel: () => void }>();
+  constructor(private readonly run = runArchiveJob) {}
+  submit(job: ArchiveJob): Promise<ArchiveResponse> {
+    return new Promise((resolve, reject) => {
+      const kind = job.action.kind;
+      const start = () => {
+        this.active++;
+        void this.run(job)
+          .then(resolve, reject)
+          .finally(() => {
+            this.active--;
+            for (const [key, next] of this.pending) {
+              this.pending.delete(key);
+              next.start();
+              break;
+            }
+          });
+      };
+      if (this.active < 2) return start();
+      this.pending.get(kind)?.cancel();
+      this.pending.set(kind, {
+        start,
+        cancel: () => reject(Error('已有更新的归档请求，请重试。')),
+      });
+    });
+  }
 }

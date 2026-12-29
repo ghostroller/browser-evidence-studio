@@ -33,6 +33,18 @@ const run = {
 function page(title: string): ArchivePage {
   return {
     kind: 'rows',
+    checks: {
+      records: 21,
+      missing: null,
+      duplicates: 0,
+      failures: 0,
+      images: 1,
+      noData: 0,
+      nullData: 0,
+      emptyText: 0,
+      missingImages: 0,
+      issues: [],
+    },
     total: 21,
     datasets: [{ name: '订单', count: 2 }],
     rows: [
@@ -66,6 +78,9 @@ test('business table searches, filters, pages, inspects related data and opens o
   render(<ArchiveTable run={run} />);
   fireEvent.click(await screen.findByText('下一页'));
   await screen.findByText('1//全部记录/');
+  const checks = screen.getByLabelText('本次归档轻量检查');
+  expect(checks.textContent).toContain('漏项 未核对');
+  expect(checks.textContent).toContain('正式来源核验与人工判定另列');
   fireEvent.change(screen.getByLabelText('数据集'), { target: { value: 'group:订单' } });
   await screen.findByText('0/订单/全部记录/');
   fireEvent.change(screen.getByLabelText('记录筛选'), { target: { value: '有截图' } });
@@ -80,6 +95,32 @@ test('business table searches, filters, pages, inspects related data and opens o
   fireEvent.click(screen.getByText('返回表格'));
   await screen.findByText('0/订单/有截图/茶');
   expect(screen.queryByRole('img')).toBeNull();
+});
+test('issue list shows missing IDs and links row exceptions to their original ordinal', async () => {
+  const data = page('列表');
+  data.checks = {
+    ...data.checks,
+    missing: 1,
+    failures: 1,
+    issues: [
+      { kind: '漏项', id: 'missing-id', ordinal: null, reason: '' },
+      { kind: '记录异常', id: '001', ordinal: 0, reason: '页面异常' },
+    ],
+  };
+  const call = vi
+    .fn()
+    .mockResolvedValueOnce(data)
+    .mockResolvedValue({
+      ...page('关联'),
+      selected: { ...data.rows[0], content: null, truncated: false },
+    });
+  setTestWorkbenchClient({ call, bounds: vi.fn() });
+  render(<ArchiveTable run={run} />);
+  fireEvent.click(await screen.findByText('异常清单 · 2 项'));
+  expect(screen.getByText(/missing-id/)).toBeTruthy();
+  fireEvent.click(screen.getByText('查看第 1 条'));
+  await screen.findByText('缺少数据');
+  expect(call.mock.calls[1][1].action.relatedTo).toBe(0);
 });
 test('late requests cannot replace a newer query or a different validation', async () => {
   function deferred() {

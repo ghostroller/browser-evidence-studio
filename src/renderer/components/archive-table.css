@@ -13,6 +13,24 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+.archive-checks {
+  border-left: 3px solid var(--border);
+  padding: 2px 10px;
+  line-height: 1.65;
+}
+.archive-checks summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--warning);
+}
+.archive-checks li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border);
+}
 .archive-tools h3,
 .archive-tools span[role='status'] {
   margin-right: auto;

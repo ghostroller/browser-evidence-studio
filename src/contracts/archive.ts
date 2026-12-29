@@ -17,6 +17,7 @@ export interface ArchiveQuery {
   dataset: string | null;
   filter: (typeof archiveFilters)[number];
   relatedTo?: number;
+  issuePage?: number;
 }
 export type ArchiveAction = ArchiveQuery | { kind: 'image'; ordinal: number; digest: string };
 export interface ArchiveRequest {
@@ -34,8 +35,27 @@ export interface ArchiveRow {
   fields: { name: string; value: string }[];
   more: boolean;
 }
+export interface ArchiveIssue {
+  kind: '漏项' | '重复' | '记录异常' | '采集异常';
+  id: string | null;
+  ordinal: number | null;
+  reason: string;
+}
+export interface ArchiveChecks {
+  records: number;
+  duplicates: number;
+  missing: number | null;
+  failures: number;
+  noData: number;
+  nullData: number;
+  emptyText: number;
+  images: number;
+  missingImages: number;
+  issues: ArchiveIssue[];
+}
 export interface ArchivePage {
   kind: 'rows';
+  checks: ArchiveChecks;
   datasets: { name: string; count: number }[];
   rows: ArchiveRow[];
   total: number;
