@@ -214,7 +214,9 @@ export async function recoverValidationCatalog(root: string, runs: Record<string
               }
             }
           }
-          const sourceIds = sources.filter(source => source.sequence < report.artifact.sequence && (!start || source.sequence > start.sequence)).map(source => source.id);
+          // A standalone script never sees a reporter. Keep the stored verdict
+          // and all receipt integrity checks, without building a provenance set.
+          const sourceIds = result.fingerprintBefore.standalone ? [] : sources.filter(source => source.sequence < report.artifact.sequence && (!start || source.sequence > start.sequence)).map(source => source.id);
           const recomputed = validateExecution({ ...result, execution: result.status, knownSourceRefs: sourceIds });
           check(result.validation.overall !== 'pass' || recomputed.overall === 'pass', 'Saved pass cannot be reproduced from its execution and evidence references');
           Object.assign(record, { status: result.status, result, artifactId: report.artifact.id, recovery: {

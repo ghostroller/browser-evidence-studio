@@ -37,6 +37,22 @@ function fixture(empty=false) {
   const ready=async()=>{await screen.findByRole('button',{name:'保存修改'});await waitFor(()=>expect(screen.queryByText('读取工作副本')).toBeNull());};
   return {call,props,view,ready,cards:()=>cards,setDelay:(value?:()=>Promise<void>)=>{delay=value;},update:()=>{revision++;cards=cards.map(card=>({...card,title:'Server title'}));}};
 }
+test('switching to archives during an external read keeps the same draft refresh alive',async()=>{
+  const f=fixture();await f.ready();
+  expect(f.call.mock.calls.some(([method])=>method==='materialRevisions')).toBe(false);
+  await screen.findByText(/Current · 已保存/);
+  let release!:()=>void,entered!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;}),waiting=new Promise<void>(resolve=>{entered=resolve;});
+  f.setDelay(async()=>{entered();await gate;});f.update();
+  f.view.rerender(<MaterialWorkbench {...f.props} refreshToken={1}/>);
+  await act(async()=>{await waiting;});
+  f.view.rerender(<MaterialWorkbench {...f.props} view="archives" refreshToken={1}/>);
+  await waitFor(()=>expect(f.call.mock.calls.filter(([method])=>method==='materialRevisions')).toHaveLength(1));
+  await act(async()=>release());
+  f.view.rerender(<MaterialWorkbench {...f.props} refreshToken={1}/>);
+  await screen.findByRole('button',{name:/Server title/});
+});
+
 test('a complete external projection cannot adopt a new revision over input typed while collections load',async()=>{
   const f=fixture();await f.ready();fireEvent.click(screen.getByRole('button',{name:/Original title/}));
   fireEvent.click(await screen.findByRole('button',{name:'编辑保存点'}));const title=await screen.findByLabelText('标题');

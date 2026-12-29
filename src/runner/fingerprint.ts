@@ -54,8 +54,10 @@ export async function loadWorkflow(registeredRoot: string, manifestPath = 'workf
   const standalone = manifestPath === 'workflow.json' && await standaloneEntry(registeredRoot);
   if (standalone) {
     const entryPath = await resolveRegisteredFile(registeredRoot, standalone);
-    const manifest = parseWorkflowManifest({ schemaVersion: 1, workflowId: 'standalone-collect', driver: 'puppeteer',
-      entry: standalone, exportName: standalone === 'run.mjs' ? 'run' : 'collect', requirements: [{ id: 'development', checkpointKey: 'development', description: '开发试跑，来源未核验' }] });
+    // Preserve the v1 manifest returned to HTTP clients and persisted with reports.
+    // Its placeholder describes the entry only. It is never a coverage target.
+    const manifest: WorkflowManifest = { schemaVersion: 1, workflowId: 'standalone-collect', driver: 'puppeteer',
+      entry: standalone, exportName: standalone === 'run.mjs' ? 'run' : 'collect', requirements: [{ id: 'development', checkpointKey: 'development', description: '开发试跑，来源未核验' }] };
     return { manifest, standalone, entryPath, manifestPath: entryPath };
   }
   const file = await resolveRegisteredFile(registeredRoot, manifestPath);

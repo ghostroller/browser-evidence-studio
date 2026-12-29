@@ -52,6 +52,7 @@ export const formattedFiles = [
   'test/release/script-inputs.test.mjs',
   'src/runner/result-archive.ts',
   'src/renderer/components/daily-history.tsx',
+  'src/renderer/components/deferred-tools.tsx',
   'src/renderer/components/task-start.tsx',
   'src/renderer/components/collection-task.tsx',
   'test/renderer/collection-task.test.tsx',

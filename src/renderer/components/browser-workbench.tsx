@@ -12,9 +12,8 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { NativeSelect } from './ui/native-select';
-import { MaterialWorkbench } from './material-workbench';
+import { MaterialWorkbench, ResultCenter } from './deferred-tools';
 import type { BrowserMaterialResult } from '@/contracts/browser-materials';
-import { ResultCenter } from './result-center';
 import type { BrowserResultResult, BrowserExecutionListItem } from '@/contracts/browser-results';
 import type { ReplayPosition } from '@/contracts/recording';
 

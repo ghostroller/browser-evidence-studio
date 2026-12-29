@@ -65,10 +65,13 @@ function applyRule(rule: DataRule, dataset: Dataset, datasets: Dataset[]): RuleR
   return result(values.every(value => value.exists && value.value !== null && targets.has(JSON.stringify(value.value))), `Checked ${values.length} links against ${rule.dataset}.${rule.targetField}`);
 }
 
-export function validateExecution(input: ValidationInput): ValidationResult {
+function checkRequirements(input: ValidationInput): ValidationResult['requirements'] {
+  // The host detects the entry from disk. A workflow.json declaring the same
+  // workflowId as the compatibility manifest must still satisfy its own rules.
+  if (input.fingerprintBefore.standalone) return [];
   const sources = new Set([...input.knownSourceRefs, ...input.checkpoints.map(checkpoint => checkpoint.id)]);
   const evidenceAvailable = (refs: string[]) => refs.length > 0 && refs.every(ref => sources.has(ref));
-  const requirements = input.manifest.requirements.map(requirement => {
+  return input.manifest.requirements.map(requirement => {
     const checkpoint = input.checkpoints.find(item => item.key === requirement.checkpointKey);
     const dataset = input.datasets.find(item => item.name === requirement.dataset);
     const assertions = input.assertions.filter(item => item.requirementId === requirement.id);
@@ -87,6 +90,10 @@ export function validateExecution(input: ValidationInput): ValidationResult {
       assertionVerdict: combine(checks.map(check => check.verdict)), checks,
     };
   });
+}
+
+export function validateExecution(input: ValidationInput): ValidationResult {
+  const requirements = checkRequirements(input);
   const coverageVerdict = combine(requirements.map(requirement => requirement.coverageVerdict));
   const assertionVerdict = combine(requirements.map(requirement => requirement.assertionVerdict));
   const versionVerdict: Verdict = input.fingerprintBefore.sha256 !== input.fingerprintAfter.sha256 ? 'fail' : !input.fingerprintBefore.dependencyLockSha256 ? 'inconclusive' : 'pass';
@@ -94,6 +101,6 @@ export function validateExecution(input: ValidationInput): ValidationResult {
   const warnings: string[] = [];
   if (versionVerdict === 'fail') warnings.push('Source, build, configuration or dependency files changed during execution; re-run the changed version');
   if (versionVerdict === 'inconclusive') warnings.push('Dependency lockfile fingerprint is unavailable');
-  if (coverageVerdict !== 'pass') warnings.push('Uncovered requirements prevent acceptance');
+  if (requirements.length && coverageVerdict !== 'pass') warnings.push('Uncovered requirements prevent acceptance');
   return { overall: combine([coverageVerdict, assertionVerdict, versionVerdict, executionVerdict]), coverageVerdict, assertionVerdict, versionVerdict, executionVerdict, requirements, warnings };
 }

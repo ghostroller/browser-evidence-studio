@@ -249,6 +249,7 @@ export function ValidationView({ daily, record, onReview, checkpoints, checkpoin
     const request = ++actualRequest.current;
     const current = () => request === actualRequest.current;
     const keys = JSON.parse(keysSignature) as string[];
+    if (!keys.length) return;
     if (historyError) {
       setActualSearch({ matches: checkpoints.filter(checkpoint => keys.includes(checkpoint.key)), complete: false, issue: `保存点读取失败：${historyError}` });
     } else {
@@ -302,21 +303,22 @@ export function ValidationView({ daily, record, onReview, checkpoints, checkpoin
     {daily && <ArchiveTable run={{...record,daily,executionId:report.executionBinding?.executionId}}/>}
     <ScriptOutput report={report} daily={daily} />
     <div className="verdict-summary">
-      <div><span>随跑检查</span><StatusBadge value={result.overall} /></div>
-      <div><span>需求覆盖</span><StatusBadge value={result.coverageVerdict} /></div>
-      <div><span>业务断言</span><StatusBadge value={result.assertionVerdict} /></div>
+      {requiredKeys.length > 0 && <>
+        <div><span>需求覆盖</span><StatusBadge value={result.coverageVerdict} /></div>
+        <div><span>业务断言</span><StatusBadge value={result.assertionVerdict} /></div>
+      </>}
       <div><span>执行版本</span><StatusBadge value={result.versionVerdict} /></div>
       <div><span>控制流</span><StatusBadge value={result.executionVerdict} /></div>
     </div>
     <p className="muted">当前文件与已运行版本：{record.currentVersion === 'matched' ? '一致' : record.currentVersion === 'needs-revalidation' ? '发生变化，必须重新验证' : '未确认'} · 用时 {Math.round(report.durationMs)} ms</p>
     {record.currentVersion === 'needs-revalidation' && <p className="notice">历史结果保持原样。当前文件已经变化，历史通过不能应用到当前版本。</p>}
     {report.error && <p className="error-inline">{report.error}</p>}
-    <label>并排查看人工示例
+    {requiredKeys.length > 0 && <label>并排查看人工示例
       <NativeSelect aria-label="同项目人工示范" value={demoId} onChange={event => { setDemoCheckpoints([]); setDemoId(event.target.value); }}>
         <option value="">选择同项目的一次人工示范</option>
         {demonstrations.map(run => <option value={run.id} key={run.id}>{run.id.slice(0, 12)} · {time(run.createdAt)}</option>)}
       </NativeSelect>
-    </label>
+    </label>}
     {items(result.requirements).map((requirement: any) => {
       const actual = [...checkpoints, ...actualSearch.matches].find(checkpoint => checkpoint.key === requirement.checkpointKey);
       const example = [...demoCheckpoints, ...demoSearch.matches].find(checkpoint => checkpoint.key === requirement.checkpointKey);
