@@ -115,6 +115,8 @@ it('discovers only the granted blank target and uses its live generation for fir
       { generation: 6 },
       { targetId: 'wrong' },
       { startUrl: 'https://outside.test/' },
+      { startUrl: undefined },
+      { startUrl: undefined, executionMode: 'current-page-test' },
     ]) {
       await mcp.finish(
         await mcp.read('execute', { ...execute, ...change, idempotencyKey: randomUUID() }),
@@ -126,6 +128,9 @@ it('discovers only the granted blank target and uses its live generation for fir
       executionId: 'first',
     });
     expect(calls).toMatchObject([{ ...anchor, startUrl }]);
+    const current = { ...lease, ...anchor, executionMode: 'current-page-test' };
+    await dispatch('validate', current, 'ui');
+    expect(calls.at(-1)).toEqual(current);
   });
 });
 

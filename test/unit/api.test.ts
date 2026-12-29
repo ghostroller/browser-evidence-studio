@@ -72,7 +72,8 @@ test('checkpoint job cancellation binds to the queued job and retains partial ev
   const grant=await tasks.issue({projectId:'project-1',sessionId:'session-1',profileId:'profile-1'},
     {origins:['https://fixture.test'],pages:[{pageId:'page-1',targetId:'target-1'}],capabilities:['page-act'],durationMs:60000,maxOperations:10});
   const studio = {
-    tasks,
+    tasks, active: run,
+    state: () => ({ session: { ...run, sessionId: 'session-1', pages: [...run.pages.values()].map(page => ({ ...page, generation: page.navigationGeneration, url: 'https://fixture.test/' })) } }),
     authorizedOperation:(body:any,capability:TaskCapability,operation:(signal:AbortSignal)=>Promise<unknown>,signal?:AbortSignal)=>tasks.run(body.authorizationId,capability,{projectId:'project-1',sessionId:'session-1',profileId:'profile-1',pageId:'page-1',targetId:'target-1',url:'https://fixture.test/'},operation,signal),
     required: () => run,
     serialized<T>(action: () => Promise<T>) { const result = queue.then(action); queue = result.catch(() => {}); return result; },

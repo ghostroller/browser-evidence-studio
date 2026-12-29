@@ -12,6 +12,10 @@ import { inspectRunRecovery, recoverRun, recoverRunIndexes } from './run-recover
 import { dispatchProject, PROJECT_METHODS } from './project-dispatch';
 const READ=new Set(['debugEvents','debugScreenshot','state','projects','project','profiles','workflows','runs','run','pages','snapshot','checkpoints','summary','gaps','events','artifacts','artifact','artifactContent','handoffs','validations','validation','validationStartGrant','reviews','history','replay']);
 type DiscoveryPage = Pick<BrowserPageStatus, 'pageId' | 'targetId' | 'generation' | 'url' | 'title' | 'openerPageId'>;
+function hasBusinessOrigin(grant: TaskAuthorization, url: string) {
+  const parsed = URL.parse(url);
+  return !!parsed && ['http:', 'https:'].includes(parsed.protocol) && grant.origins.includes(parsed.origin);
+}
 function discoveryPages(grant: TaskAuthorization, pages: DiscoveryPage[] = []) {
   const visible: DiscoveryPage[] = [];
   for (const page of pages) {
@@ -22,8 +26,7 @@ function discoveryPages(grant: TaskAuthorization, pages: DiscoveryPage[] = []) {
       visible.push({ pageId, targetId, generation, url, title: '' });
       continue;
     }
-    const parsed = URL.parse(url);
-    if (parsed && ['http:', 'https:'].includes(parsed.protocol) && grant.origins.includes(parsed.origin)) visible.push(page);
+    if (hasBusinessOrigin(grant, url)) visible.push(page);
   }
   return visible;
 }
@@ -49,9 +52,17 @@ function executionTarget(studio:Studio,body:Record<string,unknown>,method:string
   ensure((body.targetId===undefined||body.targetId===page.targetId)&&
     ((legacyStart||handoff?.owner==='agent')&&body.generation===undefined||body.generation===page.generation),
     'Execution page or navigation generation changed',409);
-  if(starting)ensure(session.selectedPageId===page.pageId&&runId===active?.id,
-    'Selected execution page or recording changed',409);
-  else ensure(active&&runId===active.id,'Run is not active',409);
+  if(starting){
+    ensure(session.selectedPageId===page.pageId&&runId===active?.id,'Selected execution page or recording changed',409);
+    if(page.url==='about:blank'){
+      // Preserve the legacy default mode, but never use the blank document as the entry.
+      const entry=body.startUrl??studio.projects.find(project=>project.id===session.projectId)?.loginBinding?.entry;
+      const url=typeof entry==='string'?URL.parse(entry):null;
+      ensure((body.executionMode??'from-start-validation')==='from-start-validation'&&url&&
+        ['http:','https:'].includes(url.protocol)&&!url.username&&!url.password,
+        'A blank anchor requires a new page at an authorized HTTP(S) entry',403);
+    }
+  }else ensure(active&&runId===active.id,'Run is not active',409);
   return {runId,pageId:page.pageId,targetId:page.targetId,generation:page.generation};
 }
 export function makeDispatch(studio:Studio){
@@ -129,10 +140,10 @@ export function makeDispatch(studio:Studio){
     }
     if(source==='api'&&method==='startValidation'&&!studio.active){ensure(body.runId===undefined,'A stopped recording cannot be an execution target; use POST /v1/validations',409);const session=studio.state().session;ensure(session&&body.sessionId===session.sessionId&&body.profileId===session.profileId&&body.leaseEpoch===session.leaseEpoch&&session.controller==='agent','Session lease is stale or not agent-owned',409);}
     if(source==='api'&&runMethods.has(method)&&!(method==='startValidation'&&!studio.active)){
-      const r=studio.required();ensure(body.leaseEpoch===r.leaseEpoch,'Stale control lease',409);if(body.runId)ensure(body.runId===r.id,'Run is not active',409);if(body.profileId)ensure(body.profileId===r.profileId,'Profile is not active',409);
+      const r=studio.required();ensure(body.leaseEpoch===r.leaseEpoch,'Stale control lease',409);if(body.runId||method==='checkpoint')ensure(body.runId===r.id,'Run is not active',409);if(body.profileId)ensure(body.profileId===r.profileId,'Profile is not active',409);
       if(!['cancelHandoff','stopRunner'].includes(method))ensure(r.controller==='agent','Human owns this browser; use the client to grant agent control',409);
     }
-    if(source==='api'&&['pages','snapshot','action','createPage'].includes(method)){
+    if(source==='api'&&['pages','snapshot','action','createPage','checkpoint'].includes(method)){
       const session=studio.state().session;ensure(session,'No live browser session',409);
       if(body.runId!==undefined)ensure(studio.active&&studio.active.id===body.runId,'Run is not active; use the current session route',409);
       else ensure(body.sessionId===session.sessionId,'Session identity is stale',409);
@@ -142,10 +153,11 @@ export function makeDispatch(studio:Studio){
         ensure(typeof body.pageId==='string'&&Number.isSafeInteger(body.generation)&&body.generation>=0,'pageId and navigation generation are required',409);
         const page=session.pages.find(page=>page.pageId===body.pageId);
         ensure(page&&(body.targetId===undefined||body.targetId===page.targetId)&&page.generation===body.generation,'Unknown page or stale navigation generation',409);
-        if(method==='snapshot')ensure(page.url!=='about:blank','A blank anchor has no authorized business origin',403);
+        if(method==='snapshot'||method==='checkpoint'||(method==='action'&&body.type!=='navigate')){
+          ensure(hasBusinessOrigin(studio.tasks.get(body.authorizationId),page.url),'This page has no authorized business origin',403);
+        }
       }
     }
-    if(source==='api'&&method==='checkpoint'){const r=studio.required();ensure(body.runId===r.id,'Run is not active',409);ensure(typeof body.pageId==='string'&&Number.isSafeInteger(body.generation)&&r.pages.get(body.pageId)?.navigationGeneration===body.generation,'Unknown page or stale navigation generation',409);}
     if(source==='api'&&['createProject','updateProject'].includes(method))ensure(!body.scriptDirectory,'Workflow directories are registered in the trusted client UI',403);
     if(source==='api'&&method==='startValidation')ensure(!['directory','scriptDirectory','entry','code','manifest'].some(key=>body[key]!==undefined),'Validation only runs the registered workflow; paths and code are not accepted',403);
     switch(method){

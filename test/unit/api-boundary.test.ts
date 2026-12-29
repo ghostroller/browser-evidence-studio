@@ -66,8 +66,8 @@ test('agent state bounds a large project before serialization and keeps page and
 });
 
 async function mockStudio() {
-  const pageA = { pageId: 'page-a', targetId: 'target-a', navigationGeneration: 3, view: {} };
-  const pageB = { pageId: 'page-b', targetId: 'target-b', navigationGeneration: 4, view: {} };
+  const pageA = { url: 'https://fixture.test/', pageId: 'page-a', targetId: 'target-a', navigationGeneration: 3, view: {} };
+  const pageB = { url: 'https://fixture.test/', pageId: 'page-b', targetId: 'target-b', navigationGeneration: 4, view: {} };
   const run = { id: 'run-1', projectId: 'project-1', profileId: 'profile-1', leaseEpoch: 7, controller: 'agent', execution: 'ready', selectedPageId: 'page-a', pages: new Map([['page-a', pageA], ['page-b', pageB]]) };
   const tasks = new TaskAuthorizations(); authorizations.push(tasks);
   const scope = { projectId: run.projectId, profileId: run.profileId, sessionId: 'session-1' };
@@ -80,11 +80,11 @@ async function mockStudio() {
     required: () => run,
     serialized<T>(fn: () => Promise<T>): Promise<T> { const result = queue.then(fn); queue = result.catch(() => {}); return result; },
     block(promise: Promise<unknown>) { queue = promise; },
-    state: () => ({ active: run, session:{...scope,controller:run.controller,leaseEpoch:run.leaseEpoch,pages:[...run.pages.values()].map(page=>({...page,generation:page.navigationGeneration,url:'https://fixture.test/'}))}, validations: [{ id: 'path-id', runId: run.id }] }),
+    state: () => ({ active: run, session:{...scope,controller:run.controller,leaseEpoch:run.leaseEpoch,pages:[...run.pages.values()].map(page=>({...page,generation:page.navigationGeneration}))}, validations: [{ id: 'path-id', runId: run.id }] }),
     authorizedOperation: (body: any, capability: TaskCapability, operation: (signal: AbortSignal) => Promise<unknown>, signal?: AbortSignal) => {
       const page = run.pages.get(body.pageId ?? run.selectedPageId);
       ensure(page, 'Unknown page or stale navigation generation', 409);
-      return tasks.run(body.authorizationId, capability, { ...scope, pageId: page.pageId, targetId: page.targetId, url: 'https://fixture.test/' }, operation, signal);
+      return tasks.run(body.authorizationId, capability, { ...scope, pageId: page.pageId, targetId: page.targetId, url: body.type === 'navigate' ? body.url : page.url }, operation, signal);
     },
     window: { show: () => undefined },
     // Page lifecycle moved into Studio; this dispatcher fixture supplies its
@@ -120,6 +120,26 @@ test('HTTP checkpoint/snapshot reject wrong run, unknown page and stale generati
   const request = { runId: 'run-1', pageId: 'page-b', generation: 4, leaseEpoch: 7 };
   await dispatch('snapshot', request, 'api'); await dispatch('checkpoint', request, 'api');
   assert.deepEqual(calls.map((call) => call.body.pageId), ['page-b', 'page-b']);
+});
+
+test('a granted blank tab cannot supply an HTTP checkpoint or receive page input', async () => {
+  const { dispatch, calls, run, fake } = await mockStudio();
+  const request = { runId: run.id, pageId: 'page-a', generation: 3, leaseEpoch: run.leaseEpoch };
+  const page = run.pages.get(request.pageId)!;
+  let release!: () => void;
+  fake.block(new Promise<void>(resolve => { release = resolve; }));
+  const queued = dispatch('checkpoint', request, 'api');
+  page.url = 'about:blank';
+  release();
+  await assert.rejects(queued, { status: 403 });
+  for (const method of ['snapshot', 'checkpoint', 'action']) {
+    await assert.rejects(dispatch(method, { ...request, type: 'click' }, 'api'), { status: 403 });
+  }
+  await assert.rejects(dispatch('action', { ...request, type: 'navigate', url: 'https://outside.test/' }, 'api'), { status: 403 });
+  assert.equal(calls.length, 0);
+  await dispatch('checkpoint', request, 'ui');
+  await dispatch('action', { ...request, type: 'navigate', url: 'https://fixture.test/' }, 'api');
+  assert.deepEqual(calls.map(call => call.method), ['checkpoint', 'action']);
 });
 
 test('a queued request is reauthorized after a human takes over, and selecting a page invalidates old commands', async () => {

@@ -43,7 +43,7 @@
 
 用 `bes_state` 取得会话四项 `projectId, profileId, sessionId, leaseEpoch`。下表的完整目标还需 `pageId, targetId, generation`。严格核对目标和来源，页面导航后重新发现。按[实时调试约定](agent-live-debug.md)先观察再操作，检查网页效果，遇到控制权变化停止。
 
-默认环境的 `about:blank` 仅在 pageId 和 targetId 均获准时作为锚点显示。`bes_state` 提供三项身份，省略 origin。`bes_pages` 另给固定 URL 和空标题，不提供页面内容。持 page-create 可用该锚点和获准的 HTTP(S) startUrl 建后台页。重新发现后按新页实际来源调试。建页不改变选中页。执行仍需核对选中目标，从空白页使用 from-start-validation 和获准的 startUrl。仅有 execute 时直接从 `bes_state` 取得目标，`bes_pages` 仍需 page-read。
+默认环境的 `about:blank` 仅在 pageId 和 targetId 均获准时作为锚点显示。`bes_state` 提供三项身份，省略 origin。`bes_pages` 另给固定 URL 和空标题，不提供页面内容。持 page-create 可用该锚点和获准的 HTTP(S) startUrl 建后台页。重新发现后按新页实际来源调试。建页不改变选中页。执行仍需核对选中目标，从空白页仅可用 from-start-validation 和获准的 HTTP(S) startUrl。已有登录绑定时可省略 startUrl，使用获准的绑定入口。仅有 execute 时直接从 `bes_state` 取得目标，`bes_pages` 仍需 page-read。
 
 | 工具 | 输入及语义 |
 | --- | --- |

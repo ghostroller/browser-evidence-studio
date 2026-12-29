@@ -170,6 +170,34 @@ async function executionApi() {
   return { host, job, run, background, stopped, revision, cleanup: fixture.cleanup };
 }
 
+test.each([false, true])('a blank execution anchor requires an authorized entry before sealing (bound=%s)', async bound => {
+  const { host, job, run, background, cleanup } = await executionApi();
+  try {
+    run.selectedPageId = background.pageId;
+    run.execution = 'ready';
+    background.page.url = () => 'about:blank';
+    const entry = 'https://fixture.test/orders';
+    const launch = (extra = {}) => job('runs/run-1/validations', {
+      materialRevisionId: 'fixed', executionMode: 'from-start-validation', ...extra,
+    });
+    if (!bound) expect((await launch()).error?.status).toBe(403);
+    else Object.assign(host.projects[0], { loginBinding: {
+      profileId: run.profileId, entry, directory: host.projects[0].scriptDirectory, configRevision: 0,
+    } });
+    for (const extra of [
+      { generation: 3, executionMode: 'current-page-test' },
+      { startUrl: 'about:blank' },
+      { startUrl: 'https://outside.test/' },
+    ]) expect((await launch(extra)).error?.status).toBe(403);
+    expect(host.validate).not.toHaveBeenCalled();
+    expect(host.seal).not.toHaveBeenCalled();
+    await launch(bound ? {} : { startUrl: entry });
+    expect(host.seal).toHaveBeenCalledOnce();
+    expect(host.startRun).toHaveBeenCalledWith(
+      expect.objectContaining({ url: entry, kind: 'validate' }), expect.anything(), { freshPage: true });
+  } finally { await cleanup(); }
+});
+
 test('legacy HTTP launch never borrows a same-origin foreground page and pins omitted fields before waiting', async () => {
   const { host, job, run, background, cleanup, revision } = await executionApi();
   const launch = (extra = {}) => job('runs/run-1/validations', { materialRevisionId: 'fixed', ...extra });

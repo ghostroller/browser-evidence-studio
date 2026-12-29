@@ -2,7 +2,7 @@
 
 [本机 stdio MCP](mcp.md) 的 27 个工具通过内部客户端调用同一服务。工具发现不签发授权，`GET /v1/capabilities` 也不代表当前任务已获得这些权限。普通授权的 `GET /v1/state` 可指定 `view=identities`，在 32 KiB 响应上限前只保留项目标识与名称、录制摘要、授权会话和页面身份、按现有顺序最多 20 项可见执行标识。页面只含目标、代际、来源站点与同范围内的父页标识。执行列表未列全时 `validationsTruncated` 为真。省略该参数时保留原响应契约。
 
-授权会话中的 `about:blank` 可作为建页或从入口执行的锚点。只对明确获准的 pageId 和 targetId 返回代际。身份视图省略 origin，完整状态和 pages 保留固定 URL 与空标题，不返回该页正文、弹窗、父页等详情，snapshot 拒绝空白页。不能把空白页作为获准业务来源。
+授权会话中的 `about:blank` 可作为建页或从入口执行的锚点。只对明确获准的 pageId 和 targetId 返回代际。身份视图省略 origin，完整状态和 pages 保留固定 URL 与空标题，不返回该页正文、弹窗、父页等详情。空白页没有业务来源。快照、保存点及非导航输入在执行前复核页面的 HTTP(S) 来源。针对空白页，快照返回 403，保存点与输入作业以 403 失败。普通 HTTP 导航仍须持有 page-act 并指向获准的 HTTP(S) 地址。
 
 交付专项授权查询会返回服务端签发的 `deliveryBinding`，含环境、可选示范、环境配置修订、项目修订和该修订下的布尔值 `requiresLoginCheck`。MCP 在准备脚本前对照授权文件。旧服务缺少绑定或登录检查标志时拒绝交付，原 HTTP 提交字段不变。HTTP 和 MCP 启停执行都要核对任务、执行页、当前租约与导航代际，页面关闭后由可信端停止。
 
@@ -176,7 +176,7 @@ action 的取消也绑定该 job 的独立信号。HTTP 的 `running` 可能仍�
 
 验收启动 job 也有独立的取消信号，覆盖服务队列等待、旧 run 封存、新 run 创建、控制权转换和 worker 准备。取消排队中的启动不会停止其他执行，也不会在队列恢复后继续启动。启动 job 成功仅表示获得验收记录；之后停止正在运行的脚本使用当前 run 的 `/stop`，而不是取消已经成功的启动 job。
 
-启动请求携带 `authorizationId/projectId/sessionId/profileId/pageId/targetId/generation/leaseEpoch`、固定资料身份和输入。有活动 run 时须匹配其 runId。两种执行模式都须指向获授权且当前选中的页面。兼容旧 HTTP 请求省略 targetId，从起点执行的旧请求还可同时省略 generation。服务在异步授权前按 pageId 固定缺省身份，进入队列后和封存前后再次核对。已有登录绑定时按绑定入口启动，否则省略 startUrl 时从该页取起点。不得用后台页授权启动前台页。停止使用当前执行 runId 和原执行页的最新身份，允许执行页在后台或等待人工交接。旧 HTTP 停止请求可省略 targetId，仍须提供 generation。
+启动请求携带 `authorizationId/projectId/sessionId/profileId/pageId/targetId/generation/leaseEpoch`、固定资料身份和输入。有活动 run 时须匹配其 runId。两种执行模式都须指向获授权且当前选中的页面。兼容旧 HTTP 请求省略 targetId，从起点执行的旧请求还可同时省略 generation。服务在异步授权前按 pageId 固定缺省身份，进入队列后和封存前后再次核对。已有登录绑定时按绑定入口启动。未绑定时省略 startUrl 会从当前业务页取起点。空白锚点只允许从起点新开页面，须有获准的 HTTP(S) startUrl 或登录绑定入口。不得用后台页授权启动前台页。停止使用当前执行 runId 和原执行页的最新身份，允许执行页在后台或等待人工交接。旧 HTTP 停止请求可省略 targetId，仍须提供 generation。
 
 `assessExecution` 支持按 job 取消。服务在读取批次、来源和提交不可变报告前检查取消或撤权，已发出的读取可能先完成。开始写入前取消不新增报告，作业为 `cancelled`。开始写入后等待实际结果，成功保留报告和回执，写入失败仍为 `failed`。撤权或过期后旧授权不能读取作业或报告。已提交的报告保留，可用有效的同项目结果读取授权查询。
 
