@@ -546,6 +546,8 @@ function AuthorizationPanel({
                   {staleExecute && (
                     <span role="alert">任务版本已变化，请核对后重新勾选执行权限。</span>
                   )}
+                  请先将脚本放入登记目录并核对代码。授权仅对当前任务版本和脚本生效，修改后请撤销旧授权并重新授权。
+                  <br />
                   登记脚本目录：<code>{project?.scriptDirectory || '未登记'}</code>
                 </p>
               )}
