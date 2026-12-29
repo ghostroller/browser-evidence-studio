@@ -15,7 +15,7 @@ function fixture(sealed=false){
 it('reports all locked pages when startup has not attached every recorder yet',()=>{
   const {studio,runtime,parent,popup}=fixture();
   Object.assign(runtime,{id:'new-recording',controller:'none',capture:'starting',locked:true});
-  Object.assign(studio,{active:runtime,validations:[],state:Studio.prototype.state});
+  Object.assign(studio,{active:runtime,projects:[],profiles:[],runs:[],validations:[],state:Studio.prototype.state});
   for(const page of [parent,popup]){
     Object.assign(page.view.webContents,{
       getURL:()=> 'https://example.test/'+page.pageId,getTitle:()=>page.pageId,
