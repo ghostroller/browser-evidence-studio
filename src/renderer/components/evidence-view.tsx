@@ -1,3 +1,5 @@
+import { DailyOutcome } from './daily-history';
+import type { WorkbenchValidationSummary } from '@/contracts/workbench-state';
 import { useWorkbenchClient } from '../lib/workbench-client';
 import type { WorkbenchClient } from '@/contracts/workbench';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -200,7 +202,8 @@ async function findCheckpoints(client: WorkbenchClient, runId: string, firstPage
   return { matches, complete: wanted.size === 0 || (!cursor && !incomplete), issue: wanted.size && incomplete ? '部分保存点超出读取预算，无法确认此 key 是否有匹配材料。' : '' };
 }
 
-export function ValidationView({ record, onReview, checkpoints, checkpointCursor, historyError, runs }: {
+export function ValidationView({ daily, record, onReview, checkpoints, checkpointCursor, historyError, runs }: {
+  daily?: WorkbenchValidationSummary['daily'];
   record: any;
   onReview(body: any): Promise<any>;
   checkpoints: any[];
@@ -293,12 +296,13 @@ export function ValidationView({ record, onReview, checkpoints, checkpointCursor
     return metadata ? `bes-artifact://${runId}/${metadata.id}` : null;
   };
   return <div className="validation-report">
+    {daily && <DailyOutcome daily={daily} output={report.output} />}
     {report.parameters && <section aria-label="运行参数"><h3>本次运行参数</h3>
       <p>以下为实际执行值。重试前请在执行面板核对当前输入。</p>
       <pre>{JSON.stringify(report.parameters.input, null, 2)}</pre>
       <p>使用默认值的字段 · {items(report.parameters.defaulted).join('、') || '无'}</p>
     </section>}
-    {report.output !== undefined && <section><h3>脚本返回值</h3><pre>{JSON.stringify(report.output, null, 2)}</pre></section>}
+    {report.output !== undefined && (daily ? <details><summary>脚本返回值（原始 JSON）</summary><pre>{JSON.stringify(report.output, null, 2)}</pre></details> : <section><h3>脚本返回值</h3><pre>{JSON.stringify(report.output, null, 2)}</pre></section>)}
     <div className="verdict-summary">
       <div><span>机器总评</span><StatusBadge value={result.overall} /></div>
       <div><span>需求覆盖</span><StatusBadge value={result.coverageVerdict} /></div>

@@ -819,7 +819,17 @@
   .tutorial-editor { grid-template-columns: minmax(0,1fr); padding: 14px; }
 }
 
-[aria-label="运行参数"] { display: grid; gap: 10px; min-width: 0; }
-[aria-label="运行参数"] button { justify-self: start; color: var(--info); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
-[aria-label="运行参数"] [role="alert"] { color: var(--destructive); }
-[aria-label="运行参数"] small { color: var(--muted-foreground); }
+.implementation-details [aria-label="运行参数"] { display: grid; gap: 10px; min-width: 0; }
+.implementation-details [aria-label="运行参数"] button { justify-self: start; color: var(--info); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.implementation-details [aria-label="运行参数"] [role="alert"] { color: var(--destructive); }
+.implementation-details [aria-label="运行参数"] small { color: var(--muted-foreground); }
+
+.daily-outcome { display: grid; gap: 6px; padding: 12px 0; overflow-wrap: anywhere; }
+.daily-outcome h3 { font-size: 16px; }
+.daily-outcome table { table-layout: fixed; width: 100%; border-collapse: collapse; }
+.daily-outcome th:first-child { width: 25%; }
+.daily-outcome caption, .daily-outcome code { text-align: left; color: var(--muted-foreground); font-size: 12px; }
+.daily-outcome th, .daily-outcome td { text-align: left; vertical-align: top; padding: 6px; border-bottom: 1px solid var(--border); }
+.daily-outcome th { background: var(--muted); }
+.validation-report > details > pre, .validation-report [aria-label="运行参数"] pre { max-height: 30vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.validation-report > details > summary { cursor: pointer; margin-block: 8px; }

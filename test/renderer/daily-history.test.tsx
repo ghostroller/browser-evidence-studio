@@ -8,7 +8,7 @@ import {
   screen,
 } from './workbench-test-client';
 import { afterEach, expect, test, vi } from 'vitest';
-import { DailyHistory } from '@/renderer/components/daily-history';
+import { DailyHistory, DailyOutcome } from '@/renderer/components/daily-history';
 afterEach(cleanup);
 test('daily history compares adjacent runs and routes inspection and independent retry', () => {
   setTestWorkbenchClient({ call: vi.fn(), bounds: vi.fn() });
@@ -40,4 +40,33 @@ test('daily history compares adjacent runs and routes inspection and independent
   fireEvent.click(screen.getAllByText('核对参数后重试')[0]);
   expect(open).toHaveBeenCalledWith('2');
   expect(retry).toHaveBeenCalledWith(history[1]);
+});
+
+test('archive overview keeps unknown counts and unavailable previews distinct from empty text', () => {
+  setTestWorkbenchClient({ call: vi.fn(), bounds: vi.fn() });
+  const daily = {
+    status: 'partial',
+    records: 2,
+    images: 0,
+    duplicates: 0,
+    missing: null,
+    failures: 1,
+    version: 'code',
+    inputHash: 'input',
+    file: 'test.sqlite',
+  };
+  render(
+    <DailyOutcome
+      daily={daily}
+      output={{
+        preview: [
+          { id: 'A', content: '' },
+          { id: 'B', content: null },
+        ],
+      }}
+    />,
+  );
+  expect(screen.getByText(/漏项 未核对/)).toBeTruthy();
+  expect(screen.getByText('空字符串')).toBeTruthy();
+  expect(screen.getByText('内容不可用')).toBeTruthy();
 });

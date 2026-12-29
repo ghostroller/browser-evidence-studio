@@ -81,3 +81,60 @@ export function DailyHistory({
     </section>
   );
 }
+
+type Daily = NonNullable<WorkbenchValidationSummary['daily']>;
+function object(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function DailyOutcome({ daily, output }: { daily: Daily; output: unknown }) {
+  const preview: unknown = object(output) ? output.preview : undefined;
+  const rows: unknown[] = Array.isArray(preview) ? preview.slice(0, 3) : [];
+  return (
+    <section className="daily-outcome" aria-label="归档概览">
+      <h3>
+        归档
+        {daily.status === 'completed'
+          ? '已完成'
+          : daily.status === 'partial'
+            ? '部分异常'
+            : daily.status === 'interrupted'
+              ? '中断'
+              : '失败'}{' '}
+        · {daily.records} 条记录
+      </h3>
+      <p>
+        截图关联 {daily.images} · 重复 {daily.duplicates} · 漏项 {daily.missing ?? '未核对'} · 异常{' '}
+        {daily.failures}
+      </p>
+      {rows.length ? (
+        <table>
+          <caption>记录预览（最多三条，内容可能截断）</caption>
+          <thead>
+            <tr>
+              <th>记录标识</th>
+              <th>内容</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <tr key={index}>
+                <td>{object(row) && typeof row.id === 'string' ? row.id : '标识不可用'}</td>
+                <td>
+                  {object(row) && typeof row.content === 'string'
+                    ? row.content === ''
+                      ? '空字符串'
+                      : row.content
+                    : '内容不可用'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p>{daily.records ? '没有可用的记录预览' : '本次未归档记录'}</p>
+      )}
+      <code>daily-results/{daily.file}</code>
+    </section>
+  );
+}
