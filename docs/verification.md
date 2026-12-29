@@ -1,5 +1,32 @@
 # 验证记录
 
+## 2026-12-30 · 4ee30ec 后的三批集成
+
+在独立工作树 `D:\Workspace\bes-integrate-2c9680b` 按用户全局 Git 身份集成。Node 24.21.0、pnpm 12.31.0，沿用锁安装，未更换依赖。以下目录均相对于该树 `output/`，截图、原始报告与合成数据不提交。
+
+### 分批复核
+
+1. 21fdb14 与 00ab412。HTTP 与 MCP 核对会话、任务、页面、目标、代际及租约，队列和启动异步检查后复核。旧从入口启动允许省略 targetId 和 generation，服务端按已授权的选中页固定身份。仅凭 runId 停止、跨任务交接取消及依赖完整工作台回执的旧调用需要调整。撤权前后和取消的落盘检查补了时间边界，先复现报告序列化期间到期仍返回成功，移至打开文件前复核后不再产生报告。已开始写入时保留实际成败。初测 197 项通过、无头浏览器 1 项跳过，指定合成浏览器后 20 文件 198 项全过。
+2. 0bc2ba3 经 45acc80 合入。复现并修复恢复时旧回放沿用和迟到诊断覆盖。两进程并发时 5 个控件等待失败，原样串行重跑相关两文件 29 项通过。加入两条回归后，默认串行 10 文件 110 项全过，未延长等待或屏蔽告警。
+3. 9a95236 含 a3a7d44、dd1c06c。570efb8 合并时处理 dispatch 和接口说明中的执行目标与空白页可见性冲突，11 文件 92 项通过。另从独立审查树摘入 c5f473a 为 7ec3a0e，补空白页缺少业务入口、当前页执行、保存点和非导航输入的拒绝检查，11 文件 94 项通过。旧版交付文件缺少 requiresLoginCheck 时需重新授权。各阶段均通过 `pnpm run check`。
+
+### 构建和实测
+
+- 应用源码 7ec3a0e，新增桌面回归与质量清单 75af035。受保护 `pnpm run build` 和 `pnpm run build:node` 成功，构建清单 SHA-256 分别为 `05da20d5601171d31e904c9cb6ad4151220c72a0e5ad631b528ed07f89162f5e` 和 `1ebb9ed94900c1453cabd6e43daa37a0179bdc0ef4cd85916a06dc6a8055053f`。
+- `pnpm run test` 默认串行 170 文件 1301 项全过，无跳过。启用 BES_DEBUG_CHROME、BES_LOGIN_TEST_BROWSER、BES_TUTORIAL_CHROME、BROWSER_EXECUTABLE_PATH，以 BES_MCP_BLIND=regression 指定全新负控。
+- `node scripts/toolchain.mjs desktop --product-journey` 的 desktop-1798580896125 两次启动通过。真实界面取消后重新采集，完成封存、映射、原件复查、任务授权与三种判定。27 个 MCP 工具名称、自检和普通授权读取通过。另从可见工作台“新标签”创建空白页，限制页面授权和精确回环来源，经官方 stdio 客户端发现该页、创建后台页、确认未改变选中页，再用固定资料和显式入口执行。回执 ad4ed859 对应新运行 cdabd8b1，三页身份不同，按本次执行 ID 看到 completed 并撤权。见 product-journey-result.json 的 regressions.mcpBlank 与 product-journey-summary.json。此步骤使用桌面合成任务，与最终题面无关。
+- 同一受保护入口，标准桌面 desktop-1798581070371 通过，含取消、交接、HTTP 授权、五个故障时点各两次重开。从另一项目检查异常录制，恢复后点击“查看已保存材料”才切换归属项目，确认原始保存点和中断记录可读。见 desktop-summary.json 与 ui-recovery-interrupted.renderer.png（工作台层）。`--product-daily` 的 desktop-1798581261429 与重启通过，窄宽屏审阅左栏均为单滚动、无横向溢出，恢复与五类导出通过，目录选择使用合成替身。`--authoring-recovery` 的 desktop-1798581316725 在意图写入后按标记中断，首次进程无完整报告符合预期，重开通过。
+- `pnpm run test:dual-host` 的 dual-host-1798581358416 通过，Electron、Node 及跨端对照均通过，源码和构建清单前后一致。
+- mcp-blind/588cf24e… 在无头合成登录站测试更新交付。登录绑定时真实 Worker 调用顺序为 checkLogin、collect、checkLogin，解除绑定后仅调用 collect。另有教程组装、题面和判分 11 项通过。全量中的 mcp-blind/1f77c52f… 为预写负控，交付回执 38da16df、Worker 1fbfeddf 与独立运行使用相同脚本，两端均按预期保留 synthetic-negative。
+
+### 固定交接兼容性补验
+
+另行执行合成 `--refactor-handoff`，未启用真实交接。desktop-1798581465033 旧夹具在示范未封存时发布被拒，1798581529020 没有选择项目，1798581590273 未关闭弹窗被拒绝输入，1798581628312 旧文字选择器未找到图标按钮。只调整测试夹具，先封存示范再打开活动录制，显式选择项目，按无障碍名称关闭弹窗并等待原生页可见。此夹具由受信测试端准备项目、资料和授权，再从 UI 导出并用公开 HTTP 交接。它与上面从 UI 新建、编辑和授权的产品路径分开记录。
+
+29ec86b 仅改 test/desktop/refactor-handoff.ts，`pnpm run check` 再次通过。最终 Electron 清单 `2ae4efd3de82aac9979f59887f228dcfa90a201ea2d97e0f59ba1b967500834d`，Node 清单 `21f86086186e3928c7c949203a111229f566f3e8e820e9ac027cc6dcaef6d978`。desktop-1798581692116 固定交接通过，实测建页回执不含 selectedPageId，前台选择保持，后台输入生效，固定版本执行完成，撤权后拒绝读取。dual-host-1798581737430 最终两端与对照均通过，sourceBuildUnchanged 为真。 前面的全量和四组桌面验证对应 75af035 的清单，未在仅修改交接夹具后重复整套测试。
+
+关闭时见 `Untrusted or closing UI sender` 拒绝。未触碰日常实例、真实账号、京东或私有录制，未变更 Codex 注册，未做打包、长测或外部隔离验证。此前依赖审计告警仍待处理。新的合成录制将单独交给无历史上下文的生成方，首版交付与独立评分待记录。
+
 ## 2026-12-30 · 第二阶段，完整 MCP 与按需加载
 
 ### 身份和边界
