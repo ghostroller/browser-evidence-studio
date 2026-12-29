@@ -124,9 +124,10 @@ export async function runValidationStartScenarios(studio: Studio, siteUrl: strin
 
     await assert.rejects(dispatch('authorizeTask', { projectId: project.id }, 'api'), /trusted client/i);
     const sessionId = studio.state().session!.sessionId;
-    const grant = await dispatch('authorizeTask', { projectId: project.id, profileId: profile.id, sessionId,
-      leaseEpoch: studio.required().leaseEpoch, pageIds: [page.pageId], origins: [new URL(siteUrl).origin],
+    const authorizeExecution = () => dispatch('authorizeTask', { projectId: project.id, profileId: profile.id, sessionId,
+      expectedRevision: project.revision, leaseEpoch: studio.required().leaseEpoch, pageIds: [page.pageId], origins: [new URL(siteUrl).origin],
       capabilities: ['execute', 'results-read', 'history-read'], durationMs: 300_000, maxOperations: 1000 }, 'ui');
+    const grant = await authorizeExecution();
     authorizationId = grant.authorizationId; taskScope = { projectId: project.id, profileId: profile.id, sessionId };
     assert.equal(grant.status, 'active'); assert.equal(studio.required().controller, 'agent');
     const listed = await request('POST', `/v1/projects/${project.id}/query/taskAuthorizations`, { authorizationId });
@@ -172,9 +173,21 @@ export async function runValidationStartScenarios(studio: Studio, siteUrl: strin
     unchanged(); assert.equal(studio.required().controller, 'agent');
     report.checks.push('queued-start-cancel-and-idempotent-readback');
 
-    // Code may change inside the authorized directory; each start binds its
-    // actual code fingerprint, input and immutable material version.
-    await writeFile(path.join(directory, 'run.mjs'), `${script}\n// Edited within the authorized task directory.\n`);
+    // Changing even one file in place invalidates the old execution consent.
+    const editedScript = `${script}\n// Edited within the authorized task directory.\n`;
+    await writeFile(path.join(directory, 'run.mjs'), editedScript);
+    const stale = await rejectJob(validationRoute(run.id), startBody(), 409, 'conflict');
+    assert.match(stale.error.message, /重新核对并授权执行/);
+    unchanged();
+    assert.equal(studio.required().controller, 'agent');
+    await dispatch('revokeTask', { projectId: project.id, authorizationId }, 'ui');
+    assert.equal(studio.required().controller, 'human');
+    assert.equal(await readFile(path.join(directory, 'run.mjs'), 'utf8'), editedScript);
+    const renewed = await authorizeExecution();
+    authorizationId = renewed.authorizationId;
+    assert.notEqual(authorizationId, grant.authorizationId);
+    assert.equal(studio.required().controller, 'agent');
+    report.checks.push('script-edit-rejected-until-fresh-execution-grant');
     const key = randomUUID(), body = startBody();
     const [firstJobId, duplicateJobId, competingJobId] = await Promise.all([
       submit(validationRoute(run.id), body, key), submit(validationRoute(run.id), body, key), submit(validationRoute(run.id), body),

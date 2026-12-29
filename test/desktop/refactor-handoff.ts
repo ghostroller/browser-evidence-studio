@@ -6,6 +6,8 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { app } from 'electron';
 import type { Studio } from '@/main/services/studio';
+import type { FixedTaskAccess } from '@/main/services/fixed-task-handoff';
+import { safeFile } from '@/evidence/files';
 import { makeDispatch } from '@/main/services/dispatch';
 import { ArchiveReplayService } from '@/replay/service';
 import { SourceModel } from '@/replay/source-model';
@@ -292,11 +294,17 @@ async function runLiveHandoffScenario(studio: Studio, siteUrl: string): Promise<
     assert.equal(edited.status, 'saved');
     const revision = await dispatch('publishMaterialDraft', { projectId, draftId: draft.draftId,
       expectedDraftRevision: edited.draft.draftRevision }, 'ui');
-    const grant = await dispatch('authorizeTask', { projectId, profileId: profile.id, sessionId: studio.state().session!.sessionId,
-      leaseEpoch: run.leaseEpoch, pageIds: [page.pageId], origins: [new URL(siteUrl).origin],
-      capabilities: ['materials-read', 'materials-edit', 'history-read', 'page-read', 'page-act', 'page-create', 'execute', 'results-read', 'handoff-export'],
-      durationMs: 50 * 60_000, maxOperations: 2000 }, 'ui');
+    const sessionId = studio.state().session!.sessionId;
+    const scope = { projectId, profileId: profile.id, sessionId, leaseEpoch: run.leaseEpoch,
+      pageIds: [page.pageId], origins: [new URL(siteUrl).origin], durationMs: 50 * 60_000, maxOperations: 2000 };
+    assert.equal((await readdir(workflowDir)).length, 0);
+    await assert.rejects(dispatch('authorizeTask', { ...scope, capabilities: ['execute'] }, 'ui'), { code: 'ENOENT' });
+    assert.equal(studio.required().controller, 'human');
+    assert.equal(studio.tasks.list(projectId).length, 0, 'An empty directory cannot receive execution consent');
+    const grant = await dispatch('authorizeTask', { ...scope,
+      capabilities: ['materials-read', 'materials-edit', 'history-read', 'page-read', 'page-act', 'page-create', 'results-read', 'handoff-export'] }, 'ui');
     authorizationId = grant.authorizationId;
+    await assert.rejects(studio.tasks.check(authorizationId, 'execute', { projectId }), { code: 'AUTHORIZATION_SCOPE' });
 
     const ui = studio.window.window.webContents;
     await until(() => ui.executeJavaScript(`(() => {const button=[...document.querySelectorAll('button')].find(item=>item.textContent?.trim()==='任务授权'&&!item.disabled);if(!button)return false;button.click();return true})()`), Boolean, 'enabled task overlay');
@@ -321,6 +329,7 @@ async function runLiveHandoffScenario(studio: Studio, siteUrl: string): Promise<
     assert.equal(manifest.taskSha256, createHash('sha256').update(task).digest('hex'));
     assert.equal(access.authorization.authorizationId, authorizationId);
     assert.equal(access.scriptDirectory, workflowDir);
+    assert.equal(access.authorization.capabilities.includes('execute'), false);
     assert.equal((await readdir(workflowDir)).length, 0, 'Independent workflow directory must start empty');
     assert.equal(path.basename(access.skillFile), 'SKILL.md');
     await stat(access.skillFile);
@@ -335,6 +344,7 @@ async function runLiveHandoffScenario(studio: Studio, siteUrl: string): Promise<
     assert.equal((await stateResponse.json()).active.projectId, projectId);
     const ready = { schemaVersion: 1, mode: 'at39-live', nonce, projectId, revisionId: revision.revisionId,
       contentHash: revision.contentHash, handoffDir, workflowDir, completionFile, studioPid: process.pid,
+      executionApproval: 'No execution permission yet. After writing or editing code, pause for human review. In the trusted desktop revoke the previous grant, authorize execution with materials-read, handoff-export and results-read for this session and origin, then export this same fixed revision again. Give the evaluator the new export and keep the final grant active until completion.',
       expiresAt: grant.expiresAt, deadlineAt: new Date(Date.now() + deadlineMs).toISOString() };
     await writeFile(path.join(handoffDir, 'ready.json'), JSON.stringify(ready, null, 2), { flag: 'wx' });
     assert.deepEqual((await readdir(handoffDir)).sort(), ['task.md', 'manifest.json', 'access.json', 'ready.json'].sort());
@@ -343,7 +353,10 @@ async function runLiveHandoffScenario(studio: Studio, siteUrl: string): Promise<
     const end = Date.now() + deadlineMs;
     for (;;) {
       if (Date.now() >= end) throw new Error('AT39 live handoff timed out without explicit completion signal');
-      if (studio.tasks.get(authorizationId).status !== 'active') throw new Error('AT39 task authorization expired or was revoked before completion');
+      // Explicit revocation returns control to the human for review. No file or
+      // completion signal may cause the harness to grant execution to the evaluator.
+      if (!['active', 'revoked'].includes(studio.tasks.get(authorizationId).status))
+        throw new Error('AT39 preparation authorization expired or was exhausted');
       try {
         const info = await stat(completionFile);
         assert.ok(info.isFile() && info.size <= 2048, 'AT39 completion signal must be a small regular file');
@@ -360,21 +373,59 @@ async function runLiveHandoffScenario(studio: Studio, siteUrl: string): Promise<
       await delay(500);
     }
     const completedSignal = completion;
-    assert.ok(completedSignal);
+    assert.ok(completedSignal?.executionId, 'AT39 requires the final host execution');
+    assert.equal(studio.tasks.get(authorizationId).status, 'revoked', 'Revoke the initial grant before approving execution');
+    const execution = await studio.executions.summary(projectId, completedSignal.executionId);
+    assert.equal(execution.binding.environmentRef, [studio.instanceId, sessionId, profile.id].join('/'));
+    const active = studio.tasks.list(projectId).filter(item => item.status === 'active' && item.capabilities.includes('execute'));
+    assert.equal(active.length, 1, 'Keep only the final reviewed execution grant active');
+    const approved = await studio.tasks.check(active[0].authorizationId, 'execute', {
+      projectId, sessionId, profileId: profile.id, directory: workflowDir, url: siteUrl,
+    });
+    assert.equal(approved.issuer, 'human');
+    assert.ok(Date.parse(approved.issuedAt) <= Date.parse(execution.startedAt));
+    assert.ok(approved.pages.some(item => item.pageId === execution.pageId), 'Final execution page must belong to the approved grant');
+    const exportsRoot = path.join(studio.root, 'projects', projectId, 'handoffs');
+    let reexported = false;
+    for (const name of await readdir(exportsRoot)) {
+      if (name === handoffs[0] || !/^[a-f0-9-]{36}$/.test(name)) continue;
+      const read = async (file: string) => readFile(await safeFile(exportsRoot, name + '/' + file), 'utf8');
+      const fresh = JSON.parse(await read('access.json')) as FixedTaskAccess;
+      if (fresh.authorization.authorizationId !== approved.authorizationId) continue;
+      assert.equal(fresh.instanceId, studio.instanceId);
+      assert.equal(fresh.scriptDirectory, workflowDir);
+      assert.ok(fresh.authorization.capabilities.includes('execute'));
+      if (await read('task.md') !== task) continue;
+      assert.deepEqual(JSON.parse(await read('manifest.json')), manifest);
+      reexported = true;
+      break;
+    }
+    assert.ok(reexported, 'The approved execution grant requires a fresh export of the same fixed task');
+    report.executionAuthorizationVerified = true;
     report.acceptance = await assessAt39Completion({ nonce, fixed: { projectId, revisionId: revision.revisionId,
       contentHash: revision.contentHash }, signal: completedSignal, reader: studio.executions,
       delivered: () => inspectAt39Delivery(workflowDir, completedSignal.evidenceDirectory,
         path.join(app.getAppPath(), 'pnpm-lock.yaml')) });
-    report.passed = report.acceptance.passed;
+    assert.equal(report.acceptance.passed, true, report.acceptance.reasons.join('\n'));
+    assert.equal(studio.tasks.get(approved.authorizationId).status, 'active', 'Final authorization expired or was revoked during verification');
+    report.passed = true;
     return report;
   } catch (error) { report.error = String(error); throw error; }
   finally {
-    if (authorizationId && projectId) {
-      try { if (studio.tasks.get(authorizationId).status === 'active') await dispatch('revokeTask', { projectId, authorizationId }, 'ui'); }
-      catch (error) { report.cleanupError = String(error); }
+    // Also release replacement grants if a later stage fails.
+    const cleanup: unknown[] = [];
+    for (const item of projectId ? studio.tasks.list(projectId) : []) {
+      if (item.status !== 'active') continue;
+      try { await dispatch('revokeTask', { projectId, authorizationId: item.authorizationId }, 'ui'); }
+      catch (error) { cleanup.push(error); }
     }
-    try { if (studio.active) await studio.seal(); if (studio.state().session) await studio.closeSession(); }
-    catch (error) { report.cleanupError = String(error); }
+    try { if (studio.active) await studio.seal(); } catch (error) { cleanup.push(error); }
+    try { if (studio.state().session) await studio.closeSession(); } catch (error) { cleanup.push(error); }
+    if (cleanup.length) {
+      report.passed = false;
+      report.cleanupError = cleanup.map(String).join('\n');
+    }
     await writeFile(path.join(studio.root, 'at39-live-result.json'), JSON.stringify(report, null, 2));
+    if (!report.error && cleanup.length) throw new AggregateError(cleanup, report.cleanupError);
   }
 }
