@@ -7,6 +7,7 @@ import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Studio } from '@/main/services/studio';
+import { verifyDailyArchive } from './daily-archive-journey';
 import { openWorkbenchTools } from './ui-layout';
 import { startProductSite } from '../fixtures/product-site';
 import { recordNativeWindow } from './native-window-evidence';
@@ -74,7 +75,16 @@ export async function runProductJourney(studio:Studio,reopen=false){
   try{
     await wait(async()=>frames.length,n=>n>0,'visible native-window capture');
     if(reopen&&process.env.BES_TEST_PHASE==='product-daily-reopen'){
-      const rows=studio.state().validations;
+      const [failed,...rows]=studio.state().validations;
+      assert.equal(failed.status,'failed');
+      assert.equal(failed.daily,undefined);
+      const before=studio.projects[0];
+      const previous=before.previousScript;
+      assert(previous?.delivery&&before.delivery);
+      assert.equal(previous.completedValidationId,rows[0].id);
+      assert.equal(failed.directory,before.scriptDirectory);
+      assert.equal(previous.directory,rows[0].directory);
+      assert.notEqual(previous.delivery.id,before.delivery.id);
       assert.deepEqual(rows.map(v=>v.status),['completed','cancelled','completed']);
       assert.equal(rows[1].daily,undefined);
       assert.notEqual(rows[0].daily?.file,rows[2].daily?.file);
@@ -84,14 +94,31 @@ export async function runProductJourney(studio:Studio,reopen=false){
         assert.equal(record.result?.inputSha256,createHash('sha256').update(JSON.stringify({year})).digest('hex'));
       }
       await expectTask('运行已有任务');
-      await wait(()=>read<boolean>("document.querySelector('[aria-label=日常运行]')?.innerText.includes('3 次')"),Boolean,'recovered history');
-      await click('查看本次结果');
+      await wait(()=>read<boolean>("document.querySelector('[aria-label=日常运行]')?.innerText.includes('4 次')"),Boolean,'recovered history');
+      await disclose('恢复上一版脚本 · 合成日常记录');
+      const restoreText=await read<string>("document.querySelector('.local-script[open]').innerText");
+      assert(restoreText.includes(previous.delivery.sha256)&&restoreText.includes(rows[0].id));
+      await click('确认恢复此版本');
+      await wait(()=>read<string>("document.querySelector('[aria-label=采集任务概览]')?.innerText||''"),s=>s.includes(previous.delivery!.sha256.slice(0,8))&&s.includes('其他脚本或环境'),'restored entry, latest failure kept separate');
+      await wait(()=>read<string>("document.querySelector('[aria-label=运行参数] strong')?.textContent||''"),s=>s==='合成日常记录','restored schema');
+      assert.deepEqual(studio.projects[0].delivery,previous.delivery);
+      assert.equal(studio.projects[0].scriptDirectory,previous.directory);
+      assert.deepEqual(studio.state().validations.map(v=>v.id),[failed,...rows].map(v=>v.id));
+      for(const version of [before.delivery,previous.delivery]){
+        const bytes=await readFile(path.join(studio.root,'script-'+version.id,'collect.mjs'));
+        assert.equal(createHash('sha256').update(bytes).digest('hex'),version.sha256);
+      }
+      report.restored={failed:failed.id,completed:rows[0].id,sha256:previous.delivery.sha256,history:4};
+      const success="document.querySelectorAll('#daily-history > details')[1]";
+      await clickExpression(success+".querySelector('summary')");
+      await click('查看本次结果',success);
       await wait(()=>read<boolean>("document.querySelector('[role=dialog] [aria-label=运行参数] pre')?.innerText.includes('2025')"),Boolean,'recovered input');
       const summary=await read<{run:string; labels:string[]; source:string}>(`(()=>{const outcome=document.querySelector('[aria-label="本次结果摘要"]');return {run:outcome.querySelector('small span').textContent,labels:[...outcome.querySelectorAll('dt')].map(el=>el.textContent),source:outcome.innerText}})()`);
       assert.equal(summary.run,rows[0].runId);
       assert.deepEqual(summary.labels,['脚本执行','数据归档','随跑检查','来源核验','人工判定']);
       assert(summary.source.includes('未绑定固定资料'));
       report.dailySummary=summary;
+      report.dailyArchive=await verifyDailyArchive(studio,click);
       report.passed=true;
       return report;
     }
@@ -144,7 +171,7 @@ export async function runProductJourney(studio:Studio,reopen=false){
         await click(button);
         await wait(()=>read<string>("document.querySelector('[aria-label=脚本交付授权]')?.innerText||''"),t=>t.includes(demo),'exact delivery scope');
         await click('确认授权交付并登记');
-        const authorization=await wait(()=>read<string>("document.querySelector('.task-grant:has(button) code')?.textContent||''"),Boolean,'single use grant');
+        const authorization=await wait(()=>read<string>("[...document.querySelectorAll('.task-grant:has(button)')].find(el=>el.innerText.includes('剩余 1 / 1 次'))?.querySelector('code')?.textContent||''"),Boolean,'single use grant');
         const result=await promisify(execFile)('node',['skills/browser-evidence-studio/scripts/deliver.mjs','--connection',path.join(studio.root,'connection','agent-connection.json'),'--script',scriptFile,'--project',studio.projects[0].id,'--profile',studio.profiles[0].id,'--run',demo,'--authorization',authorization],{windowsHide:true});
         const receipt=JSON.parse(result.stdout) as {status:string;id:string;sha256:string};
         assert.equal(receipt.status,'succeeded');
@@ -194,6 +221,18 @@ export async function runProductJourney(studio:Studio,reopen=false){
         await wait(async()=>studio.active,v=>!v,'sealed');
         await click('运行已有任务');
       }
+      const update=path.join(studio.root,'daily-update');
+      await mkdir(update);
+      const candidate=path.join(update,'collect.mjs');
+      await writeFile(candidate,source.replace('合成日常记录','合成新版候选').replace('const id=String(year);',"throw new Error('合成更新失败'); const id=String(year);"));
+      report.update=await deliver('授权更新脚本',candidate);
+      assert.notEqual(report.delivery.id,report.update.id);
+      await fill('采集年度','2025');
+      await click('运行脚本');
+      const failure=await wait(async()=>studio.state().validations[0],v=>v?.status==='failed','updated script failed');
+      assert.match((await studio.validation(failure.id)).result?.error??'',/合成更新失败/);
+      await click('结束并封存');
+      await wait(async()=>studio.active,v=>!v,'failed attempt sealed');
       report.passed=true;
       return report;
     }

@@ -14,6 +14,7 @@ export const formattedFiles = [
   'src/renderer/components/archive-table.tsx',
   'src/renderer/components/archive-table.css',
   'test/unit/archive-reader.test.ts',
+  'test/desktop/daily-archive-journey.ts',
   'test/renderer/archive-table.test.tsx',
   'src/shared/login-binding.ts',
   'src/runner/login-check.ts',
