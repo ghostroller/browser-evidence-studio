@@ -145,6 +145,40 @@ test('a slow ordinary report cannot replace the subsequently selected fixed exec
   expect(call.mock.calls.some(([method])=>method==='history')).toBe(false);
 });
 
+test('capture cancellation targets the visible operation independently of tools and other pending commands', async () => {
+  stubLayout();
+  const save = deferred<unknown>();
+  const active = { id: runA, projectId: 'project-1', profileId: 'profile-1', execution: 'ready', controller: 'human', leaseEpoch: 1, pages: [] };
+  let checkpoint: { id: string; phase: string } | null = null;
+  const call = vi.fn(async (method: string) => {
+    if (method === 'state') return { ...state, active: {...active, locked:!!checkpoint, checkpoint} };
+    if (method === 'presentation') return;
+    if (method === 'saveProfile') return save.promise;
+    if (method === 'cancelCheckpoint') { checkpoint = null; return {cancelled:true,operationId:'capture-2'}; }
+    return emptyWorkspace(method);
+  });
+  let changed = () => {};
+  setTestWorkbenchClient({call,bounds:vi.fn(),onChanged:listener=>{changed=listener;return ()=>{};}});
+  render(<ThemeProvider initial={{theme:'light',layout:{}}}><App/></ThemeProvider>);
+  await screen.findByText('Test project');
+  const button = () => screen.getByRole<HTMLButtonElement>('button',{name:'取消采集'});
+  fireEvent.click(screen.getByRole('button',{name:'保存登录状态'}));
+  checkpoint = {id:'capture-1',phase:'saving'};
+  changed();
+  await screen.findByText('正在保存原件');
+  expect(button().disabled).toBe(true);
+  checkpoint = {id:'capture-2',phase:'capturing'};
+  changed();
+  await waitFor(()=>expect(button().disabled).toBe(false));
+  expect((screen.getByRole('button',{name:'恢复人工输入'}) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(button());
+  await waitFor(()=>expect(screen.queryByText('取消采集')).toBeNull());
+  expect(call).toHaveBeenCalledWith('cancelCheckpoint',{runId:runA,operationId:'capture-2'});
+  expect((screen.getByRole('button',{name:'保存登录状态'}) as HTMLButtonElement).disabled).toBe(true);
+  expect(call.mock.calls.some(([method])=>method==='workingMaterialDraft')).toBe(false);
+  await act(async()=>{save.resolve({});});
+});
+
 test('urgent stop remains available during an unrelated pending request and targets the active run', async () => {
   stubLayout();
   const pendingSave = deferred<unknown>();

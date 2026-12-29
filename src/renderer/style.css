@@ -222,7 +222,9 @@
 .checkpoint-card strong { display: block; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
 .checkpoint-card small { display: block; margin-top: 3px; font-size: 12px; color: var(--muted-foreground); }
 .checkpoint-card p { margin-top: 4px; font-size: 12px; color: var(--muted-foreground); overflow-wrap: anywhere; }
-.checkpoint-progress { display: grid; gap: 6px; padding: 8px; border-left: 2px solid var(--info); background: var(--info-background); font-size: 12px; }
+.checkpoint-progress { display: flex; align-items: center; min-width: 0; gap: 8px; color: var(--foreground); }
+.checkpoint-progress > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.checkpoint-progress > button { height: 21px; min-height: 0; padding: 0 8px; font-size: 12px; }
 .selection-header { display: flex; align-items: center; gap: 6px; margin: 8px 0; }
 .code-input { font-family: Consolas, "Cascadia Code", monospace; font-size: 12px; }
 .execution-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
