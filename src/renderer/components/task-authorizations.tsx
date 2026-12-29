@@ -110,6 +110,9 @@ function AuthorizationPanel({
     'history-read',
     'results-read',
   ]);
+  const [executeRevision, setExecuteRevision] = useState<number>();
+  const staleExecute =
+    capabilities.includes('execute') && executeRevision !== (project?.revision ?? 0);
   const [minutes, setMinutes] = useState('2');
   const [operations, setOperations] = useState('20');
   const [originsText, setOriginsText] = useState('');
@@ -164,6 +167,7 @@ function AuthorizationPanel({
     !!projectId &&
     capabilities.length > 0 &&
     budgetReady &&
+    !staleExecute &&
     (!browser ||
       (scopeReady &&
         validOrigins &&
@@ -277,6 +281,9 @@ function AuthorizationPanel({
                     capabilities,
                     durationMs,
                     maxOperations,
+                    ...(capabilities.includes('execute')
+                      ? { expectedRevision: executeRevision }
+                      : {}),
                     ...(browser
                       ? { sessionId, profileId, leaseEpoch: lease, pageIds, origins }
                       : {}),
@@ -454,13 +461,17 @@ function AuthorizationPanel({
                 <input
                   type="checkbox"
                   checked={capabilities.includes(value)}
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    if (value === 'execute')
+                      setExecuteRevision(
+                        event.target.checked ? (project?.revision ?? 0) : undefined,
+                      );
                     setCapabilities((current) =>
                       event.target.checked
                         ? [...current, value]
                         : current.filter((item) => item !== value),
-                    )
-                  }
+                    );
+                  }}
                 />
                 {label}
               </label>
@@ -532,6 +543,9 @@ function AuthorizationPanel({
               </label>
               {capabilities.includes('execute') && (
                 <p className="hint">
+                  {staleExecute && (
+                    <span role="alert">任务版本已变化，请核对后重新勾选执行权限。</span>
+                  )}
                   登记脚本目录：<code>{project?.scriptDirectory || '未登记'}</code>
                 </p>
               )}

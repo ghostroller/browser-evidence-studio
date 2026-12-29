@@ -22,6 +22,59 @@ export function deliveryIssue(project: Project | undefined, profile: Profile | u
   return '';
 }
 
+export function RestoreScript({
+  project,
+  profiles,
+  disabled,
+  active,
+  restore,
+}: {
+  project: Project;
+  profiles: Profile[];
+  disabled: boolean;
+  active: boolean;
+  restore(id: string): void;
+}) {
+  const previous = project.previousScript;
+  const profile = profiles.find(
+    (item) => item.projectId === project.id && item.id === previous?.delivery?.profileId,
+  );
+  return (
+    <>
+      {project.retentionNotice && <p className="hint">{project.retentionNotice}</p>}
+      {previous && (
+        <details className="local-script" key={previous.id}>
+          <summary>恢复上一版脚本 · {previous.name}</summary>
+          <div className="form-stack">
+            <p>
+              保留于 {new Date(previous.retainedAt).toLocaleString()} ·{' '}
+              {previous.delivery ? '关联环境 ' + (profile?.name ?? '不可用') : previous.directory}
+            </p>
+            <code>{previous.delivery?.sha256 ?? previous.filesHash}</code>
+            <p>
+              {previous.completedValidationId
+                ? '此版本有已完成的运行 ' +
+                  previous.completedValidationId +
+                  '，不代表业务验收通过。'
+                : '仅核对过入口和文件，尚无已完成的日常运行。'}
+            </p>
+            <p>
+              恢复会替换当前运行入口并重新读取参数。保留当前登录核对要求和历次结果，不会自动运行。
+            </p>
+            {active && <p role="status">请先结束并封存当前录制或运行。</p>}
+            <Button
+              disabled={disabled || active || project.lifecycle === 'archived'}
+              onClick={() => restore(previous.id)}
+            >
+              确认恢复此版本
+            </Button>
+          </div>
+        </details>
+      )}
+    </>
+  );
+}
+
 export function CollectionTask({
   project,
   profile,

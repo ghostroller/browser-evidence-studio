@@ -1,6 +1,7 @@
 // Incremental formatting adoption: complete files, never edited line fragments.
 export const formattedFiles = [
   'src/main/services/script-delivery.ts',
+  'src/main/services/script-recovery.ts',
   'test/unit/script-delivery.test.ts',
   'src/shared/login-binding.ts',
   'src/runner/login-check.ts',

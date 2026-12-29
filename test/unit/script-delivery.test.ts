@@ -6,6 +6,11 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { startApi } from '@/main/api/server';
 import { Studio } from '@/main/services/studio';
 import { makeDispatch } from '@/main/services/dispatch';
+import { scriptUsage, retainPrevious } from '@/main/services/script-recovery';
+import { fingerprintWorkflow, fingerprintInput, loadWorkflow } from '@/runner/fingerprint';
+import { validateExecution } from '@/runner/validation';
+import type { ValidationRecord } from '@/main/services/validation-lifecycle';
+import type { Project } from '@/main/services/workspace-management';
 import { hashBytes } from '@/evidence/files';
 import { loginForRun } from '@/shared/login-binding';
 import type { StudioWindow } from '@/main/window';
@@ -220,4 +225,238 @@ test('invalid metadata, digest, CAS and revoked queued delivery leave the regist
     directory: installed.scriptDirectory,
   });
   expect(installed.scriptDirectory).not.toEqual(original.scriptDirectory);
+});
+
+test('explicit recovery verifies a retained delivery after restart and never transfers browser control', async () => {
+  const { studio, dispatch, projectId, profile, issue } = await fixture();
+  await dispatch('deliverScript', await issue(), 'api');
+  const first = studio.projects[0];
+  await dispatch('updateProject', {
+    projectId,
+    expectedRevision: first.revision,
+    loginBinding: { profileId: profile.id, entry: 'https://example.test/orders', account: 'A' },
+  });
+  await dispatch(
+    'deliverScript',
+    await issue(source.replace('合成采集', '新版采集').replace('year', 'limit')),
+    'api',
+  );
+  const second = studio.projects[0];
+  expect(second.previousScript).toMatchObject({
+    name: '合成采集',
+    directory: first.scriptDirectory,
+    delivery: first.delivery,
+  });
+  const request = {
+    projectId,
+    expectedRevision: second.revision,
+    previousId: second.previousScript!.id,
+    operationId: randomUUID(),
+  };
+  const reopened = new Studio(studio.root, {} as StudioWindow, '');
+  await reopened.init();
+  const restored = makeDispatch(reopened);
+  await expect(restored('restoreScript', request, 'api')).rejects.toThrow(/trusted/);
+  await expect(restored('restoreScript', { ...request, previousId: randomUUID() })).rejects.toThrow(
+    /待恢复/,
+  );
+  await expect(restored('restoreScript', { ...request, expectedRevision: 1 })).rejects.toThrow(
+    /修改/,
+  );
+  await expect(restored('restoreScript', { ...request, directory: 'replacement' })).rejects.toThrow(
+    /仅接受/,
+  );
+  expect(reopened.projects[0].delivery).toEqual(second.delivery);
+  const browser = await reopened.tasks.issue(
+    { projectId, profileId: profile.id, sessionId: 'test', directory: second.scriptDirectory },
+    {
+      origins: ['https://example.test'],
+      pages: [{ pageId: 'page', targetId: 'target' }],
+      capabilities: ['execute'],
+      durationMs: 60000,
+      maxOperations: 2,
+    },
+  );
+  await expect(restored('restoreScript', request)).rejects.toThrow(/撤销浏览器/);
+  reopened.tasks.revoke(browser.authorizationId);
+  await restored('restoreScript', request);
+  await restored('restoreScript', request);
+  expect(reopened.projects[0]).toMatchObject({
+    delivery: first.delivery,
+    revision: second.revision! + 1,
+    loginBinding: { account: 'A', profileId: profile.id, directory: first.scriptDirectory },
+  });
+  expect(reopened.projects[0].previousScript).toBeUndefined();
+  expect(reopened.state()).toMatchObject({ session: null, active: null, validations: [] });
+  expect((await restored('workflowInputSchema', { projectId })).sourceText).toBe(source);
+  expect(await readFile(path.join(second.scriptDirectory!, 'collect.mjs'), 'utf8')).toContain(
+    '新版采集',
+  );
+  await expect(
+    reopened.authorizeTask({
+      projectId,
+      expectedRevision: second.revision,
+      capabilities: ['execute'],
+    }),
+  ).rejects.toThrow(/重新核对/);
+});
+
+test('a changed external script cannot be restored and a damaged current script cannot replace the previous copy', async () => {
+  const { studio, dispatch, projectId, issue } = await fixture();
+  const directory = await mkdtemp(path.join(studio.root, 'external-'));
+  await writeFile(path.join(directory, 'collect.mjs'), source);
+  await dispatch('updateProject', { projectId, expectedRevision: 1, scriptDirectory: directory });
+  await dispatch('deliverScript', await issue(source + '// two'), 'api');
+  const second = studio.projects[0];
+  await writeFile(path.join(second.scriptDirectory!, 'collect.mjs'), 'damaged');
+  await dispatch('deliverScript', await issue(source + '// three'), 'api');
+  const third = studio.projects[0];
+  expect(third.previousScript).toEqual(second.previousScript);
+  expect(third.retentionNotice).toContain('损坏');
+  const request = {
+    projectId,
+    expectedRevision: third.revision,
+    previousId: third.previousScript!.id,
+  };
+  await writeFile(path.join(directory, 'collect.mjs'), source + '// edited');
+  await expect(dispatch('restoreScript', request)).rejects.toThrow(/已改变/);
+  expect(studio.projects[0]).toEqual(third);
+  await writeFile(path.join(directory, 'collect.mjs'), source);
+  await dispatch('restoreScript', request);
+  expect(studio.projects[0].scriptDirectory).toBe(directory);
+  expect(studio.projects[0].delivery).toBeUndefined();
+});
+
+test('malformed delivery metadata fails closed without overwriting the original manifest', async () => {
+  const { studio, dispatch, projectId } = await fixture();
+  const file = path.join(studio.root, 'workspace.json');
+  const workspace = JSON.parse(await readFile(file, 'utf8')) as {
+    projects: Record<string, unknown>[];
+  };
+  for (const broken of [{ delivery: null }, { delivery: {} }, { previousScript: { id: 'bad' } }]) {
+    const bytes = JSON.stringify({
+      ...workspace,
+      projects: [{ ...workspace.projects[0], ...broken }],
+    });
+    await writeFile(file, bytes);
+    await expect(
+      dispatch('updateProject', { projectId, expectedRevision: 1, name: 'overwrite' }),
+    ).rejects.toThrow(/损坏/);
+    expect(await readFile(file, 'utf8')).toBe(bytes);
+  }
+});
+
+test('cancelling a queued HTTP delivery cannot publish it later', async () => {
+  const { studio, api, credentials, projectId, issue } = await fixture();
+  const { instanceId, authorizationId, sha256 } = await issue();
+  const headers = {
+    Authorization: 'Bearer ' + credentials.token,
+    'Content-Type': 'application/json',
+  };
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const held = studio.serialized(() => blocked);
+  try {
+    const response = await fetch(
+      api.address + '/v1/projects/' + projectId + '/operations/deliverScript',
+      { method: 'POST', headers, body: JSON.stringify({ instanceId, authorizationId, sha256 }) },
+    );
+    const { jobId } = (await response.json()) as { jobId: string };
+    const job = api.address + '/v1/jobs/' + jobId;
+    await vi.waitFor(() => expect(studio.tasks.get(authorizationId).remainingOperations).toBe(0));
+    await fetch(job + '/cancel', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ authorizationId }),
+    });
+    await vi.waitFor(async () => {
+      const poll = await fetch(job + '?authorizationId=' + authorizationId, { headers });
+      expect(await poll.json()).toMatchObject({ status: 'cancelled' });
+    });
+  } finally {
+    release();
+    await held;
+  }
+  await studio.serialized(async () => undefined);
+  expect(studio.projects[0].scriptDirectory).toBeUndefined();
+});
+
+test('only the same daily script version with a complete verified report supersedes an earlier successful version', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'bes-version-'));
+  closing.push(() => rm(root, { recursive: true, force: true }));
+  const directory = await mkdtemp(path.join(root, 'first-'));
+  await writeFile(path.join(directory, 'collect.mjs'), source);
+  const { entryPath, manifest } = await loadWorkflow(directory);
+  const fingerprint = await fingerprintWorkflow(directory);
+  const filesHash = fingerprintInput(fingerprint.files);
+  const facts = {
+    manifest,
+    checkpoints: [],
+    datasets: [],
+    assertions: [],
+    fingerprintBefore: fingerprint,
+    fingerprintAfter: fingerprint,
+  };
+  const startedAt = '2026-01-01T00:00:00.000Z';
+  const record: ValidationRecord = {
+    projectId: 'one',
+    profileId: 'profile',
+    directory,
+    id: 'completed',
+    runId: 'r',
+    startedAt,
+    status: 'completed',
+    executionMode: 'from-start-validation',
+    recovery: { state: 'verified' },
+    result: {
+      ...facts,
+      entryPath,
+      startedAt,
+      inputSha256: 'input',
+      finishedAt: startedAt,
+      durationMs: 1,
+      status: 'completed',
+      humanAttempts: [],
+      runtimeNodeVersion: null,
+      validation: validateExecution({ ...facts, execution: 'completed', knownSourceRefs: [] }),
+    },
+  };
+  const attempts: ValidationRecord[] = [
+    { ...record, id: 'foreign', projectId: 'other' },
+    { ...record, id: 'interactive', executionMode: 'current-page-test' },
+  ];
+  expect(scriptUsage(attempts, 'one', directory, filesHash)).toEqual({ attempted: false });
+  attempts.push(record);
+  expect(scriptUsage(attempts, 'one', directory, 'other').completedValidationId).toBeUndefined();
+  expect(
+    scriptUsage([{ ...record, recovery: { state: 'invalid' } }], 'one', directory, filesHash)
+      .completedValidationId,
+  ).toBeUndefined();
+  const host = {
+    root,
+    state: () => ({}),
+    projects: [],
+    profiles: [],
+    scriptUsage: (id: string, dir: string, hash: string) => scriptUsage(attempts, id, dir, hash),
+  };
+  const project: Project = {
+    id: 'one',
+    name: 'synthetic',
+    objective: '',
+    createdAt: startedAt,
+    scriptDirectory: directory,
+  };
+  await retainPrevious(host, project);
+  expect(project.previousScript?.completedValidationId).toBe('completed');
+  const next = await mkdtemp(path.join(root, 'second-'));
+  await writeFile(path.join(next, 'collect.mjs'), source + '// next');
+  project.scriptDirectory = next;
+  await retainPrevious(host, project);
+  expect(project.previousScript?.directory).toBe(directory);
+  attempts.push({ ...record, directory: next, id: 'failed', status: 'failed', result: undefined });
+  await retainPrevious(host, project);
+  expect(project.previousScript?.directory).toBe(directory);
+  expect(project.retentionNotice).toMatch(/成功运行/);
 });

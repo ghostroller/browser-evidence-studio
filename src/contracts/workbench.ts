@@ -74,6 +74,7 @@ export interface WorkbenchMethods extends WorkbenchProjectMethods {
   inspectRunRecovery: WorkbenchOperation<{ runId: string }, Awaited<ReturnType<typeof inspectRunRecovery>>>;
   recoverRun: WorkbenchOperation<{ runId: string; expectedFingerprint: WriterLockInspection['lockFingerprint'] }, Awaited<ReturnType<typeof recoverRun>>>;
   recoverRunIndexes: WorkbenchOperation<{ runId: string; expectedFingerprint: WriterLockInspection['lockFingerprint'] }, Awaited<ReturnType<typeof recoverRunIndexes>>>;
+  restoreScript: WorkbenchOperation<Operation & ProjectInput & {expectedRevision:number;previousId:string},Project>;
   workflowInputSchema: WorkbenchOperation<ProjectInput & {directory?: string}, { sourceText?:string; schema: JsonValue; scriptFingerprint?:string; protocol?:number; name?:string; entryKind?:'standalone'|'workflow' }>;
   taskAuthorizations: WorkbenchOperation<ProjectInput, { instanceId: string; items: TaskAuthorization[] }>;
   authorizeTask: WorkbenchOperation<AuthorizeTaskInput, TaskAuthorizationResult>;
