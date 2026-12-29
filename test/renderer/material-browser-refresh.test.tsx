@@ -5,6 +5,8 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { MaterialWorkbench } from '@/renderer/components/material-workbench';
 import { memoryEditorStorage, type MaterialEditorCall, type MaterialWorkbenchClient } from '@/renderer/lib/material-workbench-client';
 import type { CheckpointCard } from '@/contracts/materials';
+import type { RevisionSummary } from '@/contracts/workbench-project';
+import { deferred } from './material-harness';
 
 const position={recordingId:'recording',pageId:'page',documentId:'doc',streamEpoch:'epoch',sourceTimeMs:1000,eventSeq:1};
 afterEach(cleanup);
@@ -13,11 +15,12 @@ function fixture(empty=false) {
   let cards:CheckpointCard[]=empty?[]:[{id:'card',title:'Original title',notes:'',kind:'observation',anchor:position,capturedAt:new Date(1000).toISOString(),createdAt:new Date(1000).toISOString(),requirementIds:[],annotationIds:[]}];
   let delay:(()=>Promise<void>)|undefined;
   const draft=()=>({draftId:'draft',draftRevision:revision,taskBrief:{objective:'Goal',scope:''}});
+  const listRevisions = vi.fn(async (): Promise<RevisionSummary[]> => []);
   const call=vi.fn(async(method:string,body:any={})=>{
     if(method==='workingMaterialDraft'||method==='materialDraft')return draft();
     if(method==='materialCatalog')return {catalogRevision:1,workingDraftId:'draft',drafts:{draft:{name:'Current'}},revisions:{},recordings:{}};
     if(method==='materialDrafts')return {items:[draft()],outputTruncated:false};
-    if(method==='materialRevisions')return {items:[],outputTruncated:false};
+    if(method==='materialRevisions')return {items:await listRevisions(),outputTruncated:false};
     if(method==='materialEntity')return {item:structuredClone(cards.find(card=>card.id===body.entityId)),draftRevision:revision};
     if(method==='materialCollection'){
       const items=body.collection==='checkpoints'?structuredClone(cards):body.collection==='recordingRefs'?['recording']:[];
@@ -35,8 +38,66 @@ function fixture(empty=false) {
   const props={projectId:'project',client,writable:true,refreshToken:0,position,onOpenReplay:vi.fn(),onSelectTarget:vi.fn()};
   const view=render(<MaterialWorkbench {...props}/>);
   const ready=async()=>{await screen.findByRole('button',{name:'保存修改'});await waitFor(()=>expect(screen.queryByText('读取工作副本')).toBeNull());};
-  return {call,props,view,ready,cards:()=>cards,setDelay:(value?:()=>Promise<void>)=>{delay=value;},update:()=>{revision++;cards=cards.map(card=>({...card,title:'Server title'}));}};
+  return {call,props,view,ready,listRevisions,cards:()=>cards,setDelay:(value?:()=>Promise<void>)=>{delay=value;},update:()=>{revision++;cards=cards.map(card=>({...card,title:'Server title'}));}};
 }
+const fixed: RevisionSummary = { revisionId: 'fixed', status: 'available', author: 'human', contentHash: 'hash', createdAt: '2026-12-29T12:00:00Z', displayNumber: 3 };
+
+test('the cached draft name does not make a pending or failed archive read look empty', async () => {
+  const f = fixture();
+  await screen.findByText(/Current · 已保存/);
+  const gate = deferred<void>();
+  f.listRevisions.mockImplementationOnce(async () => { await gate.promise; throw new Error('synthetic list refusal'); })
+    .mockResolvedValueOnce([fixed]);
+  f.view.rerender(<MaterialWorkbench {...f.props} view="archives"/>);
+  await screen.findByText('正在读取存档目录…');
+  expect(screen.queryByText('还没有存档版本')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '工作副本' }));
+  expect(screen.queryByText('还没有工作副本')).toBeNull();
+  await act(async () => gate.resolve());
+  await screen.findByText(/synthetic list refusal/);
+  expect(screen.queryByText('还没有工作副本')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '原始录制' }));
+  expect(screen.queryByText(/synthetic list refusal/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '资料版本' }));
+  fireEvent.click(screen.getByRole('button', { name: '重试读取存档' }));
+  await screen.findByText(/V3 未命名版本/);
+  expect(screen.queryByText(/synthetic list refusal/)).toBeNull();
+  expect(f.listRevisions).toHaveBeenCalledTimes(2);
+});
+
+test('a late list cannot replace a newer empty archive or cross the project boundary', async () => {
+  const f = fixture();
+  await screen.findByText(/Current · 已保存/);
+  const oldRead = deferred<RevisionSummary[]>(), nextRead = deferred<RevisionSummary[]>();
+  f.listRevisions.mockReturnValueOnce(oldRead.promise).mockResolvedValueOnce([])
+    .mockReturnValueOnce(nextRead.promise).mockResolvedValueOnce([fixed]);
+  f.view.rerender(<MaterialWorkbench {...f.props} view="archives"/>);
+  fireEvent.click(screen.getByRole('button', { name: '刷新存档' }));
+  await screen.findByText('还没有存档版本');
+  await act(async () => oldRead.resolve([fixed]));
+  expect(screen.queryByText(/V3 未命名版本/)).toBeNull();
+  f.view.rerender(<MaterialWorkbench {...f.props} view="archives" refreshToken={1}/>);
+  await screen.findByText('正在读取存档目录…');
+  f.view.rerender(<MaterialWorkbench {...f.props} view="archives" projectId="other" refreshToken={1}/>);
+  await screen.findByText(/V3 未命名版本/);
+  await act(async () => nextRead.resolve([]));
+  expect(screen.queryByText('还没有存档版本')).toBeNull();
+  expect(screen.getByText(/V3 未命名版本/)).toBeTruthy();
+});
+
+test('a slower stream of archive responses still displays each newly completed read', async () => {
+  const f = fixture();
+  await screen.findByText(/Current · 已保存/);
+  const first = deferred<RevisionSummary[]>(), second = deferred<RevisionSummary[]>();
+  f.listRevisions.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  f.view.rerender(<MaterialWorkbench {...f.props} view="archives"/>);
+  f.view.rerender(<MaterialWorkbench {...f.props} view="archives" refreshToken={1}/>);
+  await act(async () => first.resolve([fixed]));
+  await screen.findByText(/V3 未命名版本/);
+  await act(async () => second.resolve([]));
+  await screen.findByText('还没有存档版本');
+});
+
 test('switching to archives during an external read keeps the same draft refresh alive',async()=>{
   const f=fixture();await f.ready();
   expect(f.call.mock.calls.some(([method])=>method==='materialRevisions')).toBe(false);

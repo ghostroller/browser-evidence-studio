@@ -12,7 +12,7 @@ import type { DataRule, FieldSourceProof } from '@/contracts/workflow';
 import type { SelectionReceipt, SelectionRequest } from '@/renderer/selection-session';
 import { X } from 'lucide-react';
 import { IconButton } from './ui/icon-button';
-import { MaterialArchivePanel, type ArchiveExitGuard } from './material-archive';
+import { MaterialArchivePanel, type ArchiveExitGuard, type ArchiveListState } from './material-archive';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
@@ -61,6 +61,7 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
   }) as ScopedWorkbenchCall<{ projectId: string }>, [nativeCall]);
   const [drafts, setDrafts] = useState<Page<DraftSummary>>({ items: [], outputTruncated: false });
   const [revisions, setRevisions] = useState<Page<RevisionSummary>>({ items: [], outputTruncated: false });
+  const [listState, setListState] = useState<ArchiveListState>({ status: 'loading' });
   const [draft, setDraft] = useState<Draft | null>(null);
   const [pages, setPages] = useState(empty);
   const entityCache = useRef<Record<string, Record<string, any>>>({});
@@ -162,6 +163,7 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
   const [mapping,setMapping]=useState<any>(null);
   const [conflict, setConflict] = useState<Draft | null>(null);
   const listRequest = useRef(0);
+  const completedListRequest = useRef(0);
   const revisionRequest=useRef(0);
   const selectionRequest = useRef(0);
   const pendingSelection = useRef<(SelectionRequest & { action: 'set'|'append' }) | null>(null);
@@ -229,26 +231,33 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
     storage.setItem(`bes.activeDraft.${snapshot.projectId}`,snapshot.draftId);
   };
   const call = useMemo(() => scopedMaterialCall(client, projectId), [client, projectId]);
-  const refreshCatalog = useCallback(async (token: number) => {
-    const next = await call('materialCatalog');
-    if (token === listRequest.current && ownsSession()) {
-      catalogSession.current = editorSessionId;
-      setCatalog(next);
-    }
-  }, [call, editorSessionId]);
-  const refreshLists = useCallback(async () => {
+  const refreshLists = useCallback(async (background = false) => {
     if(!ownsSession())return;
     const token = ++listRequest.current;
+    // Allow successive browser notifications to make progress, but a manual
+    // refresh or a confirmed write must supersede all previously started reads.
+    if (!background) completedListRequest.current = token - 1;
+    const current = () => ownsSession() && token > completedListRequest.current;
+    setListState({ status: 'loading' });
     try { const [nextDrafts, nextRevisions] = await Promise.all([
       call('materialDrafts', { limit: 50, maxBytes: 24576 }), call('materialRevisions', { limit: 50, maxBytes: 24576 }),
     ]);
       await client.waitAfterWrite?.(nextRevisions);
-      if (token !== listRequest.current || !ownsSession()) return;
+      if (!current()) return;
+      const nextCatalog = await call('materialCatalog');
+      if (!current()) return;
+      completedListRequest.current = token;
+      catalogSession.current = editorSessionId;
+      setCatalog(nextCatalog);
       setDrafts(nextDrafts);
       setRevisions(nextRevisions);
-      await refreshCatalog(token);
-    } catch (failure) { if (token === listRequest.current && ownsSession()) setError(String(failure)); }
-  }, [call, refreshCatalog, editorSessionId]);
+      setListState({ status: 'ready' });
+    } catch (failure) {
+      if (!current()) return;
+      completedListRequest.current = token;
+      setListState({ status: 'failed', error: String(failure) });
+    }
+  }, [call, client, editorSessionId]);
   const loadCollection = useCallback(async (selected: Draft, collection: Collection, token: number, cursor?: string) => {
     if(!ownsSession()||selectionRequest.current!==token)return;
     const result: Page<any> = await call('materialCollection', { kind: 'draft', draftId: selected.draftId, collection, cursor, limit: 50, maxBytes: EDITOR_COLLECTION_BYTES });
@@ -320,18 +329,25 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
   }, [projectId, call, editorSessionId]);
   const archiveOpen = view === 'archives';
   const needsCatalog = archiveOpen || !!draft;
+  useLayoutEffect(() => {
+    setListState({ status: 'loading' });
+    return () => { completedListRequest.current = ++listRequest.current; };
+  }, [archiveOpen, projectId, client]);
   useEffect(() => {
     if (!projectId || !needsCatalog) return;
-    if (archiveOpen) void refreshLists();
+    if (archiveOpen) void refreshLists(true);
     else {
       // Only the current copy's display name is needed outside the archive.
       const token = ++listRequest.current;
-      void refreshCatalog(token).catch(failure => {
+      void call('materialCatalog').then(next => {
+        if (token !== listRequest.current || !ownsSession()) return;
+        catalogSession.current = editorSessionId;
+        setCatalog(next);
+      }).catch(failure => {
         if (token === listRequest.current && ownsSession()) setError(String(failure));
       });
     }
-    return () => { ++listRequest.current; };
-  }, [archiveOpen, needsCatalog, projectId, refreshLists, refreshCatalog, refreshToken]);
+  }, [archiveOpen, needsCatalog, projectId, refreshLists, call, editorSessionId, refreshToken]);
   useEffect(()=>{
     if(!draft||draftRef.current?.draftId!==draft.draftId||scopeRef.current!==projectId)return;
     try{persistSnapshot(currentSnapshot(draft));}
@@ -863,7 +879,7 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
     {recoveryOperations.length>0&&<div className="button-row material-confirm">{recoveryOperations.map(item=><Button key={item.operationId} onClick={()=>setRetryCapture(item)}>恢复采集操作 {item.operationId.slice(0,8)}</Button>)}</div>}
     <div hidden={view!=='archives'}>
       <MaterialArchivePanel active={view==='archives'} key={editorSessionId} catalog={catalogSession.current===editorSessionId?catalog:null} drafts={drafts} revisions={revisions} viewedRevision={viewedRevision} viewedPages={viewedPages} pending={pending} draftReady={!!draft} recordingArchive={recordingArchive} recordingGuardRef={recordingGuardRef} exitGuardRef={archiveExit}
-        onRefresh={refreshLists} onPrepareArchive={prepareArchive} recoveringPublication={!!publication.current} publicationOpen={archivePrompt}
+        listState={listState} onRefresh={refreshLists} onPrepareArchive={prepareArchive} recoveringPublication={!!publication.current} publicationOpen={archivePrompt}
         archivePrompt={archivePrompt ? <section className="archive-publish-confirm" role="region" aria-label="确认存档范围"><h3>固定当前工作副本</h3><p>将「{catalog?.drafts?.[draft?.draftId??'']?.name||'当前工作副本'}」中的保存点、字段、注释、任务目标与引用录制保存为一致快照。</p><Label>版本名称<Input value={archiveName} onChange={event=>setArchiveName(event.target.value)}/></Label>{archiveImpact.length>0&&<p>以下录制尚未结束：{archiveImpact.join('、')}。结束后保留浏览页面。</p>}<div className="button-row"><Button disabled={!!pending} onClick={()=>run(confirmArchive)}>{archiveImpact.length?'结束这段录制并保存版本（保留页面）':'确认保存存档版本'}</Button><Button disabled={!!pending} onClick={()=>{setArchivePrompt(false);setArchiveName('');setArchiveImpact([]);onEditWorkspace?.();}}>返回继续编辑</Button></div></section> : null}
         onViewRevision={viewRevision} onClearRevision={()=>{++revisionRequest.current;setViewedRevision(null);setViewedPages(empty());}}
         onReturnToWorkspace={()=>{setViewedRevision(null);onEditWorkspace?.();}} onCreateDraft={createDraft} onCopyDraft={copyWorkingDraft} onSwitchDraft={switchDraft} onManage={manage} onMore={moreList} onMoreRevision={moreRevisionCollection} onOpenReplay={onOpenReplay}
