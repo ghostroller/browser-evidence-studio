@@ -89,7 +89,6 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
   private closeTask?:Promise<void>;
   protected observer!:Browser;
   protected queue:Promise<unknown>=Promise.resolve();
-  protected historyRun?:string;
   protected workflow?:WorkflowHandle;
   protected workflowSettlement?:Promise<void>;
   protected workflowStarting?:{abort:AbortController;gate?:GateTransport;done:Promise<void>;finish:()=>void};
@@ -604,7 +603,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     if(operation.fingerprint)ensure(operation.fingerprint===this.authoringIdentity(body),'Operation request identity changed',409);
     return operation;
   }
-  protected async recoverAuthoringReceipt(operation:any){
+  protected async recoverAuthoringReceipt(operation:any, writer = false){
     if(operation.receiptId)return;
     let cursor:string|undefined;
     do{const checkpoints=await this.reader(operation.recordingId).checkpoints({limit:100,maxBytes:32768,cursor,fields:['pageId','navigationGeneration','captureConsistency','/metadata/authoring','/metadata/captureOutcome']});
@@ -615,7 +614,13 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
         ensure(author.projectId===operation.projectId&&author.draftId===operation.draftId&&author.recordingId===operation.recordingId&&author.fingerprint===operation.fingerprint&&author.appInstanceId===operation.appInstanceId&&JSON.stringify(author.source)===JSON.stringify(operation.source),'原始收据的操作身份不一致，保存状态仍未知',409);
         operation.receiptId=found.id;
         const interruption=authoringInterruption(found['/metadata/captureOutcome']??found.metadata?.captureOutcome);
-        if(interruption){Object.assign(operation,interruption);return;}
+        if(interruption){
+          Object.assign(operation,interruption);
+          // A live writer will commit its own journal. After a crash, remember
+          // the terminal receipt so the recovery list does not offer it again.
+          if(writer||!this.authoringTasks.has(operation.operationId))await atomicJson(this.authoringFile(operation),operation);
+          return;
+        }
         operation.stage='receipt-saved';if(operation.fingerprint&&(found.captureConsistency!=='consistent'||found.pageId!==operation.source?.pageId||found.navigationGeneration!==operation.source?.generation))operation.sourceExpired=true;return;
       }cursor=checkpoints.nextCursor;
     }while(cursor);
@@ -680,9 +685,11 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     const run=this.active;ensure(!run||run.controller==='human','Authoring requires human ownership',409);
     const file=this.authoringFile(body);await mkdir(path.dirname(file),{recursive:true});let operation=await this.readAuthoring(body);
     if(operation){
-      try{await this.recoverAuthoringReceipt(operation);}catch(error){return {stage:'unknown',status:'partial',operationId:body.operationId,reason:'原件读取失败，无法确认是否已采集：'+String(error)};}
+      try{await this.recoverAuthoringReceipt(operation,true);}catch(error){return {stage:'unknown',status:'partial',operationId:body.operationId,reason:'原件读取失败，无法确认是否已采集：'+String(error)};}
       if(!operation.receiptId&&(operation.stage==='acquiring'||operation.stage==='unknown'||operation.appInstanceId&&operation.appInstanceId!==this.instanceId)){operation.stage='interrupted';operation.reason='原采集执行者已结束，未查得原始收据；请重新选择。';await atomicJson(file,operation);}
-      if(operation.stage==='interrupted')return {stage:'interrupted',status:'partial',operationId:body.operationId,receiptId:operation.receiptId,reason:operation.reason};
+      if(operation.stage==='interrupted'){
+        return {stage:'interrupted',status:'partial',operationId:body.operationId,receiptId:operation.receiptId,reason:operation.reason};
+      }
     }
     if(!operation){
       ensure(run&&run.projectId===body.projectId,'Start recording in this project before creating a live savepoint',409);const page=this.current();
@@ -796,7 +803,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     }
   }
   reader(runId:string){ensure(this.runs.some(r=>r.id===runId),'Unknown run',404);return new EvidenceReader(path.join(this.root,'runs',runId));}
-  async history(runId:string){const reader=this.reader(runId);this.historyRun=runId;return {summary:await reader.summary(),checkpoints:await reader.checkpoints({limit:100,maxBytes:32768}),events:await reader.events({limit:50,maxBytes:16000}),gaps:await reader.gaps({limit:20}),validations:this.validations.filter(record=>record.runId===runId).map(record=>({id:record.id,status:record.status,validation:record.result?.validation,artifactId:record.artifactId}))};}
+  async history(runId:string){const reader=this.reader(runId);return {summary:await reader.summary(),checkpoints:await reader.checkpoints({limit:100,maxBytes:32768}),events:await reader.events({limit:50,maxBytes:16000}),gaps:await reader.gaps({limit:20}),validations:this.validations.filter(record=>record.runId===runId).map(record=>({id:record.id,status:record.status,validation:record.result?.validation,artifactId:record.artifactId}))};}
   async syntheticSite(){if(!this.fixture){const {startFixture}=await import('../../../test/fixtures/site');this.fixture=await startFixture();}return {url:this.fixture.url};}
   async replay(body:any){
     const reader=this.reader(body.runId),replayActive=this.active;if(replayActive&&replayActive.id===body.runId)await replayActive.store.flush();

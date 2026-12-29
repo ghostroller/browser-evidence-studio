@@ -38,6 +38,8 @@ it.each(['cancelled','timed-out'])('retains %s receipts without adding a card, i
  await writeFile(journal,JSON.stringify(operation));
  f.studio.instanceId='restart';
  expect(await f.studio.authoringOperation(f.body)).toMatchObject({stage:'interrupted',receiptId:result.receiptId});
+ expect(JSON.parse(await readFile(journal,'utf8'))).toMatchObject({stage:'interrupted',receiptId:result.receiptId});
+ expect((await f.studio.authoringRecovery({projectId:'project',draftId:f.draft.draftId})).items).toEqual([]);
  expect(await f.studio.captureAndAuthor(f.body)).toMatchObject({stage:'interrupted',receiptId:result.receiptId});
  expect(f.studio.checkpoint).toHaveBeenCalledTimes(1);
  expect((await f.materials.service.getDraft('project',f.draft.draftId)).content.checkpoints).toHaveLength(0);

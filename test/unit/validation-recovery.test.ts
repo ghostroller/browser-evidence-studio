@@ -7,7 +7,7 @@ import { EvidenceStore } from '@/evidence/store';
 import { EvidenceReader } from '@/evidence/reader';
 import { evidenceSources } from '@/evidence/index';
 import { hashBytes, jsonLines } from '@/evidence/files';
-import { fingerprintInput, fingerprintWorkflow } from '@/runner/fingerprint';
+import { fingerprintInput, fingerprintWorkflow, loadWorkflow } from '@/runner/fingerprint';
 import { GateTransport, type ProtocolTransport } from '@/runner/gate';
 import { startWorkflow, type RunnerHooks, type WorkflowPrepared, type WorkflowRunResult } from '@/runner/manager';
 import { validateExecution } from '@/runner/validation';
@@ -51,6 +51,33 @@ async function fixture(action: (f: {
     await rm(root, { recursive: true, force: true });
   }
 }
+
+test('recovery preserves old and new standalone results but rejects an unearned pass',async()=>{
+  await fixture(async f=>{
+    const directory=path.join(f.root,'standalone');
+    await mkdir(directory);
+    await writeFile(path.join(directory,'collect.mjs'),'export async function collect(){return []}');
+    const {manifest,entryPath}=await loadWorkflow(directory);
+    const fingerprintBefore=await fingerprintWorkflow(directory,path.join(f.directory,'pnpm-lock.yaml'));
+    const prepared={...f.prepared,manifest,entryPath,fingerprintBefore};
+    for(const id of ['old','new','invalid']){
+      const record=await registerValidation(f.store,{id,directory,runId:f.record.runId,projectId:f.record.projectId,profileId:f.record.profileId},prepared);
+      const current={...prepared,status:'completed' as const,finishedAt:new Date().toISOString(),durationMs:1,runtimeNodeVersion:process.versions.node,
+        fingerprintAfter:fingerprintBefore,checkpoints:[],assertions:[],datasets:[],humanAttempts:[]};
+      const validation=validateExecution({...current,execution:current.status,knownSourceRefs:[]});
+      if(id==='old')validation.requirements.push({id:'development',checkpointKey:'development',coverageVerdict:'not-run',assertionVerdict:'not-run',checks:[]});
+      if(id==='invalid')validation.overall='pass';
+      await commitValidation(f.store,record,{...current,validation});
+    }
+    const {records}=await f.recover();
+    const old=records.find(item=>item.id==='old'), current=records.find(item=>item.id==='new'), invalid=records.find(item=>item.id==='invalid');
+    assert.equal(old?.result?.validation.requirements[0].id,'development');
+    assert.deepEqual(current?.result?.validation.requirements,[]);
+    assert.equal(current?.result?.validation.overall,'not-run');
+    assert.equal(invalid?.recovery?.state,'invalid');
+    assert.equal(invalid?.result,undefined);
+  });
+});
 
 test('registered and running executions recover as interrupted without trusting a cached pass', async () => {
   await fixture(async f => {

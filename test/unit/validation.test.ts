@@ -154,6 +154,23 @@ test('standalone worker cannot submit a legacy checkpoint',async()=>{
   },true);
 });
 
+test('legacy schema files still reject invalid input before launch and invalid output before completion',async()=>{
+  await withWorker(`
+    import { parentPort } from 'node:worker_threads';
+    parentPort.postMessage({type:'complete',output:'bad',nodeVersion:process.versions.node});
+    setInterval(()=>{},100);
+  `,async(directory,workerPath,transport)=>{
+    await writeFile(path.join(directory,'workflow.json'),JSON.stringify({...manifest,inputSchema:'number.json',outputSchema:'number.json'}));
+    await writeFile(path.join(directory,'number.json'),JSON.stringify({type:'number'}));
+    const options={directory,workerPath,transport,targetId:'explicit-target',hooks};
+    await assert.rejects(startWorkflow({...options,input:'bad'}),/input violates schema/);
+    const result=await (await startWorkflow({...options,input:1})).done;
+    assert.equal(result.status,'failed');
+    assert.match(result.error??'',/Output violates schema/);
+    assert.equal(result.validation.overall,'fail');
+  });
+});
+
 test('a real worker exiting without completion cannot produce a validation pass', async () => {
   await withWorker('process.exit(0);', async (directory, workerPath, transport) => {
     const handle = await startWorkflow({ directory, workerPath, transport, targetId: 'explicit-target', input: {}, hooks });
