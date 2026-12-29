@@ -75,6 +75,14 @@ export function makeDispatch(studio:Studio){
     const execute=async()=>{
     if(['checkpoint','startValidation','requestHuman'].includes(method))context.signal?.throwIfAborted();
     const runMethods=new Set(['checkpoint','control','pauseOperations','pauseCapture','seal','inspect','selectPage','requestHuman','cancelHandoff','startValidation','stopRunner','saveProfile']);
+    // Recheck explicit execution targets inside the queue. A discovery read before submission can race navigation.
+    if(source==='api'&&body.targetId!==undefined&&['startValidation','stopRunner'].includes(method)){
+      const session=studio.state().session;
+      const page=session?.pages.find(item=>item.pageId===body.pageId);
+      ensure(session&&body.sessionId===session.sessionId&&page&&page.targetId===body.targetId&&page.generation===body.generation,'Execution page or navigation generation changed',409);
+      if(method==='startValidation')ensure(session.selectedPageId===page.pageId&&body.runId===studio.active?.id,'Selected execution page or recording changed',409);
+      else ensure(studio.active?.store.manifest.kind==='validate','Stop requires an active execution run',409);
+    }
     if(source==='api'&&method==='startValidation'&&!studio.active){ensure(body.runId===undefined,'A stopped recording cannot be an execution target; use POST /v1/validations',409);const session=studio.state().session;ensure(session&&body.sessionId===session.sessionId&&body.profileId===session.profileId&&body.leaseEpoch===session.leaseEpoch&&session.controller==='agent','Session lease is stale or not agent-owned',409);}
     if(source==='api'&&runMethods.has(method)&&!(method==='startValidation'&&!studio.active)){
       const r=studio.required();ensure(body.leaseEpoch===r.leaseEpoch,'Stale control lease',409);if(body.runId)ensure(body.runId===r.id,'Run is not active',409);if(body.profileId)ensure(body.profileId===r.profileId,'Profile is not active',409);
@@ -84,7 +92,8 @@ export function makeDispatch(studio:Studio){
       const session=studio.state().session;ensure(session,'No live browser session',409);
       if(body.runId!==undefined)ensure(studio.active&&studio.active.id===body.runId,'Run is not active; use the current session route',409);
       else ensure(body.sessionId===session.sessionId,'Session identity is stale',409);
-      if(['action','createPage'].includes(method)){ensure(body.leaseEpoch===session.leaseEpoch,'Stale control lease',409);ensure(session.controller==='agent','Human owns this browser',409);}
+      if(body.leaseEpoch!==undefined||['action','createPage'].includes(method))ensure(body.leaseEpoch===session.leaseEpoch,'Stale control lease',409);
+      if(['action','createPage'].includes(method))ensure(session.controller==='agent','Human owns this browser',409);
       if(method!=='pages'){ensure(typeof body.pageId==='string'&&Number.isSafeInteger(body.generation)&&body.generation>=0,'pageId and navigation generation are required',409);const page=session.pages.find(page=>page.pageId===body.pageId);ensure(page&&(body.targetId===undefined||body.targetId===page.targetId)&&page.generation===body.generation,'Unknown page or stale navigation generation',409);}
     }
     if(source==='api'&&method==='checkpoint'){const r=studio.required();ensure(body.runId===r.id,'Run is not active',409);ensure(typeof body.pageId==='string'&&Number.isSafeInteger(body.generation)&&r.pages.get(body.pageId)?.navigationGeneration===body.generation,'Unknown page or stale navigation generation',409);}

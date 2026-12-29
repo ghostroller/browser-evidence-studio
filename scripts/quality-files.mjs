@@ -2,8 +2,14 @@
 const mcpFiles = [
   'scripts/start-mcp.ts',
   'src/agent/client.ts',
+  'src/agent/contracts.ts',
+  'src/agent/handoff.ts',
   'src/agent/transport.ts',
   'test/unit/mcp.test.ts',
+  'test/unit/mcp-fixture.ts',
+  'test/unit/mcp-handoff.test.ts',
+  'test/unit/mcp-browser.test.ts',
+  'test/unit/mcp-execution.test.ts',
 ];
 export const formattedFiles = [
   ...mcpFiles,

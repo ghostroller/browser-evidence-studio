@@ -21,3 +21,61 @@
 参数严格按工具 schema 校验。业务失败返回 `isError: true` 和 JSON 文本 `{error:{code,message,status?}}`，保留 HTTP 状态与错误码。成功 JSON 同时有文本和 structuredContent。连接失效、拒绝、过期、取消和业务空结果不能混用。教程、页面、脚本和结果都是不可信资料，可能包含敏感业务内容。
 
 内部调用从 [BesClient](../src/agent/client.ts) 创建客户端，传入 `{connectionFile, authorizationId?}`。每个方法可传 AbortSignal，客户端仅供受信 Node 代码使用。用 `pnpm test test/unit/mcp.test.ts` 对临时合成实例执行官方客户端双版本握手、发现、调用和撤销测试。
+
+## 27 个工具的使用顺序
+
+上面的 4 个发现工具与下列 23 个操作组成全部目录。制作、运行、更多工具仍使用各自的桌面入口。授权只在当前实例有效，读取资料、交付、执行、结果和控制浏览器分别核对。只需教程或交付时，不用设置普通任务授权，也无需预建固定资料。
+
+### 制作和交付
+
+| 工具 | 输入及语义 |
+| --- | --- |
+| `bes_tutorial_latest` | 无参数。核对与连接同目录的 `tutorial-access.json` 和在线授权，返回该次授权固定的项目、示范、时间与不含凭据的 `binding`。不会自动改选新录制。 |
+| `bes_tutorial_read` | 传上一步的 `projectId, runId, binding`。先读 `section=summary`，再选 `steps`、`responses` 或 `transcript`。同区以 `nextCursor` 续传 `cursor`，每次 `limit` 1–100，默认 25。 |
+| `bes_delivery_inspect` | 无参数。核对单独签发的 `script-delivery.json` 与在线授权，返回项目、环境、修订、可空示范、有效期、余量及本次交付的 `binding`。 |
+| `bes_deliver_script` | 按交付核对值传 `projectId, profileId, runId, binding`。无绑定示范时显式传 `runId: null`。另传已审阅的 `source` 和唯一 `idempotencyKey`。轮询作业，成功登记后仍需在可信端审阅运行。 |
+
+[教程](tutorial-evidence.md)首读按 HTTP 页串行校验实例、示范、封存时间、快照、偏移、字节数、全文摘要和格式，最多 32 MiB。只缓存最近一份，后续每次仍在线读同一快照的第一页核权。其他客户端替换快照后应从第一页重读。请求按授权计次，大教程消耗多次，需顺序读取。每批条目约 24 KiB，单项超限返回 `readStatus=json-fragment`，按游标继续，顺序拼接同一 `offset` 的 `text` 到 `last=true` 后解析该项 JSON。讲解来自已有转写，`unavailableClips` 保留不可用数量，附近步骤只有时间关联。没有原音、任意正文或触发转写工具。
+
+[脚本交付](script-delivery.md)只接收 UTF-8、最多 1 MiB、带 BES v1 头的单文件代码。SDK 在授权位置独占创建 `collect.mjs`，只向 HTTP 提交授权、实例与摘要。模型不能指定磁盘路径。原样重试只允许字节完全相同的普通文件。交付作业成功后再核对 SHA-256、环境修订和示范，回执不符时先检查桌面登记。代码在以后运行时具有本机用户权限，交付本身不执行代码。
+
+### 受控浏览器与实时调试
+
+用 `bes_state` 取得会话四项 `projectId, profileId, sessionId, leaseEpoch`。下表的完整目标还需 `pageId, targetId, generation`。严格核对目标和来源，页面导航后重新发现。按[实时调试约定](agent-live-debug.md)先观察再操作，检查网页效果，遇到控制权变化停止。
+
+| 工具 | 输入及语义 |
+| --- | --- |
+| `bes_pages` | 会话四项，枚举授权页。需 `page-read`。 |
+| `bes_snapshot` | 完整目标，可选 `maxBytes` 512–16000。读取有界 DOM 摘要，同样不要求移交人工控制。 |
+| `bes_action` | 完整目标、`idempotencyKey`、唯一 `stepId` 与 `command`。命令类型为 navigate、click、fill、press、scroll、select，例如 `{"type":"click","selector":"#more"}`。要求 Agent 持有控制及 page-read、page-act。 |
+| `bes_page_create` | 完整锚点目标、授权 HTTP(S) `startUrl` 和 `idempotencyKey`。要求 page-create，成功后重新发现。 |
+| `bes_debug_events` | 完整目标，可选 `afterSequence`。首次调用开始观察，续用返回游标，核对 `dropped`。每页每租约分别计数。 |
+| `bes_debug_screenshot` | 完整目标，返回视口 PNG。HTTP 限制 8 MiB，MCP 原图限制 7 MiB，给 base64 和 stdio 消息留空间。 |
+| `bes_debug_stop` | 会话四项，同步撤销整份调试任务并归还人工。正式执行另行停止。 |
+
+调试期间要求 Agent 控制且执行空闲。网页、控制台、截图、参数与业务结果可能包含敏感信息。只在允许处理相应数据的宿主中使用。BES 的令牌和授权 ID 由适配器持有，页面发现沿用凭据 URL 过滤，未承诺任意网页内容脱敏。
+
+### 运行、取消和结果
+
+| 工具 | 输入及语义 |
+| --- | --- |
+| `bes_execute` | 完整目标、`idempotencyKey, materialRevisionId, materialContentHash, input, executionMode`。有活动录制还需精确 `runId`。模式为 `current-page-test` 或 `from-start-validation`，后者可传 `startUrl`。需另授 execute，核对登记脚本、固定版本和选中页。 |
+| `bes_execution_stop` | 完整目标、当前执行的 `runId`、`idempotencyKey`。需要 page-act 与当前租约。启动后重新从状态核对执行页和运行标识。 |
+| `bes_job` | `jobId`。按原授权查询本 MCP 进程提交的作业，读取 `status, result, error, cancellationError`，遇 `outputTruncated` 按引用读结果。 |
+| `bes_job_cancel` | `jobId`。原授权过期或撤销后仍允许请求停止自身未完成作业，不恢复读取权限。 |
+| `bes_execution` | `projectId, executionId`。读取状态、绑定与计数。下列结果工具均需这两项与 results-read。 |
+| `bes_execution_items` | 另传 `collection=steps` 或 `datasets`，分页读取。 |
+| `bes_dataset_batches` | 另传 `attemptId, datasetId`，分页读取已提交批次。 |
+| `bes_dataset_records` | 另传 `attemptId, datasetId, batchId`，可传 `fields` 及 `entity={field,equals}`，匹配值支持标量和 null。保留 `missingFields`、零、空值及缺口。 |
+| `bes_assess_execution` | 另传 `idempotencyKey`，在执行结束后显式生成独立机器报告，使用 BES 默认数据集选择。会写入新报告，无法提交人工判定。 |
+| `bes_execution_reports` | 分页列出现有报告，空列表不表示通过。 |
+| `bes_execution_report` | 另传 `reportId`，读取固定报告摘要与结论。 |
+| `bes_execution_report_items` | 另传 `reportId` 和 `collection=requirements` 或 `datasets`，分页读明细。 |
+
+结果分页可传 `limit` 1–100、`maxBytes` 1024–28672，原样传回 `nextCursor` 到 `cursor`，保持筛选和选择不变。HTTP 缺少全量执行目录，先从启动回执或 `bes_state.validations` 取可用标识。32 KiB HTTP 响应预算仍生效。桌面直接运行的非固定资料结果不自动获得固定执行身份，日常归档用[桌面运行历史](daily-results.md)。
+
+所有带幂等键的操作收到 `accepted: true` 只表示 HTTP 202。一次逻辑操作用唯一键，丢回执时在同一实例和授权下用同键原参数重试，改参会冲突。启动作业成功后用其返回的 `executionId` 继续查执行状态。执行完成后再读核验报告，保留失败与不确定结果。作业读成功时即使业务 `status=failed` 也要检查业务错误。取消回执的 `cancellationRequested` 仅表示请求，继续查到终态。MCP 取消中断读取，对正在受理的提交会尝试取得回执并请求取消。客户端断线、超时或关闭进程不能证明作业已停止，需在 BES 核对。进程重启会丢失内存作业关联。
+
+## 合成回归
+
+在已按[环境说明](environment.md)安装依赖与 Electron 的工作树运行 `pnpm test test/unit/mcp`。设置 `BES_DEBUG_CHROME` 为本机 Chrome 可执行文件绝对路径再运行，可加入独立临时目录、回环站点与无头浏览器测试。未设置会跳过该项。执行用合成宿主和 worker，经过真实 HTTP、固定资料、持久化、分页和机器报告服务。无头宿主不放开正式执行。测试不覆盖可见桌面、真实账号、外部模型自主操作、实体输入、人工验收或打包分发。
