@@ -1,5 +1,18 @@
 # 验证记录
 
+## 2026-12-30 · 第一阶段，本机只读 MCP 和保存点取消
+
+独立树 `D:\Workspace\bes-integrate-2c9680b`，以下证据目录均位于该树 `output/`。仅用独立的合成实例，不读取用户连接和业务数据。Node 24.21.0、pnpm 12.31.0，执行 `pnpm install --frozen-lockfile`。MCP 使用官方客户端与服务端 2.6.0，独立源码入口，不随安装包交付。
+
+- 4a48977 合入 612113f、cbb7159、af07a7b 得 3681abc。11 文件 98 项定向回归、检查、两端构建通过。desktop-1798575002221 首次走完全套标准桌面。随后增加五项失败回归，复现超过 32 KiB 时无法发现状态、保存点取消或超时后旧日志含收据号、收据缺失或错配以及直接新增仍复用旧编号。
+- c3d3437、621e187 修复以上问题。7aeb49c 加入可见桌面验证。13 文件 121 项通过，覆盖官方客户端两代协议、严格参数、实例更换、任务范围、撤销、500 条执行列表截断、未授权父页和保存点恢复。desktop-1798575725933 通过，观察到正在采集时短暂显示内部状态。afc4fb8 改用中文恢复提示，在采集结束后显示，编辑、资料完整性与原件三文件 44 项复验通过。两轮均通过 `pnpm run check`。
+- afc4fb8 通过 `pnpm run build` 与 `pnpm run build:node`。Electron 构建清单 SHA-256 为 `ed2aa1bc0090a7dd4628347e5b00dd88695dc8ece137729b61eda2e7d28cf81e`，Node 为 `52f12b0baf69633faef1c7b06c99be5acfcbae44ab884810fa801e08b75919c5`。下列三次受保护桌面各自新建空目录，依次运行 `node scripts/toolchain.mjs desktop` 加所列参数。
+- `--authoring-recovery` 的 desktop-1798575923813 在已写意图处终止合成进程。第一次进程没有完整报告符合预期，第二进程确认中断、保留旧操作并保存其他编辑，见 authoring-recovery-summary.json。
+- `--product-journey` 的 desktop-1798575966714 在保存点工作区实际点击新增、取消和再次新增，暂缓一次合成截图。断言两张原始收据、不同操作编号、只有成功收据关联唯一卡片。证据见 journey-evidence/checkpoint-cancel.renderer.png（仅工作台层）及 product-journey-summary.json 的 cancelledCapture、regressions.mcpReadOnly。桌面签发普通任务授权后，官方客户端经 stdio 对照实时 HTTP 会话、页面目标、代际和租约，核对四个工具，继续走原有脚本、核验及重启流程。
+- 无额外参数的 desktop-1798576095959 通过标准桌面。旧弹窗走“连接信息”和“返回工作台”，核对原生层、输入锁、控制者与租约，保留错误操作编号、部分收据、迟到结果、超时、页面关闭和中断存档的断言。HTTP 检查含 12 项归属与身份拒绝，五个崩溃时点各重开两次。另用 `pnpm --silent run start:mcp` 连接同一合成 Electron，核实实例与进程、健康和能力，未注入任务授权时 task 与 state 均拒绝。
+- 关闭阶段可见 `Untrusted or closing UI sender` 拒绝。标准桌面一次窗口截取超时，已按测试约定分别标识渲染层和原生层。构建有既存的体积和 sourcemap 警告。未运行安装包、外部终端用户验收、真实业务、长测、Docker 或远端 CI。
+- npm 官方审计接口分别核对生产与开发锁依赖。本轮生产 8 项（高 4、中 2、低 2），开发 57 项（严重 1、高 35、中 20、低 1）。4a48977 对照为生产 8、开发 61。生产中 Chromium BiDi 间接依赖 Zod 3.25.76，开发工具链含 Vite 严重告警，未在本次集成中升级。审计结果会随公告变化。
+
 ## 2026-12-30 · P0 / P1 与交付代码审阅
 
 本机独立树 `D:\Workspace\bes-integrate-2c9680b`，按锁安装。以下目录均相对于该树的 `output/`。每次从新的合成数据目录启动，未访问业务账户、私有录制或日常 BES 实例。证据不提交。

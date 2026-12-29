@@ -1,6 +1,6 @@
 # 文档入口
 
-[工作台与交接](refactor/14-interaction-spec-and-acceptance.md) · [Agent 交付](script-delivery.md) · [合成盲测](../examples/bes-eval/blind.md) · [参数与双端入口](script-inputs.md) · [日常执行与归档](daily-results.md) · [教程证据](tutorial-evidence.md) · [受控调试](agent-live-debug.md)
+[工作台与交接](refactor/14-interaction-spec-and-acceptance.md) · [本机 MCP 和内部客户端](mcp.md) · [Agent 交付](script-delivery.md) · [合成盲测](../examples/bes-eval/blind.md) · [参数与双端入口](script-inputs.md) · [日常执行与归档](daily-results.md) · [教程证据](tutorial-evidence.md) · [受控调试](agent-live-debug.md)
 
 本文件是当前规范与进度的索引，不复制全部实现历史。每次接续只读取当前任务需要的文档。
 
@@ -18,7 +18,7 @@
 
 [需求 04 · ChatGPT 桌面内置浏览器能力对标](desktop-browser-benchmark.md)列出官方依据、BES 现状、用户反馈和分阶段验收建议。长期规划，尚未排期。
 
-[下一轮修改需求](next-iteration.md) 记录实施顺序、Skill 注册指引、初期移除脱敏、登录管理需求及 HTTP、MCP 与客户端 SDK 选型讨论。当前重点是从人工示范生成独立 Puppeteer 固定任务脚本并试跑核验。
+[下一轮修改需求](next-iteration.md) 记录实施顺序、Skill 注册指引、初期移除脱敏、登录管理需求及 HTTP、MCP 与内部客户端的实现进度。当前重点是从人工示范生成独立 Puppeteer 固定任务脚本并试跑核验。
 
 [登录环境与账号授权管理工作台设计](login-environment-design.md) 对应需求 03，低优先级，后置，尚未实施。文中区分现有能力、已确认目标、候选方案和拟议验收。
 

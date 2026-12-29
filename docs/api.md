@@ -1,5 +1,7 @@
 # 本机 HTTP API
 
+[本机 stdio MCP](mcp.md) 通过内部客户端调用同一服务。工具发现不签发授权，`GET /v1/capabilities` 也不代表当前任务已获得这些权限。普通授权的 `GET /v1/state` 可指定 `view=identities`，在 32 KiB 响应上限前只保留项目标识与名称、录制摘要、授权会话和页面身份、按现有顺序最多 20 项可见执行标识。页面只含目标、代际、来源站点与同范围内的父页标识。执行列表未列全时 `validationsTruncated` 为真。省略该参数时保留原响应契约。
+
 ## 本机 Agent 测试版
 
 在独立 checkout 执行 `pnpm run start:agent:test`。只使用该工作树 output/local-agent-test，忽略外部 BES_DATA。此目录会保留测试资料，首次为空。仅在这里准备合成项目、登录环境和示范。不要复制真实连接或 profile。默认启动及打包版均无此入口。
@@ -111,8 +113,8 @@ HTTP 仍为 /v1。`state.session` 描述 sessionId/project/profile、可选 reco
 | --- | --- |
 | `createProfile` / `openEnvironment` / `checkEnvironment` / `saveProfile` / `closeSession` | 创建环境配置、独立打开、只读检查、保留持久状态与关闭。检查时间/来源与 savedAt 分开，保存不推断登录成功 |
 | `workingMaterialDraft` | 取得或建立任务工作草稿，不要求用户输入 UUID；新草稿可固定 TaskBrief，旧版本不回填 |
-| `captureAndAuthor` | operationId 固定项目、草稿、用途、来源身份和请求指纹；核对来源后采集并关联唯一卡片。已有原件只重试关联，关联成功恢复原来的字段取样目的，不能删原件重做 |
-| `authoringOperation` | 查询指定项目/草稿内原操作的采集与关联状态；响应未知时先查询，不能直接新建采集。没有收据且原来源失效时重新选择，不用旧位置采当前页面 |
+| `captureAndAuthor` | operationId 固定项目、草稿、用途、来源身份和请求指纹；核对来源后采集并关联唯一卡片。可关联的原件只重试关联，关联成功恢复原来的字段取样目的。取消或超时保留部分收据，标记为 interrupted，不能重试关联。保存原件期间不允许取消 |
+| `authoringOperation` | 查询指定项目/草稿内原操作的采集与关联状态；响应未知时先查询，不能直接新建采集。旧日志即使已写收据号，重试关联前也核对原件身份和采集结果。明确中断后再次新增使用新编号，显式查询仍使用原编号 |
 | `inspect` | 实时 SelectionIntent 含 selectionId；选中源节点先耐久保存，回执绑定页面、导航代际与本次意图。取消/迟到结果不能换掉既有绑定 |
 | `previewImplementation` / `confirmImplementation` | 读取登记目录内 implementation.json，以资料 hash/草稿修订/提案 hash 约束确认；只提交技术映射，不改字段含义或来源政策 |
 

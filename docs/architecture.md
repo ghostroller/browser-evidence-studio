@@ -9,6 +9,9 @@ flowchart TB
     A["制作新任务 · 选环境并录制"] --> B["封存示范原件"]
     B -->|生成教程| C["教程与定位线索"]
     C -->|只读授权或离线文件| D["外部 Agent · BES Skill"]
+    D -.可选只读查询.-> P["stdio MCP · 官方 SDK"]
+    P --> Q["内部 BesClient · 本机 HTTP"]
+    Q --> R["授权范围内的任务、会话和执行标识"]
     D -->|单独授权交付| E["静态核对 collect.mjs · 登记新目录"]
     E --> F["运行已有任务 · 审阅代码、环境、参数"]
     G["已有本地脚本"] -->|手动登记| F
@@ -36,9 +39,10 @@ flowchart TB
 | [交付与恢复](script-delivery.md) | 一次性登记、审阅全文、恢复一版、刷新参数 | 存在可核对的上一版时显示恢复入口。已有本地脚本折叠登记 |
 | 运行已有任务 | 选择环境、核对登录、填参数、运行、停止、重试 | 左栏共用滚动区域。独立审阅时隐藏原生网页，退出后还原焦点 |
 | [结果与导出](daily-results.md) | 查本次记录、异常、截图、关联记录，导出五种格式 | 操作留在执行详情。轻量检查覆盖全次，业务结论另行确认 |
+| [MCP 接入](mcp.md) | 健康、能力、任务授权与状态查询 | 本机 stdio 适配器，仅在源码工作树启动。工具发现不授予任务权限 |
 | 更多工具与授权 | 回放、保存点、固定版本、映射、受控调试、验收 | 当前页试跑单列，固定版本与原始证据可追查。任务授权和全局停止始终可达 |
 
-**实现边界**。Electron 的 React 工作台经 preload 和窄 IPC 调用可信服务。外部 Agent 走本机 HTTP，与桌面命令共用任务和运行状态。配对网页保留受限视图。Node 可独立运行普通 Puppeteer 脚本。桌面的 `script-delivery.ts` 与 `script-recovery.ts` 管理登记与恢复，不负责运行脚本。`studio-core.ts` 复核执行身份和控制权。归档读取和导出由桌面的 `archive-access.ts` 调度独立工作线程。原件、资料版本、交付目录、执行报告与日常库分别保存。
+**实现边界**。Electron 的 React 工作台经 preload 和窄 IPC 调用可信服务。外部 Agent 可直连本机 HTTP，或经 stdio MCP 和内部 TypeScript 客户端调用其中的只读能力。两条路径共用 BES 服务的授权检查。配对网页保留受限视图。Node 可独立运行普通 Puppeteer 脚本。桌面的 `script-delivery.ts` 与 `script-recovery.ts` 管理登记与恢复，不负责运行脚本。`studio-core.ts` 复核执行身份和控制权。归档读取和导出由桌面的 `archive-access.ts` 调度独立工作线程。原件、资料版本、交付目录、执行报告与日常库分别保存。
 
 ### 任务入口和结果关联
 
@@ -89,7 +93,7 @@ B1采用同一React入口及共享项目表单／MaterialWorkbench／ResultCente
 - 嵌入网页：WebContentsView；宿主 UI 与业务网页分离，不使用已弃用的 BrowserView。
 - 业务执行：puppeteer-core stable 连接客户端受管理的 Chromium target；独立交付脚本可用 puppeteer 管理受支持浏览器。
 - 录制：CDP 网络/导航/错误 + rrweb 稳定版 DOM 过程 + 显式 checkpoint 截图/DOM。rrweb 不是执行器或网络正文记录器。
-- 对外协议：仅本机 HTTP/JSON，长任务用 jobId；增量轮询带 cursor。首版不另建 CLI/MCP/WS 公共接口。
+- 本机 HTTP/JSON 保持现有长任务 jobId 和增量轮询 cursor。源码侧 `pnpm --silent run start:mcp` 使用标准输入输出，不新增监听端口。
 - 本地存储：原始分块文件 + JSONL 规范事件 + 可重建的轻量增量索引。P0 不引入数据库服务或 ORM；性能实测有必要时再采用 SQLite。
 - 自动化测试：合成站点 + 核心契约测试。普通单元与模块测试使用独立 `vitest.config.ts` 的 Node 环境，renderer 组件测试按文件启用 jsdom；真实 Electron 启动、preload、WebContentsView、强杀恢复、打包和长测仍由桌面入口验收。Playwright stable 可测 UI，但 Electron/CDP 支持边界先验证，不成为产品录制依赖。
 
