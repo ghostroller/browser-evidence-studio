@@ -1,5 +1,12 @@
 // Incremental formatting adoption: complete files, never edited line fragments.
+const mcpFiles = [
+  'scripts/start-mcp.ts',
+  'src/agent/client.ts',
+  'src/agent/transport.ts',
+  'test/unit/mcp.test.ts',
+];
 export const formattedFiles = [
+  ...mcpFiles,
   'skills/browser-evidence-studio/scripts/deliver.mjs',
   'src/main/services/script-delivery.ts',
   'src/main/services/script-recovery.ts',
@@ -128,6 +135,7 @@ export const formattedFiles = [
 // Promise analysis uses the same TS 7 checker as typecheck. Legacy large modules
 // are added only after their asynchronous boundaries have been reviewed.
 export const promiseFiles = [
+  ...mcpFiles,
   'src/shared/workspace-storage.ts',
   'scripts/resource-cleanup.ts',
   'scripts/check-hmr.ts',
@@ -138,6 +146,7 @@ export const promiseFiles = [
 ];
 
 export const typedFiles = [
+  ...mcpFiles,
   'src/shared/workspace-storage.ts',
   'src/contracts/workbench-state.ts',
   'src/renderer/app.tsx',
