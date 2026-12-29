@@ -17,6 +17,12 @@ type Binding = Pick<ScriptDelivery, 'profileId' | 'configRevision' | 'runId'> & 
 };
 const bindings = new WeakMap<Studio, Map<string, Binding>>();
 
+// Expose only the caller's issued scope, never its staging path or the mutable map entry.
+export function deliveryBinding(studio: Studio, authorizationId: string) {
+  const binding = bindings.get(studio)?.get(authorizationId);
+  return binding && { ...binding };
+}
+
 export function pendingDeliveries(studio: Studio) {
   const projects = new Set<string>();
   for (const [id, binding] of bindings.get(studio) ?? []) {

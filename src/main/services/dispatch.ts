@@ -1,4 +1,4 @@
-import { deliverySource, pendingDeliveries } from './script-delivery';
+import { deliveryBinding, deliverySource, pendingDeliveries } from './script-delivery';
 import { tutorialResponse } from './tutorial-response';
 import { narration,speechTools } from './narration';
 import { readFile, stat } from 'node:fs/promises';
@@ -44,7 +44,8 @@ export function makeDispatch(studio:Studio){
       const grant=studio.tasks.get(body.authorizationId);
       ensure(grant.projectId===body.projectId,'Task belongs to another project',403);
       await studio.tasks.check(grant.authorizationId,grant.capabilities[0],{projectId:grant.projectId});
-      return {instanceId:studio.instanceId,items:[grant]};
+      const binding=grant.capabilities.includes('script-deliver')?deliveryBinding(studio,grant.authorizationId):undefined;
+      return {instanceId:studio.instanceId,items:[binding?{...grant,deliveryBinding:binding}:grant]};
     }
     if(['openReplay','seekReplay','playReplay','pauseReplay','replayStatus','selectReplay','closeReplay'].includes(method)){
       ensure(source==='ui','Native replay presentation is only available in the trusted client',403);
@@ -81,7 +82,7 @@ export function makeDispatch(studio:Studio){
       const page=session?.pages.find(item=>item.pageId===body.pageId);
       ensure(session&&body.sessionId===session.sessionId&&page&&page.targetId===body.targetId&&page.generation===body.generation,'Execution page or navigation generation changed',409);
       if(method==='startValidation')ensure(session.selectedPageId===page.pageId&&body.runId===studio.active?.id,'Selected execution page or recording changed',409);
-      else ensure(studio.active?.store.manifest.kind==='validate','Stop requires an active execution run',409);
+      else studio.assertExecutionStop(body.authorizationId,page.pageId);
     }
     if(source==='api'&&method==='startValidation'&&!studio.active){ensure(body.runId===undefined,'A stopped recording cannot be an execution target; use POST /v1/validations',409);const session=studio.state().session;ensure(session&&body.sessionId===session.sessionId&&body.profileId===session.profileId&&body.leaseEpoch===session.leaseEpoch&&session.controller==='agent','Session lease is stale or not agent-owned',409);}
     if(source==='api'&&runMethods.has(method)&&!(method==='startValidation'&&!studio.active)){

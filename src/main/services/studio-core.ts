@@ -1120,6 +1120,19 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     releases.set(id,release);return release;
   }
   async cancelHandoff(handoffId?:string){const r=this.required();ensure(r.handoff&&(!handoffId||r.handoff.handoffId===handoffId),'Unknown handoff',404);return this.stopRunner();}
+  assertExecutionStop(authorizationId:string,pageId:string){
+    const r=this.required(),start=r.store.manifest.executionStart;
+    ensure(this.browser?.runtime===r&&r.store.manifest.kind==='validate'&&!r.stopping&&!r.ending&&
+      ['running','waiting-human','paused'].includes(r.execution)&&
+      (this.workflow||this.workflowStarting||this.validationLaunch?.validationRunId===r.id),
+      'Stop requires an active execution run',409);
+    ensure(authorizationId&&this.executingAuthorizationId===authorizationId&&this.browserAuthorizationId===authorizationId,
+      'This authorization does not own the active execution',403);
+    // A navigation can change generation and a popup can change the foreground.
+    // Dispatch checked the current live target and generation. Never substitute another tab.
+    ensure(start&&typeof start==='object'&&'pageId' in start&&start.pageId===pageId,
+      'Stop must target the active execution page',409);
+  }
   async stopRunner(){
     const owner=this.browser??this.active??this.validationLaunch;
     if(this.stopTask&&this.stopTask.owner===owner)return this.stopTask.promise;
