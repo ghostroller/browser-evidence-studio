@@ -162,14 +162,14 @@ export async function checkMcp(args: string[], env: NodeJS.ProcessEnv) {
       };
     });
     return {
-      ok: true,
+      ok: true as const,
       ...discovered,
       health: 'ready',
       capabilities: true,
       taskChecked: !!projectId,
     };
   } catch {
-    return { ok: false, stage, hint: stages[stage] };
+    return { ok: false as const, stage, hint: stages[stage] };
   }
 }
 
