@@ -311,7 +311,41 @@ export async function runProductJourney(studio:Studio,reopen=false){
     report.journeys.U01={passed:true,storageRef:studio.profiles[0].storageRef,recordingsBeforeDemonstration:0};
     await click('开始录制');await wait(async()=>studio.active?.capture,value=>value==='recording','recording ready');
     await openMaterials();
+    if(!authoringFault&&!numeric){
+      // Only hold the synthetic screenshot. The visible editor still creates the
+      // intent, cancels it and issues the next request through normal commands.
+      const run=studio.required(),contents=studio.current().view.webContents;
+      const original=contents.capturePage;
+      let release!:()=>void;
+      const held=new Promise<void>(resolve=>{release=resolve;});
+      let started=false;
+      try{
+        contents.capturePage=async(...args:Parameters<typeof original>)=>{
+          const image=await original.apply(contents,args);started=true;await held;return image;
+        };
+        await click('新增保存点');
+        await wait(async()=>started&&run.checkpointTask?.phase==='capturing',Boolean,'held synthetic screenshot');
+        await wait(()=>read<boolean>("!!document.querySelector('.checkpoint-progress button:not(:disabled)')"),Boolean,'visible acquisition cancellation');
+        await writeFile(path.join(directory,'checkpoint-cancel.renderer.png'),(await ui.capturePage()).toPNG());
+        await click('取消采集');
+        await wait(()=>read<boolean>("[...document.querySelectorAll('.material-confirm')].some(el=>el.textContent.includes('采集已中断'))&&!document.querySelector('.checkpoint-progress')"),Boolean,'interrupted savepoint intent');
+        assert.equal((await draft()).content.checkpoints.length,0);
+        assert.equal(run.controller,'human');assert.equal(run.locked,false);
+      }finally{contents.capturePage=original;release();}
+    }
     await click('新增保存点');await wait(async()=>(await draft()).content.checkpoints.length,n=>n===1,'unified savepoint');await click('编辑保存点');
+    if(!authoringFault&&!numeric){
+      const receipts=await studio.reader(studio.required().id).checkpoints({limit:10,maxBytes:16384,fields:['/metadata/captureOutcome','/metadata/authoring/operationId']});
+      assert.equal(receipts.items.length,2);
+      const [cancelled,completed]=receipts.items as Array<Record<string,unknown>>;
+      assert.equal(cancelled['/metadata/captureOutcome'],'cancelled');
+      assert.equal(completed['/metadata/captureOutcome'],'completed');
+      assert.equal(typeof cancelled['/metadata/authoring/operationId'],'string');
+      assert.equal(typeof completed['/metadata/authoring/operationId'],'string');
+      assert.notEqual(cancelled['/metadata/authoring/operationId'],completed['/metadata/authoring/operationId']);
+      assert.equal((await draft()).content.checkpoints[0].sourceReceiptRef,completed.id);
+      report.cancelledCapture={partialRetained:true,newOperation:true,onlyCompletedAssociated:true};
+    }
     await fill('标题','订单列表');await fill('说明','这两条订单的实付金额需要保留元单位。');await click('存档');await click('保存点工作区');
     assert.equal(await read(`document.querySelector('[aria-label=编辑保存点] textarea')?.value`),'这两条订单的实付金额需要保留元单位。');await click('保存修改');
     const first=(await draft()).content.checkpoints[0];assert(first.sourceReceiptRef);report.journeys.U02={passed:true,cardId:first.id,receiptId:first.sourceReceiptRef};
@@ -424,6 +458,10 @@ export async function runProductJourney(studio:Studio,reopen=false){
     let authorizationId=await read<string>("[...document.querySelectorAll('.task-grant')].find(el=>[...el.querySelectorAll('button')].some(button=>button.textContent==='撤销此授权')).querySelector('code').textContent");
     const connection=JSON.parse(await readFile(path.join(studio.root,'connection','agent-connection.json'),'utf8'));
     const discoveryResponse=await fetch(connection.address+'/v1/state?authorizationId='+authorizationId,{headers:{Authorization:`Bearer ${connection.token}`}});assert.equal(discoveryResponse.status,200);const discovery:any=await discoveryResponse.json();assert.equal(discovery.active,null);const session=discovery.session,page=session.pages.find((page:any)=>page.pageId===session.selectedPageId);assert(page);assert.equal(session.controller,'agent');
+    mark('在已授权的合成会话中核对 MCP 工具、任务与目标身份');
+    const expected=JSON.stringify({instanceId:connection.instanceId,projectId:session.projectId,profileId:session.profileId,sessionId:session.sessionId,leaseEpoch:session.leaseEpoch,selectedPageId:page.pageId,targetId:page.targetId,generation:page.generation});
+    await promisify(execFile)('node',['test/desktop/mcp-readonly.ts'],{windowsHide:true,env:{...process.env,BES_AUTHORIZATION_ID:authorizationId,BES_EXPECTED_SESSION:expected}});
+    report.regressions.mcpReadOnly={officialClient:true,task:true,livePage:true,lease:true};
     await click('返回工作台');const runsBefore=studio.runs.length,frontPageId=studio.current().pageId;
     const headers={Authorization:`Bearer ${connection.token}`,'Content-Type':'application/json'};
     const sessionQuery=(p:any)=>new URLSearchParams({authorizationId,pageId:p.pageId,generation:String(p.generation)});

@@ -23,6 +23,7 @@ export const formattedFiles = [
   'test/unit/archive-reader.test.ts',
   'test/desktop/daily-archive-journey.ts',
   'test/desktop/delivery-review-journey.ts',
+  'test/desktop/mcp-readonly.ts',
   'test/renderer/archive-table.test.tsx',
   'src/shared/login-binding.ts',
   'src/runner/login-check.ts',
