@@ -288,12 +288,12 @@ async function history(root: string) {
 }
 
 export async function frozenCollect(root: string) {
-  const { summary, frozen } = await history(root);
+  const { summary, frozen, prompt, tutorial } = await history(root);
   check(
     summary.entry === 'collect' && frozen && !summary.stop,
     'Expected an active frozen collect trial',
   );
-  return { summary, frozen };
+  return { summary, frozen, prompt, tutorial };
 }
 
 export async function blind([action, path, ...args]: string[]) {
