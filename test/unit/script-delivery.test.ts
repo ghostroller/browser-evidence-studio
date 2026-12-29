@@ -2,6 +2,7 @@ import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -437,6 +438,196 @@ test('cancelling a queued HTTP delivery cannot publish it later', async () => {
   expect(studio.projects[0].scriptDirectory).toBeUndefined();
 });
 
+test('execute authorization pins manual script bytes and project revision without a client fingerprint', async () => {
+  const { studio, dispatch, projectId, profile } = await fixture();
+  const directory = await mkdtemp(path.join(studio.root, 'manual-'));
+  const file = path.join(directory, 'collect.mjs');
+  await writeFile(file, source);
+  const register = (scriptDirectory: string) =>
+    studio.updateProject({
+      projectId,
+      expectedRevision: studio.projects[0].revision,
+      scriptDirectory,
+    });
+  await register(directory);
+  const session = { projectId, profileId: profile.id, sessionId: 'session', leaseEpoch: 1 };
+  const page = { pageId: 'page', targetId: 'target' };
+  Object.assign(studio.window, { lock: vi.fn(), awaitInput: async () => {} });
+  Object.assign(studio, {
+    browser: {
+      id: session.sessionId,
+      runtime: {
+        ...session,
+        controller: 'human',
+        selectedPageId: page.pageId,
+        pages: new Map([[page.pageId, page]]),
+      },
+    },
+  });
+  const grant = await studio.authorizeTask({
+    ...session,
+    capabilities: ['execute'],
+    pageIds: [page.pageId],
+    origins: ['https://example.test'],
+    durationMs: 60000,
+    maxOperations: 4,
+  });
+  const execute = (input: { year?: number } = { year: 2026 }) =>
+    dispatch(
+      'startValidation',
+      {
+        ...session,
+        authorizationId: grant.authorizationId,
+        leaseEpoch: studio.state().session?.leaseEpoch,
+        startUrl: 'https://example.test',
+        materialRevisionId: 'fixed',
+        materialContentHash: 'hash',
+        input,
+      },
+      'api',
+    );
+  await expect(execute({})).rejects.toThrow(/year 必填/);
+  await writeFile(file, source + '// changed');
+  await expect(execute()).rejects.toThrow(/重新核对并授权/);
+  await writeFile(file, source);
+  await register(await mkdtemp(path.join(studio.root, 'other-')));
+  await register(directory);
+  await expect(execute()).rejects.toThrow(/重新核对并授权/);
+  expect(studio.state().validations).toEqual([]);
+  expect(studio.state().session?.controller).toBe('agent');
+  Object.assign(studio, { browser: undefined });
+});
+
+test('manual registration cannot strip delivery provenance through a retained directory or alias', async () => {
+  const { studio, dispatch, projectId, issue } = await fixture();
+  const request = await issue();
+  const incoming = path.join(studio.root, 'incoming-' + request.authorizationId);
+  await expect(studio.createProject({ name: 'new', scriptDirectory: incoming })).rejects.toThrow(
+    /不能手动登记/,
+  );
+  await dispatch('deliverScript', request, 'api');
+  const original = studio.projects[0];
+  const manual = await mkdtemp(path.join(studio.root, 'manual-'));
+  const updated = await studio.updateProject({
+    projectId,
+    expectedRevision: original.revision,
+    scriptDirectory: manual,
+  });
+  expect(updated.previousScript?.delivery).toEqual(original.delivery);
+  const alias = path.join(studio.root, 'alias');
+  await fs.symlink(original.scriptDirectory!, alias, 'junction');
+  for (const scriptDirectory of [original.scriptDirectory!, alias]) {
+    await expect(studio.createProject({ name: 'new', scriptDirectory })).rejects.toThrow(
+      /不能手动登记/,
+    );
+    await expect(
+      studio.updateProject({ projectId, expectedRevision: updated.revision, scriptDirectory }),
+    ).rejects.toThrow(/不能手动登记/);
+  }
+  expect(studio.projects[0].previousScript).toEqual(updated.previousScript);
+  expect(studio.projects[0].scriptDirectory).toEqual(manual);
+});
+
+test('recovery after restart downgrades an unverified success to a static version without rewriting history', async () => {
+  const { studio, dispatch, projectId, issue } = await fixture();
+  await dispatch('deliverScript', await issue(), 'api');
+  await dispatch('deliverScript', await issue(source + '// next'), 'api');
+  const file = path.join(studio.root, 'workspace.json');
+  const manifest = JSON.parse(await readFile(file, 'utf8')) as { projects: Project[] };
+  const previous = manifest.projects[0].previousScript!;
+  previous.completedValidationId = 'missing-validation';
+  const original = JSON.stringify(manifest);
+  await writeFile(file, original);
+  const reopened = new Studio(studio.root, {} as StudioWindow, '');
+  await reopened.init();
+  const visible = reopened.state().projects[0];
+  expect(visible.previousScript?.completedValidationId).toBeUndefined();
+  expect(visible.retentionNotice).toMatch(/无法核对/);
+  expect(await readFile(file, 'utf8')).toBe(original);
+  const restored = await reopened.management.restoreScript({
+    projectId,
+    expectedRevision: visible.revision,
+    previousId: previous.id,
+  });
+  expect(restored.delivery).toEqual(previous.delivery);
+  expect(restored.retentionNotice).toMatch(/仅核对了脚本文件/);
+});
+
+test('revocation during the workspace sync prevents publication and removes the temporary manifest', async () => {
+  const { studio, dispatch, issue } = await fixture();
+  const request = await issue();
+  const file = path.join(studio.root, 'workspace.json');
+  const original = await readFile(file, 'utf8');
+  const open = fs.open.bind(fs);
+  const spy = vi.spyOn(fs, 'open').mockImplementation(async (name, flags, mode) => {
+    const handle = await open(name, flags, mode);
+    if (String(name).startsWith(file + '.') && flags === 'wx') {
+      const sync = handle.sync.bind(handle);
+      vi.spyOn(handle, 'sync').mockImplementation(async () => {
+        await sync();
+        studio.tasks.revoke(request.authorizationId);
+      });
+    }
+    return handle;
+  });
+  try {
+    await expect(dispatch('deliverScript', request, 'api')).rejects.toThrow(/revoked/i);
+    expect(studio.projects[0].delivery).toBeUndefined();
+    expect(await readFile(file, 'utf8')).toEqual(original);
+    expect(
+      (await fs.readdir(studio.root)).filter((name) => name.startsWith('workspace.json.')),
+    ).toEqual([]);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test.runIf(process.platform === 'win32')(
+  'revocation after a temporary Windows sharing failure blocks the next replacement attempt',
+  async () => {
+    const { studio, dispatch, issue } = await fixture();
+    const request = await issue();
+    const file = path.join(studio.root, 'workspace.json');
+    const original = await readFile(file, 'utf8');
+    const rename = fs.rename.bind(fs);
+    let attempts = 0;
+    const spy = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (String(to) === file && ++attempts === 1) {
+        studio.tasks.revoke(request.authorizationId);
+        throw Object.assign(new Error('Temporary sharing failure'), { code: 'EPERM' });
+      }
+      await rename(from, to);
+    });
+    try {
+      await expect(dispatch('deliverScript', request, 'api')).rejects.toThrow(/revoked/i);
+      expect(attempts).toBe(1);
+      expect(await readFile(file, 'utf8')).toEqual(original);
+      expect(studio.projects[0].delivery).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+  },
+);
+
+test('revocation after workspace replacement preserves the committed delivery receipt', async () => {
+  const { studio, dispatch, issue } = await fixture();
+  const request = await issue();
+  const file = path.join(studio.root, 'workspace.json');
+  const rename = fs.rename.bind(fs);
+  const spy = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+    await rename(from, to);
+    if (String(to) === file) studio.tasks.revoke(request.authorizationId);
+  });
+  try {
+    const delivered = await dispatch('deliverScript', request, 'api');
+    expect(studio.tasks.get(request.authorizationId).status).toBe('revoked');
+    expect(delivered).toMatchObject({ sha256: request.sha256 });
+    expect(studio.projects[0].delivery).toEqual(delivered);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
 test('only the same daily script version with a complete verified report supersedes an earlier successful version', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'bes-version-'));
   closing.push(() => rm(root, { recursive: true, force: true }));
@@ -480,6 +671,7 @@ test('only the same daily script version with a complete verified report superse
   const attempts: ValidationRecord[] = [
     { ...record, id: 'foreign', projectId: 'other' },
     { ...record, id: 'interactive', executionMode: 'current-page-test' },
+    { ...record, id: 'unknown', executionMode: undefined },
   ];
   expect(scriptUsage(attempts, 'one', directory, filesHash)).toEqual({ attempted: false });
   attempts.push(record);
