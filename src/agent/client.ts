@@ -33,6 +33,9 @@ const grant = z.object({
   maxOperations: z.int(),
   remainingOperations: z.int(),
   issuer: z.enum(['human', 'local-test']),
+  deliveryBinding: deliveryFile
+    .pick({ profileId: true, runId: true, configRevision: true, expectedRevision: true })
+    .optional(),
 });
 const capabilities = z.object({
   schemaVersion: z.literal(1),
@@ -169,6 +172,16 @@ export class BesClient extends LocalTransport {
         task.maxOperations === 1,
       'DELIVERY_REQUIRED',
       'Inspect an active desktop delivery grant.',
+    );
+    const scope = task.deliveryBinding;
+    check(
+      scope &&
+        scope.profileId === access.profileId &&
+        scope.runId === access.runId &&
+        scope.configRevision === access.configRevision &&
+        scope.expectedRevision === access.expectedRevision,
+      'DELIVERY_CHANGED',
+      'Verify the delivery file against the current desktop grant.',
     );
     return { access, remainingOperations: task.remainingOperations };
   }

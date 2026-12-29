@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { binding, deliveryFile } from '@/agent/handoff';
 import { EvidenceStore } from '@/evidence/store';
 import { startApi } from '@/main/api/server';
 import { makeDispatch } from '@/main/services/dispatch';
@@ -149,7 +150,7 @@ it('reads a multi-page synthetic sealed tutorial and transcript, then separately
     expect(await call('tutorial_read', { ...query, section: 'summary' })).toMatchObject({
       isError: true,
     });
-    const issue = () =>
+    const issue = (withDemo = true) =>
       dispatch(
         'authorizeTask',
         {
@@ -157,15 +158,16 @@ it('reads a multi-page synthetic sealed tutorial and transcript, then separately
           profileId,
           configRevision: profile.configRevision,
           expectedRevision: studio.projects[0].revision,
-          tutorialRunId: runId,
+          tutorialRunId: withDemo ? runId : undefined,
           capabilities: ['script-deliver'],
           durationMs: 600000,
           maxOperations: 1,
         },
         'ui',
       );
-    await issue();
+    await issue(false);
     const old = await read('delivery_inspect');
+    expect(old.runId).toBeNull();
     const current = await issue();
     const receipt = await read('delivery_inspect');
     expect(receipt).toMatchObject({ projectId, profileId, runId, remainingOperations: 1 });
@@ -179,6 +181,34 @@ it('reads a multi-page synthetic sealed tutorial and transcript, then separately
       source,
       idempotencyKey: 'single',
     };
+    // A locally consistent digest must not override the binding retained by the desktop.
+    const file = path.join(root, 'connection', 'script-delivery.json');
+    const original = await readFile(file, 'utf8');
+    const issued = deliveryFile.parse(JSON.parse(original));
+    for (const change of [
+      { profileId: 'other-profile' },
+      { runId: 'other-run' },
+      { runId: undefined },
+      { expectedRevision: issued.expectedRevision + 1 },
+      { configRevision: issued.configRevision + 1 },
+    ]) {
+      const altered = { ...issued, ...change };
+      await writeFile(file, JSON.stringify(altered));
+      const submit = {
+        ...input,
+        binding: binding(altered),
+        profileId: altered.profileId,
+        runId: altered.runId ?? null,
+      };
+      for (const result of [await call('delivery_inspect'), await call('deliver_script', submit)]) {
+        expect(result.isError).toBe(true);
+        expect(JSON.stringify(result.content)).toContain('DELIVERY_CHANGED');
+      }
+      await expect(readFile(issued.file)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(studio.tasks.get(issued.authorizationId).remainingOperations).toBe(1);
+      expect(studio.projects[0].scriptDirectory).toBeFalsy();
+    }
+    await writeFile(file, original);
     expect(await call('deliver_script', { ...input, binding: old.binding })).toMatchObject({
       isError: true,
     });

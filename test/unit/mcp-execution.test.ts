@@ -76,6 +76,105 @@ it('rejects navigation during the final revision read before sealing the source'
   expect(seal).not.toHaveBeenCalled();
 });
 
+it('stops only the active task on its own live execution page, including during handoff', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'bes-mcp-execution-stop-'));
+  await withFixture(async (onClose) => {
+    onClose(() => rm(root, { recursive: true, force: true }));
+    const tasks = new TaskAuthorizations();
+    onClose(() => tasks.close());
+    const session = { sessionId: 'session', projectId: 'project', profileId: 'profile' };
+    const anchor = { pageId: 'anchor', targetId: 'original', generation: 1 };
+    const execution = { pageId: 'execution', targetId: 'fresh', generation: 3 };
+    const url = 'https://fixture.test/';
+    const grant = await tasks.issue(
+      { ...session, directory: root },
+      {
+        origins: [url],
+        pages: [{ pageId: anchor.pageId, targetId: anchor.targetId }],
+        capabilities: ['execute', 'page-act'],
+        durationMs: 60000,
+        maxOperations: 50,
+      },
+    );
+    // From-start validation adds a new target. The old anchor is still visible and authorized.
+    tasks.addExecutionPage(grant.authorizationId, {
+      pageId: execution.pageId,
+      targetId: execution.targetId,
+    });
+    const run = {
+      ...session,
+      id: 'validation-run',
+      leaseEpoch: 4,
+      controller: 'agent',
+      execution: 'running',
+      selectedPageId: anchor.pageId,
+      pages: new Map(
+        [anchor, execution].map((p) => [p.pageId, { ...p, page: { url: () => url } }]),
+      ),
+      store: { manifest: { kind: 'validate', executionStart: { ...execution, generation: 1 } } },
+    };
+    const stopRunner = vi.fn(async () => ({
+      controller: 'human',
+      leaseEpoch: 6,
+      pages: ['hidden'],
+    }));
+    const host = {
+      instanceId: randomUUID(),
+      projects: [{ id: session.projectId }],
+      browser: { runtime: run },
+      browserSessionId: session.sessionId,
+      browserAuthorizationId: grant.authorizationId,
+      executingAuthorizationId: grant.authorizationId,
+      workflow: {},
+      active: run,
+      state: () => ({ session: { ...run, pages: [...run.pages.values()] } }),
+      required: () => run,
+      live: () => run,
+      authorizedOperation: StudioCore.prototype.authorizedOperation,
+      assertExecutionStop: StudioCore.prototype.assertExecutionStop,
+      stopRunner,
+      tasks,
+    };
+    const api = await startApi({
+      root,
+      instanceId: host.instanceId,
+      dispatch: makeDispatch(host as unknown as Studio),
+    });
+    onClose(() => api.close());
+    const mcp = await connect(api.connectionFile, grant.authorizationId);
+    onClose(mcp.close);
+    const stop = async (target: typeof execution, status = 'failed') =>
+      mcp.finish(
+        await mcp.read('execution_stop', {
+          ...session,
+          ...target,
+          runId: run.id,
+          leaseEpoch: run.leaseEpoch,
+          idempotencyKey: randomUUID(),
+        }),
+        status,
+      );
+    expect((await stop(anchor)).error).toMatchObject({ status: 409 });
+    expect((await stop({ ...execution, generation: 1 })).error).toMatchObject({ status: 409 });
+    host.executingAuthorizationId = randomUUID();
+    expect((await stop(execution)).error).toMatchObject({ status: 403 });
+    host.executingAuthorizationId = grant.authorizationId;
+    run.execution = 'finalizing';
+    expect((await stop(execution)).error).toMatchObject({ status: 409 });
+    run.execution = 'waiting-human';
+    run.controller = 'human';
+    run.leaseEpoch++;
+    expect(stopRunner).not.toHaveBeenCalled();
+    const stopped = await stop(execution, 'succeeded');
+    expect(stopped.result).toEqual({ controller: 'human', leaseEpoch: 6 });
+    run.pages.delete(execution.pageId);
+    run.leaseEpoch++;
+    expect((await stop(execution)).error).toMatchObject({ status: 409 });
+    expect((await stop(anchor)).error).toMatchObject({ status: 409 });
+    expect(stopRunner).toHaveBeenCalledTimes(1);
+  });
+});
+
 // Controlled execution fixture: no GUI, CDP endpoint or real site. The worker uses the real
 // reporter, dataset persistence and assessment paths. The headless browser test stays separate.
 it('starts a fixed synthetic worker over MCP, queries typed result pages and safely cancels pending work', async () => {
@@ -180,7 +279,8 @@ it('starts a fixed synthetic worker over MCP, queries typed result pages and saf
       id: runId,
       ...target,
       controller: 'agent',
-      store: { manifest: { kind: 'validate' } },
+      execution: 'ready',
+      store: { manifest: { kind: 'validate', executionStart: target } },
     };
     let entered!: () => void;
     const waiting = new Promise<void>((resolve) => {
@@ -202,7 +302,9 @@ it('starts a fixed synthetic worker over MCP, queries typed result pages and saf
         signal?: AbortSignal,
       ) => tasks.run(body.authorizationId, capability, scope, operation, signal),
       serialized: (operation: () => Promise<unknown>) => operation(),
-      stopRunner: async () => ({ controller: 'human', leaseEpoch: 2, pages: ['hidden'] }),
+      browser: { runtime: run },
+      assertExecutionStop: StudioCore.prototype.assertExecutionStop,
+      stopRunner: vi.fn(),
       async validate(body: Data, { signal }: { signal: AbortSignal }) {
         if (object.parse(body.input).wait) {
           entered();
@@ -251,6 +353,7 @@ it('starts a fixed synthetic worker over MCP, queries typed result pages and saf
           });
           const result = await worker.done;
           await managed.finish(result);
+          run.execution = result.status;
           return { id: executionId, executionId, runId, status: result.status };
         } finally {
           await managed.close();
@@ -334,9 +437,9 @@ it('starts a fixed synthetic worker over MCP, queries typed result pages and saf
     expect(
       (await read('execution_report_items', { ...reportQuery, collection: 'requirements' })).items,
     ).toHaveLength(1);
-    expect(
-      await finish(await read('execution_stop', { ...target, idempotencyKey: 'stop' })),
-    ).toMatchObject({ result: { controller: 'human' } });
+    const ended = await read('execution_stop', { ...target, idempotencyKey: 'stop' });
+    expect((await finish(ended, 'failed')).error).toMatchObject({ status: 409 });
+    expect(studio.stopRunner).not.toHaveBeenCalled();
     const pending = await read('execute', {
       ...args,
       input: { wait: true },
