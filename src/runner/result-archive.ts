@@ -26,7 +26,7 @@ const object = (value: unknown): value is Record<string, unknown> =>
 const validId = (value: unknown): value is string =>
   typeof value === 'string' && !!value.trim() && value.length <= 512 && !value.includes('\0');
 
-function pngChunksValid(bytes: Buffer) {
+export function pngChunksValid(bytes: Buffer) {
   if (bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') return false;
   let data = false;
   for (let offset = 8; offset + 12 <= bytes.length;) {

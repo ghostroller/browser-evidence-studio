@@ -1,5 +1,13 @@
 // Incremental formatting adoption: complete files, never edited line fragments.
 export const formattedFiles = [
+  'src/contracts/archive.ts',
+  'src/main/services/archive-access.ts',
+  'src/main/services/archive-reader.ts',
+  'src/main/services/archive-worker.ts',
+  'src/renderer/components/archive-table.tsx',
+  'src/renderer/components/archive-table.css',
+  'test/unit/archive-reader.test.ts',
+  'test/renderer/archive-table.test.tsx',
   'src/shared/login-binding.ts',
   'src/runner/login-check.ts',
   'src/renderer/components/login-binding.tsx',

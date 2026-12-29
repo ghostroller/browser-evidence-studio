@@ -1,4 +1,5 @@
 import { ScriptOutput, RunOutcome } from './daily-history';
+import { ArchiveTable } from './archive-table';
 import type { WorkbenchValidationSummary } from '@/contracts/workbench-state';
 import { useWorkbenchClient } from '../lib/workbench-client';
 import type { WorkbenchClient } from '@/contracts/workbench';
@@ -298,6 +299,7 @@ export function ValidationView({ daily, record, onReview, checkpoints, checkpoin
   return <div className="validation-report">
     <RunOutcome status={record.status} runId={record.runId} daily={daily} check={result.overall}
       source="未绑定固定资料" review={reviewError ? '读取失败' : recentReview || items(reviewPage).length || reviewPage?.nextCursor ? '已有判定，见下方' : reviewLoading || !reviewPage ? '正在读取' : '暂无判定'} />
+    {daily && <ArchiveTable run={{...record,daily,executionId:report.executionBinding?.executionId}}/>}
     <ScriptOutput report={report} daily={daily} />
     <div className="verdict-summary">
       <div><span>随跑检查</span><StatusBadge value={result.overall} /></div>
