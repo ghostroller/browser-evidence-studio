@@ -10,6 +10,8 @@
 
 ## 有固定资料身份的执行
 
+从默认空白环境起步时，`bes_state.session` 可提供已授权选中页的 pageId、targetId、generation。没有 page-read 也可按 execute 授权核对这组身份。空白锚点没有业务来源，使用 from-start-validation 和明确获准的 HTTP(S) startUrl。先前创建的后台页不会自动成为选中页。若 selectedPageId 为空或与交接不符，停止并重新核对。
+
 按授权使用 `bes_task`、`bes_state` 和 `bes_pages` 核对实际项目、环境、会话、目标、租约、代际与控制权。需要 execute 权限、已审阅登记脚本和固定 materialRevisionId、materialContentHash。传入精确目标及已确认的 input，存在活动录制时带对应 runId。用 `bes_execute` 区分 current-page-test 与 from-start-validation，必要时提供获准的 startUrl。当前页调试不能证明独立入口有效。需要停止已开始的执行时用 `bes_execution_stop`，核对当前执行 runId、页面身份、租约和 page-act 权限，再查作业与实际执行状态。控制已转移时由可信端核实。
 
 ## 结果与核验

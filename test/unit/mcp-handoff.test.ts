@@ -170,7 +170,13 @@ it('reads a multi-page synthetic sealed tutorial and transcript, then separately
     expect(old.runId).toBeNull();
     const current = await issue();
     const receipt = await read('delivery_inspect');
-    expect(receipt).toMatchObject({ projectId, profileId, runId, remainingOperations: 1 });
+    expect(receipt).toMatchObject({
+      projectId,
+      profileId,
+      runId,
+      remainingOperations: 1,
+      requiresLoginCheck: false,
+    });
     const source =
       '// ==BES==\n// @version 1\n// @name 合成采集\n// ==/BES==\nthrow Error("never run during registration");\nexport async function collect(){return 1;}\n';
     const input = {
@@ -191,6 +197,7 @@ it('reads a multi-page synthetic sealed tutorial and transcript, then separately
       { runId: undefined },
       { expectedRevision: issued.expectedRevision + 1 },
       { configRevision: issued.configRevision + 1 },
+      { requiresLoginCheck: true },
     ]) {
       const altered = { ...issued, ...change };
       await writeFile(file, JSON.stringify(altered));
@@ -233,5 +240,63 @@ it('reads a multi-page synthetic sealed tutorial and transcript, then separately
       cancellationRequested: false,
     });
     expect(await call('job_cancel', { jobId: randomUUID() })).toMatchObject({ isError: true });
+    await issue();
+    const legacy = await read('delivery_inspect');
+    expect(legacy.requiresLoginCheck).toBe(false);
+    await finish(
+      await read('deliver_script', { ...input, binding: legacy.binding, idempotencyKey: 'legacy' }),
+    );
+    await issue();
+    const beforeBinding = await read('delivery_inspect');
+    const loginBinding = {
+      profileId,
+      entry: 'https://example.test/private',
+      account: 'private-account',
+    };
+    await studio.updateProject({
+      projectId,
+      expectedRevision: studio.projects[0].revision,
+      operationId: randomUUID(),
+      loginBinding,
+    });
+    // Do not stage a collect-only update under the previous, still unclaimed revision.
+    expect(await call('delivery_inspect')).toMatchObject({ isError: true });
+    expect(
+      await call('deliver_script', {
+        ...input,
+        binding: beforeBinding.binding,
+        idempotencyKey: 'stale',
+      }),
+    ).toMatchObject({ isError: true });
+    await issue();
+    const bound = await read('delivery_inspect');
+    expect(bound).toMatchObject({
+      requiresLoginCheck: true,
+      expectedRevision: studio.projects[0].revision,
+    });
+    expect(JSON.stringify(bound)).not.toContain('private');
+    const raw = await readFile(file, 'utf8');
+    expect(JSON.parse(raw)).toMatchObject({ requiresLoginCheck: true });
+    expect(raw).not.toContain('private-account');
+    for (const requiresLoginCheck of [undefined, false, 'true']) {
+      await writeFile(file, JSON.stringify({ ...JSON.parse(raw), requiresLoginCheck }));
+      expect(await call('delivery_inspect')).toMatchObject({ isError: true });
+      expect(await call('deliver_script', { ...input, binding: bound.binding })).toMatchObject({
+        isError: true,
+      });
+    }
+    await writeFile(file, raw);
+    await finish(
+      await read('deliver_script', {
+        ...input,
+        binding: bound.binding,
+        idempotencyKey: 'bound',
+        source: source + 'export async function checkLogin(){return {status:"expired"}}',
+      }),
+    );
+    expect(studio.projects[0].loginBinding).toMatchObject({
+      ...loginBinding,
+      directory: studio.projects[0].scriptDirectory,
+    });
   });
 });

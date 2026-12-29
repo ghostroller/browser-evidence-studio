@@ -123,6 +123,7 @@ test('Skill binds to the chosen task and retries the same immutable delivery wit
     authorizationId: grant.authorizationId,
     projectId,
     profileId: profile.id,
+    requiresLoginCheck: false,
   });
   expect(stdout).not.toContain('token');
   const submit = (id: string) =>

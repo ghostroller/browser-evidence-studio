@@ -15,6 +15,8 @@
 
 日常使用优先按 [Skill 自动交付](../skills/browser-evidence-studio/SKILL.md#自动交付并登记) 操作。可先按 [Codex 注册与自检](../skills/browser-evidence-studio/references/codex.md) 确认 [MCP 工具](mcp.md) 已连接。先用 `bes_delivery_inspect` 核对交付身份，确认为目标项目、环境和示范后，用 `bes_deliver_script` 传绑定和源码，用 `bes_job` 核对完成回执。工具参数不传路径、令牌或授权 ID。参见[合成盲测与换单复跑](../examples/bes-eval/mcp-blind.md)。
 
+`requiresLoginCheck` 由签发时的项目登录绑定决定，与 `expectedRevision` 一起保存在专项授权文件和在线 `deliveryBinding` 中。检查与提交时两者都要一致。值为 true 时在同一文件导出 collect 和 checkLogin，false 时可只导出 collect。缺失或类型错误不能按 false 处理。无需通用授权，检查结果不提供登录入口、账号或凭据。变更绑定后重新授权。登记只做静态文件与参数头检查，实际导出和身份核对在运行时验证。
+
 ### HTTP 兼容接入
 
 以下用于已有直连程序和未提供对应 MCP 工具的宿主。旧版 `scripts/deliver.mjs` 仅在受信本机使用，须留意检查输出和进程参数会包含授权标识。Codex 兼容接入按 [HTTP 说明](../skills/browser-evidence-studio/references/http.md) 在进程内核对。当前实例或交付授权变化时停止，不换通道重复提交。
@@ -27,7 +29,7 @@
 - 202 后按 `GET /v1/jobs/{jobId}?authorizationId={authorizationId}` 查询。若丢回执，在有效期内原样重发同一请求和幂等键。用原授权取消尚未提交的作业。成功回执含交付 id、name、sha256、profileId、configRevision、deliveredAt 和可选 runId。只在 succeeded 后报告已登记。失败、撤销或过期后核对当前任务，修订脚本需要新授权。不要输出或分享凭据。
 - 本机临时投递区和独立版本目录互相分离。BES 静态校验文件、摘要及参数头，登记到全新目录，沿用 workspace.json 的项目修订和原子替换。未成功登记的文件不会替换当前脚本。已提交的更改无法通过取消撤回。脚本功能、语法和业务验收仍需单独验证。HTTP 运行仍需用户另授 execute、固定资料、目标和当前租约。
 
-以下示例在 Node 24 的 ESM 中运行。先从可信本机设置取得 connectionPath，核对所需项目、环境和示范。code 为已完成的脚本字节。idempotencyKey 为本轮唯一值，重试时复用。
+以下示例在 Node 24 的 ESM 中运行。先从可信本机设置取得 connectionPath，核对所需项目、环境、示范和登录检查要求，存入 expected。code 为已完成的脚本字节。idempotencyKey 为本轮唯一值，重试时复用。
 
 ```js
 import { readFile, writeFile } from 'node:fs/promises'
@@ -39,11 +41,24 @@ async function deliver(connectionPath, expected, code, idempotencyKey) {
   const grant = JSON.parse(await readFile(join(dirname(connectionPath), 'script-delivery.json'), 'utf8'))
   if (grant.schemaVersion !== 1 || grant.instanceId !== api.instanceId ||
       grant.projectId !== expected.projectId || grant.profileId !== expected.profileId ||
-      grant.runId !== expected.runId || !(Date.parse(grant.expiresAt) > Date.now())) throw Error('交付身份不符')
+      grant.runId !== expected.runId || typeof grant.requiresLoginCheck !== 'boolean' ||
+      grant.requiresLoginCheck !== expected.requiresLoginCheck ||
+      !(Date.parse(grant.expiresAt) > Date.now())) throw Error('交付身份不符')
   const { instanceId, projectId, authorizationId } = grant
+  const headers = { Authorization: 'Bearer ' + api.token }
+  const query = await fetch(api.address + '/v1/projects/' + projectId + '/query/taskAuthorizations', {
+    method: 'POST', redirect: 'error', headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ authorizationId })
+  })
+  if (!query.ok) throw Error('无法核对交付授权')
+  const { items, instanceId: live } = await query.json()
+  const task = items[0]
+  const keys = ['profileId', 'runId', 'configRevision', 'expectedRevision', 'requiresLoginCheck']
+  if (live !== instanceId || task?.authorizationId !== authorizationId ||
+      task.projectId !== projectId || task.expiresAt !== grant.expiresAt ||
+      keys.some(k => task.deliveryBinding?.[k] !== grant[k])) throw Error('交付授权已变化')
   const sha256 = createHash('sha256').update(code).digest('hex')
   await writeFile(grant.file, code, { flag: 'wx', mode: 0o600 })
-  const headers = { Authorization: 'Bearer ' + api.token }
   const submit = () => fetch(api.address + '/v1/projects/' + projectId + '/operations/deliverScript', {
     method: 'POST', redirect: 'error',
     headers: { ...headers, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },

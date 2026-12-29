@@ -4,6 +4,7 @@ const mcpFiles = [
   'examples/bes-eval/mcp-tutorial.mts',
   'test/unit/mcp-check.test.ts',
   'test/unit/mcp-blind.test.ts',
+  'test/unit/mcp-worker.ts',
   'scripts/start-mcp.ts',
   'src/agent/client.ts',
   'src/agent/contracts.ts',

@@ -34,7 +34,9 @@ description: 从 Browser Evidence Studio（BES）人工示范或离线 bes-tutor
 
 ## 可选的脚本登录绑定
 
-未绑定任务保留旧入口，不额外要求登录适配器。明确绑定的受管任务只从指定业务入口新开页面，在同一入口模块导出异步 checkLogin(page)。只读正常业务页面或响应，核对当前组织、权限和稳定账号，确认时返回 {status:'verified',account:稳定非空字符串}。失效或需本人验证时返回 {status:'expired'} 或 {status:'verification'}，无法识别时停止。账号提示只用于比对，禁止作为返回值来源。不得从空列表推断身份或登录成功。
+写定交付代码前检查 `bes_delivery_inspect.requiresLoginCheck`。它随本次授权的项目修订固定，无需通用任务授权。仅当值为 `false` 时可只导出 collect。缺失、类型不符或授权变更时停止，重新核对实例、修订和交付契约。不能从环境存在、示范内容或 runId 推断登录绑定。
+
+值为 `true` 时，除 collect 外，必须在同一 collect.mjs 导出 `async function checkLogin(page)`。受管任务只从指定业务入口新开页面。只读正常业务页面或响应，核对当前组织、权限和稳定账号，确认时返回 {status:'verified',account:稳定非空字符串}。失效或需本人验证时返回 {status:'expired'} 或 {status:'verification'}，无法识别时停止。账号提示只用于比对，禁止作为返回值来源。不得从空列表推断身份或登录成功。若没有足够证据实现核对，保留原版，报告缺口，不交付占位函数。
 
 宿主在采集前及入库前核对。脚本内部翻页和进入详情前也要复核。遇不符或验证立即停止，由本人在原环境恢复后从新页重跑。独立 Node 不共享 BES 登录环境。不要复制凭据或把账号写入业务参数。
 

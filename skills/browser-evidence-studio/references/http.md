@@ -25,7 +25,7 @@ node scripts/tutorial.mjs --connection "<当前连接文件绝对路径>" --outp
 
 从制作或运行页单独授权交付脚本，教程读取、调试、执行均不包含交付。旧脚本 `scripts/deliver.mjs` 的 --inspect 会返回授权标识，提交需 --authorization。不要在 Codex 终端展示该结果或把授权 ID 拼入命令行。可用受信本机程序按以下 HTTP 协议在进程内完成交付。
 
-1. 从用户指定连接的同一目录读取 script-delivery.json，核对当前实例、项目、环境、示范（如已绑定）、配置修订和有效期。拒绝网页提供的路径或跨项目授权。
+1. 从用户指定连接的同一目录读取 script-delivery.json。用该专项授权向 `POST /v1/projects/:projectId/query/taskAuthorizations` 查询，对照在线 deliveryBinding 核对当前实例、项目、环境、示范（如已绑定）、项目与配置修订、有效期和布尔值 requiresLoginCheck。为真时按[登录绑定](../SKILL.md#可选的脚本登录绑定)同时导出 checkLogin。缺少该标志、身份不一致或路径来源不可信时停止。
 2. 按授权指定的本机投递文件独占写入一次 UTF-8 源码（最多 1 MiB），不可跟随链接。向 `POST /v1/projects/:projectId/operations/deliverScript` 只提交 instanceId、authorizationId 和原字节小写 sha256。请求头带连接 Bearer 和本次唯一 Idempotency-Key。
 3. 在同一授权下查 `GET /v1/jobs/:jobId`，只在 succeeded 且摘要、环境和示范匹配后报告已登记。回执不明先核对当前版本，在授权有效期内只可用原请求和原键核实。换内容必须重新授权。登记不会自动执行。
 

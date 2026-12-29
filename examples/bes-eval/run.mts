@@ -37,12 +37,24 @@ if (import.meta.main) {
 
 type Trial = {
   source: Buffer;
-  entry?: 'collect';
   prompt: Buffer;
   tutorial: Buffer;
   variant: string;
-  kind: 'explicit-path' | 'repository-example' | 'blind' | 'development';
-};
+} & (
+  | {
+      kind: 'explicit-path' | 'repository-example' | 'blind' | 'development';
+      entry?: 'collect';
+      worker?: never;
+    }
+  | {
+      kind: 'bes-worker';
+      entry: 'collect';
+      worker: (
+        page: import('puppeteer-core').Page,
+        input: { baseUrl: string; variant: string },
+      ) => Promise<unknown>;
+    }
+);
 // The fixture reads the module's live array. Serialize users of that array even
 // when a caller imports the harness and runs several trials in one process.
 export function evaluate(input: Trial) {
@@ -53,10 +65,10 @@ export function evaluate(input: Trial) {
   );
   return run;
 }
-async function executeTrial({ source, prompt, tutorial, variant, kind, entry }: Trial) {
+async function executeTrial({ source, prompt, tutorial, variant, kind, entry, worker }: Trial) {
   const dir = await mkdtemp(join(tmpdir(), 'bes-order-'));
   const file = join(dir, 'candidate.mjs');
-  await writeFile(file, source, { flag: 'wx' });
+  if (kind !== 'bes-worker') await writeFile(file, source, { flag: 'wx' });
   const answer = kind === 'development' ? null : generate();
   const teachingRows = fixtureOrders.slice();
   const pages = new Set<number>();
@@ -75,7 +87,9 @@ async function executeTrial({ source, prompt, tutorial, variant, kind, entry }: 
     harness: await Promise.all(
       [
         'run.mts',
-        'candidate.mts',
+        ...(kind === 'bes-worker'
+          ? ['blind.mts', '../../test/unit/mcp-blind.test.ts', '../../test/unit/mcp-worker.ts']
+          : ['candidate.mts']),
         'oracle.mts',
         '../../test/fixtures/site/index.ts',
         ...(kind === 'blind' || kind === 'development' ? ['blind.mts'] : []),
@@ -160,7 +174,10 @@ async function executeTrial({ source, prompt, tutorial, variant, kind, entry }: 
         pages.add(Number(url.searchParams.get('page')));
     });
     stage = 'execution';
-    result = await execute(browser.wsEndpoint(), origin);
+    result =
+      kind === 'bes-worker'
+        ? await worker(page, { baseUrl: origin, variant })
+        : await execute(browser.wsEndpoint(), origin);
     if (answer) {
       stage = 'oracle';
       failures.push(...grade(answer, result));

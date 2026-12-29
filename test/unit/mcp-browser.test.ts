@@ -52,12 +52,11 @@ it.runIf(executablePath)(
       const profile = await studio.createProfile({
         projectId: project.id,
         name: 'Temporary',
-        entryUrl: origin + '/?access_token=private-value',
         operationId: 'profile',
       });
       const identity = { projectId: project.id, profileId: profile.id };
       await studio.openEnvironment(identity);
-      await studio.current().page.waitForSelector('button');
+      await expect.poll(() => studio.current().page.url()).toBe('about:blank');
       const session = studio.state().session!;
       const grant = await studio.authorizeTask({
         ...identity,
@@ -91,7 +90,28 @@ it.runIf(executablePath)(
           .array(z.object({ pageId: z.string(), targetId: z.string(), generation: z.int() }))
           .parse(pages.items);
       }
-      const [initial] = await discover();
+      const [blank] = await discover();
+      expect(blank).toBeDefined();
+      expect(state.session).toMatchObject({ selectedPageId: blank.pageId, pages: [blank] });
+      const anchor = { ...lease, ...blank };
+      expect(await call('snapshot', anchor)).toMatchObject({ isError: true });
+      const create = {
+        ...anchor,
+        startUrl: origin + '/?access_token=private-value',
+        idempotencyKey: 'first',
+      };
+      const deniedCreate = await read('page_create', {
+        ...create,
+        startUrl: 'https://example.invalid/',
+        idempotencyKey: 'outside',
+      });
+      expect((await finish(deniedCreate, 'failed')).error).toMatchObject({
+        code: 'AUTHORIZATION_ORIGIN',
+      });
+      await finish(await read('page_create', create));
+      const initial = (await discover()).find((item) => item.pageId !== blank.pageId);
+      if (!initial) throw Error('Missing first business page');
+      expect(JSON.stringify(await read('state'))).not.toContain('private-value');
       const target = { ...lease, ...initial };
       expect(await call('snapshot', { ...target, leaseEpoch: leaseEpoch + 1 })).toMatchObject({
         isError: true,
@@ -113,7 +133,10 @@ it.runIf(executablePath)(
         isError: true,
       });
       expect(await call('debug_events', target)).toMatchObject({ isError: true });
-      const current = { ...lease, ...(await discover())[0] };
+      const current = {
+        ...lease,
+        ...(await discover()).find((item) => item.pageId === initial.pageId)!,
+      };
       expect(current.generation).toBeGreaterThan(target.generation);
       const click = {
         ...current,
@@ -158,8 +181,10 @@ it.runIf(executablePath)(
         }),
       );
       const both = await discover();
-      expect(both).toHaveLength(2);
-      const background = both.find((item) => item.pageId !== initial.pageId);
+      expect(both).toHaveLength(3);
+      const background = both.find(
+        (item) => item.pageId !== initial.pageId && item.pageId !== blank.pageId,
+      );
       if (!background) throw Error('Expected the created background target');
       expect(await read('debug_stop', lease)).toMatchObject({
         stopped: true,
@@ -170,7 +195,7 @@ it.runIf(executablePath)(
       expect(studio.state().session?.controller).toBe('human');
       // Re-grant only the background page while the original foreground stays private.
       const human = studio.state().session!;
-      expect(human.selectedPageId).toBe(initial.pageId);
+      expect(human.selectedPageId).toBe(blank.pageId);
       const nextGrant = await studio.authorizeTask({
         ...identity,
         sessionId: human.sessionId,
@@ -208,7 +233,8 @@ it.runIf(executablePath)(
         generation: expect.any(Number),
       });
       expect(JSON.stringify([nextState, listed, job])).not.toContain(initial.pageId);
-      expect(studio.state().session?.selectedPageId).toBe(initial.pageId);
+      expect(JSON.stringify([nextState, listed, job])).not.toContain(blank.pageId);
+      expect(studio.state().session?.selectedPageId).toBe(blank.pageId);
     });
   },
   45000,

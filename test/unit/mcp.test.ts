@@ -9,6 +9,125 @@ import { TaskAuthorizations } from '@/main/services/task-authorization';
 import { makeDispatch } from '@/main/services/dispatch';
 import type { Studio } from '@/main/services/studio';
 import { BesClient } from '@/agent/client';
+import { StudioCore } from '@/main/services/studio-core';
+import { z } from 'zod';
+
+it('discovers only the granted blank target and uses its live generation for first execution', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'bes-blank-'));
+  await withFixture(async (onClose) => {
+    onClose(() => rm(root, { recursive: true, force: true }));
+    const tasks = new TaskAuthorizations();
+    onClose(() => tasks.close());
+    const identity = { projectId: 'task', sessionId: 'session', profileId: 'env' };
+    const anchor = { pageId: 'blank', targetId: 'target', generation: 7 };
+    const blank = {
+      ...anchor,
+      url: 'about:blank',
+      title: 'private',
+      dialog: { message: 'private' },
+      openerPageId: 'hidden',
+    };
+    const pages = [
+      blank,
+      { ...blank, pageId: 'hidden' },
+      { ...blank, pageId: 'replaced', targetId: 'new' },
+      { ...blank, pageId: 'fragment', url: 'about:blank#private' },
+      { ...blank, pageId: 'outside', url: 'https://outside.test' },
+    ];
+    const startUrl = 'https://fixture.test/orders';
+    const { authorizationId } = await tasks.issue(
+      { ...identity, directory: root },
+      {
+        origins: ['https://fixture.test'],
+        capabilities: ['execute'],
+        pages: ['blank', 'replaced', 'fragment', 'outside'].map((pageId) => ({
+          pageId,
+          targetId: 'target',
+        })),
+        durationMs: 60000,
+        maxOperations: 50,
+      },
+    );
+    const session = {
+      ...identity,
+      leaseEpoch: 2,
+      selectedPageId: anchor.pageId,
+      controller: 'agent',
+      locked: false,
+      pages,
+    };
+    const runtime = {
+      ...session,
+      pages: new Map(pages.map((p) => [p.pageId, { ...p, page: { url: () => p.url } }])),
+    };
+    const instanceId = randomUUID();
+    const projects = [{ id: identity.projectId, name: 'Synthetic', scriptDirectory: root }];
+    const calls: unknown[] = [];
+    const dispatch = makeDispatch({
+      instanceId,
+      tasks,
+      projects,
+      browserSessionId: identity.sessionId,
+      browserAuthorizationId: authorizationId,
+      live: () => runtime,
+      authorizedOperation: StudioCore.prototype.authorizedOperation,
+      serialized: (fn: () => unknown) => fn(),
+      state: () => ({
+        instanceId,
+        session,
+        active: null,
+        projects,
+        profiles: [],
+        runs: [],
+        validations: [],
+      }),
+      validate: (body: unknown) => {
+        calls.push(body);
+        return { executionId: 'first' };
+      },
+    } as unknown as Studio);
+    const api = await startApi({ root, instanceId, dispatch });
+    onClose(() => api.close());
+    const mcp = await connect(api.connectionFile, authorizationId);
+    onClose(mcp.close);
+    const state = await mcp.read('state');
+    const lease = { ...identity, leaseEpoch: session.leaseEpoch };
+    const discovered = z
+      .object({ pages: z.tuple([z.record(z.string(), z.unknown())]) })
+      .parse(state.session);
+    expect(discovered.pages).toEqual([anchor]);
+    expect(state.session).toMatchObject({ ...lease, selectedPageId: anchor.pageId });
+    expect((await dispatch('state', { authorizationId }, 'api')).session.pages).toEqual([
+      { ...anchor, url: 'about:blank', title: '' },
+    ]);
+    expect(await mcp.call('pages', lease)).toMatchObject({ isError: true });
+    const execute = {
+      ...lease,
+      ...discovered.pages[0],
+      startUrl,
+      executionMode: 'from-start-validation',
+      input: {},
+      materialRevisionId: 'version',
+      materialContentHash: 'a'.repeat(64),
+      idempotencyKey: 'first',
+    };
+    for (const change of [
+      { generation: 6 },
+      { targetId: 'wrong' },
+      { startUrl: 'https://outside.test/' },
+    ]) {
+      await mcp.finish(
+        await mcp.read('execute', { ...execute, ...change, idempotencyKey: randomUUID() }),
+        'failed',
+      );
+    }
+    expect(calls).toHaveLength(0);
+    expect((await mcp.finish(await mcp.read('execute', execute))).result).toMatchObject({
+      executionId: 'first',
+    });
+    expect(calls).toMatchObject([{ ...anchor, startUrl }]);
+  });
+});
 
 it.each([false, true])(
   'official stdio handshake, discovery, scoped HTTP and revocation (modern=%s)',

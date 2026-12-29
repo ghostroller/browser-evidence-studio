@@ -3,13 +3,30 @@ import { tutorialResponse } from './tutorial-response';
 import { narration,speechTools } from './narration';
 import { readFile, stat } from 'node:fs/promises';
 import type { Studio } from './studio';
+import type { TaskAuthorization } from './task-authorization';
+import type { BrowserPageStatus } from '../browser/browser-controls';
 import { ensure } from '@/shared/errors';
 import path from 'node:path';
 import { loadWorkflow, resolveRegisteredFile } from '@/runner/fingerprint';
 import { inspectRunRecovery, recoverRun, recoverRunIndexes } from './run-recovery';
 import { dispatchProject, PROJECT_METHODS } from './project-dispatch';
 const READ=new Set(['debugEvents','debugScreenshot','state','projects','project','profiles','workflows','runs','run','pages','snapshot','checkpoints','summary','gaps','events','artifacts','artifact','artifactContent','handoffs','validations','validation','validationStartGrant','reviews','history','replay']);
-function originAllowed(grant:{origins:string[]},url:string){try{return grant.origins.includes(new URL(url).origin);}catch{return false;}}
+type DiscoveryPage = Pick<BrowserPageStatus, 'pageId' | 'targetId' | 'generation' | 'url' | 'title' | 'openerPageId'>;
+function discoveryPages(grant: TaskAuthorization, pages: DiscoveryPage[] = []) {
+  const visible: DiscoveryPage[] = [];
+  for (const page of pages) {
+    const { pageId, targetId, generation, url } = page;
+    if (!grant.pages.some(allowed => allowed.pageId === pageId && allowed.targetId === targetId)) continue;
+    // An explicitly selected blank tab is an anchor, never a new authorized origin.
+    if (url === 'about:blank') {
+      visible.push({ pageId, targetId, generation, url, title: '' });
+      continue;
+    }
+    const parsed = URL.parse(url);
+    if (parsed && ['http:', 'https:'].includes(parsed.protocol) && grant.origins.includes(parsed.origin)) visible.push(page);
+  }
+  return visible;
+}
 function executionTarget(studio:Studio,body:Record<string,unknown>,method:string){
   const starting=method==='startValidation';
   const active=studio.active;
@@ -121,7 +138,12 @@ export function makeDispatch(studio:Studio){
       else ensure(body.sessionId===session.sessionId,'Session identity is stale',409);
       if(body.leaseEpoch!==undefined||['action','createPage'].includes(method))ensure(body.leaseEpoch===session.leaseEpoch,'Stale control lease',409);
       if(['action','createPage'].includes(method))ensure(session.controller==='agent','Human owns this browser',409);
-      if(method!=='pages'){ensure(typeof body.pageId==='string'&&Number.isSafeInteger(body.generation)&&body.generation>=0,'pageId and navigation generation are required',409);const page=session.pages.find(page=>page.pageId===body.pageId);ensure(page&&(body.targetId===undefined||body.targetId===page.targetId)&&page.generation===body.generation,'Unknown page or stale navigation generation',409);}
+      if(method!=='pages'){
+        ensure(typeof body.pageId==='string'&&Number.isSafeInteger(body.generation)&&body.generation>=0,'pageId and navigation generation are required',409);
+        const page=session.pages.find(page=>page.pageId===body.pageId);
+        ensure(page&&(body.targetId===undefined||body.targetId===page.targetId)&&page.generation===body.generation,'Unknown page or stale navigation generation',409);
+        if(method==='snapshot')ensure(page.url!=='about:blank','A blank anchor has no authorized business origin',403);
+      }
     }
     if(source==='api'&&method==='checkpoint'){const r=studio.required();ensure(body.runId===r.id,'Run is not active',409);ensure(typeof body.pageId==='string'&&Number.isSafeInteger(body.generation)&&r.pages.get(body.pageId)?.navigationGeneration===body.generation,'Unknown page or stale navigation generation',409);}
     if(source==='api'&&['createProject','updateProject'].includes(method))ensure(!body.scriptDirectory,'Workflow directories are registered in the trusted client UI',403);
@@ -221,11 +243,11 @@ export function makeDispatch(studio:Studio){
         if(method==='state'){
           const state=result as ReturnType<Studio['state']>;
           const active=state.active;
-          const visiblePages=active?.pages.filter(page=>grant.pages.some(allowed=>allowed.pageId===page.pageId&&allowed.targetId===page.targetId)&&originAllowed(grant,page.url))??[];
+          const visiblePages=discoveryPages(grant,active?.pages);
           const activeView=active&&active.projectId===projectId&&active.profileId===grant.profileId&&state.session?.sessionId===grant.sessionId&&grant.capabilities.some(item=>['page-read','page-act','page-create','execute'].includes(item))?
             {id:active.id,projectId:active.projectId,profileId:active.profileId,sessionId:state.session?.sessionId,controller:active.controller,leaseEpoch:active.leaseEpoch,capture:active.capture,execution:active.execution,locked:active.locked,pages:visiblePages,selectedPageId:visiblePages.some(page=>page.pageId===active.selectedPageId)?active.selectedPageId:null}:null;
           const session=state.session;
-          const sessionPages=session?.pages.filter(page=>grant.pages.some(allowed=>allowed.pageId===page.pageId&&allowed.targetId===page.targetId)&&originAllowed(grant,page.url))??[];
+          const sessionPages=discoveryPages(grant,session?.pages);
           const sessionView=session&&session.projectId===projectId&&session.sessionId===grant.sessionId&&session.profileId===grant.profileId&&grant.capabilities.some(item=>['page-read','page-act','page-create','execute'].includes(item))?
             {sessionId:session.sessionId,projectId:session.projectId,profileId:session.profileId,recordingId:session.recordingId,controller:session.controller,leaseEpoch:session.leaseEpoch,locked:session.locked,pages:sessionPages,selectedPageId:sessionPages.some(page=>page.pageId===session.selectedPageId)?session.selectedPageId:null}:null;
           if(body.view==='identities'){
@@ -236,7 +258,7 @@ export function makeDispatch(studio:Studio){
             const pages=sessionPages.map(({pageId,targetId,generation,openerPageId,url})=>({
               pageId,targetId,generation,
               openerPageId:sessionPages.some(visible=>visible.pageId===openerPageId)?openerPageId:undefined,
-              origin:new URL(url).origin,
+              origin:url==='about:blank'?undefined:new URL(url).origin,
             }));
             return {
               instanceId:state.instanceId,
@@ -271,7 +293,7 @@ export function makeDispatch(studio:Studio){
       if(method==='pages'&&scopedBody.pageId===undefined){
         // Discovery can race a foreground popup that is still being registered.
         const grant=studio.tasks.get(scopedBody.authorizationId);
-        const anchor=studio.state().session?.pages.find(p=>grant.pages.some(a=>a.pageId===p.pageId&&a.targetId===p.targetId)&&originAllowed(grant,p.url));
+        const [anchor]=discoveryPages(grant,studio.state().session?.pages);
         if(anchor)scopedBody.pageId=anchor.pageId;
       }
       body=scopedBody;
@@ -283,7 +305,7 @@ export function makeDispatch(studio:Studio){
           return {controller,leaseEpoch,execution};
         }
         if(method==='selectPage')return {pageId:body.pageId,leaseEpoch:result.session?.leaseEpoch};
-        if(method==='pages'){const grant=studio.tasks.get(body.authorizationId);return {...result,items:result.items.filter((page:any)=>grant.pages.some(allowed=>allowed.pageId===page.pageId&&allowed.targetId===page.targetId)&&originAllowed(grant,page.url))};}
+        if(method==='pages')return {...result,items:discoveryPages(studio.tasks.get(body.authorizationId),result.items)};
         return result;},context.signal);
     }
     if(source==='api'&&['run','summary','gaps','events','checkpoints','artifacts','artifact','artifactContent','history','validations','validation','reviews'].includes(method)){

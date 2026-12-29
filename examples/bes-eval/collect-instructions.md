@@ -7,6 +7,8 @@
 ```js
 // ==BES==
 // @version 1
+// @param baseUrl {"type":"string","required":true}
+// @param variant {"type":"string","required":true}
 // ==/BES==
 ```
 

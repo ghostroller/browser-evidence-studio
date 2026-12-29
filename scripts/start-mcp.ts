@@ -111,7 +111,7 @@ function createServer() {
   );
   tool(
     'delivery_inspect',
-    'Inspect the separate single-use desktop script delivery grant. Check task, profile, run and binding.',
+    'Inspect the separate single-use delivery grant. Check task, profile, run and binding. When requiresLoginCheck is true, collect.mjs must also export async checkLogin(page).',
     {},
     (_, s) => client.inspectDelivery(s),
   );

@@ -1,5 +1,18 @@
 import { expect, test } from 'vitest';
+import { readFile } from 'node:fs/promises';
 import { parseHeader, resolveInputs } from '@/runner/script-inputs';
+
+test('the collect blind packet declares the two inputs passed to the BES runner', async () => {
+  const prompt = await readFile('examples/bes-eval/collect-instructions.md', 'utf8');
+  const header = parseHeader(prompt.split('```js')[1].split('```')[0].trim())!;
+  const input = { baseUrl: 'http://127.0.0.1:4567', variant: 'duplicate' };
+  expect(resolveInputs(header, input, 'BES').input).toEqual(input);
+  expect([...header.schema.required].sort()).toEqual(['baseUrl', 'variant']);
+  for (const key of Object.keys(input)) {
+    expect(header.schema.properties[key].type).toBe('string');
+    expect(() => resolveInputs(header, { ...input, [key]: 1 }, 'BES')).toThrow();
+  }
+});
 const source =
   '// ==BES==\n// @version 1\n// @param year {"type":"integer","required":true,"enum":[2024,2025]}\n// @param empty {"type":"string","default":"x"}\n// @param enabled {"type":"boolean","default":true}\n// @param count {"type":"number","minimum":0,"default":1}\n// ==/BES==\nthrow Error("never execute")';
 test('static UTF-8 header, defaults and exact values', () => {

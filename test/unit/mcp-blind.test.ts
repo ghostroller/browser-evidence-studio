@@ -9,11 +9,14 @@ import { makeDispatch } from '@/main/services/dispatch';
 import type { Studio } from '@/main/services/studio';
 import { ChromiumStudio } from '@/node/chromium-studio';
 import { lockNodeWorkspace } from '@/node/environment';
+import { parseHeader, resolveInputs } from '@/runner/script-inputs';
 import { withResourceCleanup } from '../../scripts/resource-cleanup.ts';
 import { toolResult, withBesMcp } from '../../scripts/check-mcp.ts';
 import { blind, frozenCollect } from '../../examples/bes-eval/blind.mts';
 import { tutorialBytes } from '../../examples/bes-eval/mcp-tutorial.mts';
-import { hash } from '../../examples/bes-eval/run.mts';
+import { evaluate, hash } from '../../examples/bes-eval/run.mts';
+import { runDelivered } from './mcp-worker';
+import { connect, withFixture } from './mcp-fixture';
 
 const phase = process.env.BES_MCP_BLIND;
 const objective =
@@ -124,6 +127,14 @@ async function packet(studio: ChromiumStudio, dir: string, mode: string, agent: 
   return scope;
 }
 
+function checkCollectInputs(source: string) {
+  const header = parseHeader(source);
+  if (!header) throw Error('Missing BES header');
+  const input = { baseUrl: 'http://127.0.0.1:4567', variant: 'duplicate' };
+  expect(resolveInputs(header, input, 'BES').input).toEqual(input);
+  expect([...header.schema.required].sort()).toEqual(['baseUrl', 'variant']);
+}
+
 async function deliver(studio: ChromiumStudio, dir: string, scope: Scope) {
   const { summary, frozen } = await frozenCollect(join(dir, 'trial'));
   const { projectId, profileId, runId } = scope;
@@ -138,6 +149,7 @@ async function deliver(studio: ChromiumStudio, dir: string, scope: Scope) {
   expect(profile).toMatchObject({ id: profileId, projectId, name: 'Synthetic' });
   const source = frozen.toString('utf8');
   expect(hash(source)).toBe(summary.frozen);
+  checkCollectInputs(source);
   expect(project.delivery?.sha256).not.toBe(summary.frozen);
   const dispatch = makeDispatch(studio as unknown as Studio);
   await dispatch('authorizeTask', {
@@ -159,6 +171,7 @@ async function deliver(studio: ChromiumStudio, dir: string, scope: Scope) {
         runId: z.literal(runId),
         binding: z.string().regex(/^[0-9a-f]{64}$/),
         remainingOperations: z.literal(1),
+        requiresLoginCheck: z.literal(false),
       })
       .parse(await toolResult(client, 'bes_delivery_inspect'));
     const idempotencyKey = randomUUID();
@@ -200,17 +213,143 @@ async function deliver(studio: ChromiumStudio, dir: string, scope: Scope) {
   });
 }
 
+async function runWorker(studio: ChromiumStudio, dir: string, scope: Scope) {
+  const { summary, frozen, prompt, tutorial } = await frozenCollect(join(dir, 'trial'));
+  expect(summary.tutorial).toBe(scope.tutorial);
+  expect(summary.runId).toBe(scope.runId);
+  expect(studio.projects).toHaveLength(1);
+  expect(studio.projects[0]).toMatchObject({ id: scope.projectId, name: 'ORDER-001', objective });
+  expect(studio.projects[0].loginBinding).toBeUndefined();
+  let receipt: Omit<Awaited<ReturnType<typeof runDelivered>>, 'output'> | undefined;
+  const { evidence } = await evaluate({
+    source: frozen,
+    prompt,
+    tutorial,
+    entry: 'collect',
+    kind: 'bes-worker',
+    variant: 'duplicate',
+    async worker(page, input) {
+      checkCollectInputs(frozen.toString('utf8'));
+      const { output, ...execution } = await runDelivered(
+        studio,
+        page,
+        { ...scope, sha256: hash(frozen) },
+        input,
+      );
+      receipt = execution;
+      if (execution.status !== 'completed') throw Error(execution.error ?? execution.status);
+      return output;
+    },
+  });
+  await writeFile(
+    join(dir, 'worker-' + evidence.runId + '.json'),
+    JSON.stringify({ ...evidence, trial: summary.id, scope, worker: receipt }, null, 2),
+    exclusive,
+  );
+  expect(evidence.script).toBe(summary.frozen);
+  expect(receipt, evidence.failureMessage).toBeDefined();
+  return evidence;
+}
+
+async function loginUpdates(studio: ChromiumStudio, executablePath: string) {
+  const { default: puppeteer } = await import('puppeteer-core');
+  const { projectId, profileId, runId } = await record(studio);
+  if (studio.state().session) await studio.closeSession();
+  const dispatch = makeDispatch(studio as unknown as Studio);
+  await withFixture(async (onClose) => {
+    const site = await studio.syntheticSite();
+    const entry = site.url + '/login';
+    const browser = await puppeteer.launch({
+      executablePath,
+      headless: true,
+    });
+    onClose(() => browser.close());
+    const login = await browser.newPage();
+    await login.goto(entry);
+    await login.waitForSelector('#confirm-login:enabled');
+    await login.click('#confirm-login');
+    const verified = '#login-status[data-authenticated="true"]';
+    await login.waitForSelector(verified);
+    await login.close();
+    const mcp = await connect(studio.connection!.file);
+    onClose(mcp.close);
+    const collect = `// ==BES==
+// @version 1
+// ==/BES==
+export async function collect(page) {
+  return page.evaluate(() => { console.debug('collect'); return document.querySelector('h1').innerText; });
+}`;
+    const check = `
+export async function checkLogin(page) {
+  const account = await page.$eval('${verified}', node => {
+    console.debug('checkLogin');
+    return node.textContent.split('：')[1];
+  });
+  return { status:'verified', account };
+}`;
+    for (const stage of ['original', 'bound', 'unbound']) {
+      const bound = stage === 'bound';
+      if (stage !== 'original')
+        await dispatch('updateProject', {
+          projectId,
+          expectedRevision: studio.projects[0].revision,
+          loginBinding: bound ? { entry, profileId, account: 'fake-account-001' } : null,
+        });
+      await dispatch('authorizeTask', {
+        projectId,
+        profileId,
+        configRevision: studio.profiles[0].configRevision,
+        tutorialRunId: runId,
+        expectedRevision: studio.projects[0].revision,
+        capabilities: ['script-deliver'],
+        maxOperations: 1,
+        durationMs: 600000,
+      });
+      const info = await mcp.read('delivery_inspect');
+      expect(info.requiresLoginCheck).toBe(bound);
+      const source =
+        stage === 'original'
+          ? collect + check
+          : collect + (info.requiresLoginCheck ? check : '') + '\n// updated';
+      const job = await mcp.finish(
+        await mcp.read('deliver_script', {
+          projectId,
+          profileId,
+          runId,
+          binding: info.binding,
+          source,
+          idempotencyKey: randomUUID(),
+        }),
+      );
+      const sha256 = hash(source);
+      expect(job.result).toMatchObject({ sha256 });
+      if (stage === 'original') continue;
+      const page = await browser.newPage();
+      await page.goto(entry);
+      await page.waitForSelector(verified);
+      const trace: string[] = [];
+      page.on('console', (message) => {
+        if (message.type() === 'debug') trace.push(message.text());
+      });
+      const result = await runDelivered(studio, page, { projectId, profileId, sha256, runId }, {});
+      expect(result).toMatchObject({ status: 'completed', output: '人工登录演示' });
+      expect(trace).toEqual(bound ? ['checkLogin', 'collect', 'checkLogin'] : ['collect']);
+      await page.close();
+    }
+  });
+}
+
 // Explicit opt-in. This fixture never accepts a BES connection, workspace or script path.
 test.runIf(phase)(
-  'synthetic capture, scoped MCP transfer and independent collect trial',
+  'synthetic demonstration, MCP delivery and isolated BES worker trial',
   async () => {
-    const action = z.enum(['prepare', 'deliver', 'regression']).parse(phase);
+    const action = z.enum(['prepare', 'deliver', 'worker', 'regression', 'login']).parse(phase);
     const executablePath = z.string().min(1).parse(process.env.BROWSER_EXECUTABLE_PATH);
     const id = z.uuid().parse(process.env.BES_BLIND_ID);
     const dir = resolve('output', 'mcp-blind', id);
     const root = join(dir, 'synthetic');
     const trial = join(dir, 'trial');
-    if (action !== 'deliver') {
+    if (action !== 'deliver' && action !== 'worker') {
       await mkdir(resolve('output', 'mcp-blind'), { recursive: true });
       await mkdir(dir, { mode: 0o700 });
       await mkdir(root, { mode: 0o700 });
@@ -224,6 +363,7 @@ test.runIf(phase)(
       await studio.init();
       api = await startApi({ root, instanceId: studio.instanceId, dispatch });
       studio.connection = { file: api.connectionFile, address: api.address };
+      if (action === 'login') return loginUpdates(studio, executablePath);
       if (action === 'prepare') {
         const mode = z.enum(['shared-agent', 'external-agent']).parse(process.env.BES_BLIND_MODE);
         await packet(
@@ -234,23 +374,32 @@ test.runIf(phase)(
         );
         return;
       }
-      if (action === 'deliver') {
-        await deliver(
-          studio,
-          dir,
-          scopeSchema.parse(JSON.parse(await readFile(join(dir, 'scope.json'), 'utf8'))),
+      if (action === 'deliver' || action === 'worker') {
+        const scope = scopeSchema.parse(
+          JSON.parse(await readFile(join(dir, 'scope.json'), 'utf8')),
         );
+        if (action === 'deliver') await deliver(studio, dir, scope);
+        else {
+          const evidence = await runWorker(studio, dir, scope);
+          expect(evidence, evidence.failureMessage).toMatchObject({ pass: true, failures: [] });
+        }
         return;
       }
       const scope = await packet(studio, dir, 'simulation', 'Prewritten negative control');
       const file = join(dir, 'negative.mjs');
       await writeFile(
         file,
-        '// ==BES==\n// @version 1\n// ==/BES==\nexport async function collect(){throw Error("synthetic-negative")}\n',
+        '// ==BES==\n// @version 1\n// @param baseUrl {"type":"string","required":true}\n// @param variant {"type":"string","required":true}\n// ==/BES==\nexport async function collect(){throw Error("synthetic-negative")}\n',
         exclusive,
       );
       await blind(['freeze', trial, file]);
       await deliver(studio, dir, scope);
+      const failed = await runWorker(studio, dir, scope);
+      expect(failed).toMatchObject({
+        pass: false,
+        failures: ['execution'],
+        failureMessage: 'Error: synthetic-negative',
+      });
       const result = await blind(['test', trial]);
       expect(result.mode).toBe('simulation');
       expect(result.firstResult).toMatchObject({
@@ -266,4 +415,6 @@ test.runIf(phase)(
       });
     }, [() => api?.close(), () => studio.close(), () => lock.close()]);
   },
+  // Only the separate worker phase runs a submitted script with a 60 s execution budget.
+  phase === 'worker' ? 90000 : undefined,
 );
