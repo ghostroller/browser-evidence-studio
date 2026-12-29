@@ -583,10 +583,11 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
   const saveRequirement=()=>saveEditor('requirement');
   const saveField=async()=>{if(await saveEditor('field'))setEditor('summary');};
   const createAndLinkRequirement=()=>saveEditor('link');
-  const recordCurrent=async(selection=false)=>{
+  const recordCurrent=async(selection=false,queryPrevious=false)=>{
     if(!ownsSession()||!draftRef.current||pendingRef.current)return;
     const transitionOwner=selectionRequest.current;
-    const previous=retryCapture.current;
+    const previous=queryPrevious||!endedCapture(retryCapture.current)?retryCapture.current:null;
+    if(queryPrevious&&!previous)return;
     const expected=previous?draftRef.current:await prepareEditorTransition(true);
     if(!expected||!ownsSession()||selectionRequest.current!==transitionOwner){if(selection&&ownsSession()){setLiveIntent(null);await onCancelLive?.();}return;}
     const token=selectionRequest.current,write=++writeRequest.current;
@@ -835,7 +836,7 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
     {conflict&&<Button onClick={()=>run(async()=>{if(client.host==='browser'){const receipt=publication.current;storage.removeItem(`bes.editor.${projectId}.${conflict.draftId}`);resetEditor();publication.current=receipt;}await openDraft(conflict.draftId,true);})}>读取修订 {conflict.draftRevision} {client.host==='browser'?'并放弃旧输入':'并处理冲突'}</Button>}
     {bindingAction==='review'&&<div role="alert" className="action-stack material-confirm"><p>旧记录未区分追加例证和替换首个绑定。请核对字段「{fieldName}」后选择保存方式。</p><div className="button-row"><Button disabled={!!pending} onClick={()=>{setBindingAction('append');setError('');}}>作为附加例证</Button><Button disabled={!!pending} onClick={()=>{setBindingAction('set');setError('');}}>替换首个绑定</Button></div></div>}
     {liveIntent&&<div className="action-stack material-confirm" role="status"><p>选择实时元素将新增当前现场例证，旧卡片位置保留。</p><Button onClick={()=>{setLiveIntent(null);void onCancelLive?.();}}>取消选择</Button></div>}
-    {retryCapture.current&&<div className="action-stack material-confirm" role="status"><p>采集状态：{retryCapture.current.stage}；原操作已保留。</p><div className="button-row"><Button disabled={!!pending} onClick={()=>run(()=>recordCurrent())}>{retryCapture.current.stage==='receipt-saved'?'重试关联已保存原件':'查询采集操作状态'}</Button><Button onClick={()=>{if(endedCapture(retryCapture.current))setRetryCapture(null);else setRetryCapture({...retryCapture.current,paused:true});}}>保留记录并继续编辑</Button>{retryCapture.current.paused&&retryCapture.current.recovered?.target&&<Button onClick={()=>{const value=retryCapture.current.recovered;markDirty('field');setFieldTarget(value.target);setFieldCheckpointId(value.card.id);setBindingAction(fieldId?'append':'set');setEditor('field');setRetryCapture(null);}}>使用已保存样例绑定当前字段</Button>}</div></div>}
+    {retryCapture.current&&<div className="action-stack material-confirm" role="status"><p>{retryCapture.current.stage==='interrupted'?'采集已中断，原操作已保留。可以重新选择或新增保存点。':'采集状态：'+retryCapture.current.stage+'；原操作已保留。'}</p><div className="button-row"><Button disabled={!!pending} onClick={()=>run(()=>recordCurrent(false,true))}>{retryCapture.current.stage==='receipt-saved'?'重试关联已保存原件':'查询采集操作状态'}</Button><Button onClick={()=>{if(endedCapture(retryCapture.current))setRetryCapture(null);else setRetryCapture({...retryCapture.current,paused:true});}}>保留记录并继续编辑</Button>{retryCapture.current.paused&&retryCapture.current.recovered?.target&&<Button onClick={()=>{const value=retryCapture.current.recovered;markDirty('field');setFieldTarget(value.target);setFieldCheckpointId(value.card.id);setBindingAction(fieldId?'append':'set');setEditor('field');setRetryCapture(null);}}>使用已保存样例绑定当前字段</Button>}</div></div>}
     {recoveryOperations.length>0&&<div className="button-row material-confirm">{recoveryOperations.map(item=><Button key={item.operationId} onClick={()=>setRetryCapture(item)}>恢复采集操作 {item.operationId.slice(0,8)}</Button>)}</div>}
     <div hidden={view!=='archives'}>
       <MaterialArchivePanel active={view==='archives'} key={editorSessionId} catalog={catalogSession.current===editorSessionId?catalog:null} drafts={drafts} revisions={revisions} viewedRevision={viewedRevision} viewedPages={viewedPages} pending={pending} draftReady={!!draft} recordingArchive={recordingArchive} recordingGuardRef={recordingGuardRef} exitGuardRef={archiveExit}

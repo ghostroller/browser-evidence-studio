@@ -274,6 +274,44 @@ test('unknown capture queries never issue a second acquisition and can be parked
   await click('保存修改');
   expect((await f.get()).content.checkpoints[0].notes).toBe('Still editable');
 });
+test('a new savepoint after cancellation uses a fresh intent while status checks keep the old one', async () => {
+  const f = await fixture(),
+    original = f.call.getMockImplementation()!;
+  const { mount, click } = actions(f);
+  const ids: string[] = [];
+  const interrupted = {
+    status: 'partial',
+    stage: 'interrupted',
+    receiptId: 'partial',
+    reason: '采集已取消',
+  };
+  f.call.mockImplementation(async (method, body) => {
+    if (method === 'authoringOperation') return interrupted;
+    if (method !== 'captureAndAuthor') return original(method, body);
+    ids.push(body.operationId);
+    if (ids.length === 1) return interrupted;
+    const authored = await f.materials.authorReceipt('project', {
+      ...body,
+      receiptId: 'fresh',
+      position,
+      title: 'New savepoint',
+      notes: '',
+    });
+    return { status: 'saved', stage: 'associated', ...authored };
+  });
+  await mount(<Harness position={null} live />);
+  const before = (await f.get()).content.checkpoints.length;
+  await click('新增保存点');
+  await click('查询采集操作状态');
+  expect(
+    f.call.mock.calls.find(([method]) => method === 'authoringOperation')?.[1].operationId,
+  ).toBe(ids[0]);
+  expect((await f.get()).content.checkpoints).toHaveLength(before);
+  await click('新增保存点');
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).not.toBe(ids[0]);
+  expect((await f.get()).content.checkpoints).toHaveLength(before + 1);
+});
 test('partial receipt retries original operation and associates exactly one card', async () => {
   const f = await fixture(),
     original = f.call.getMockImplementation()!;

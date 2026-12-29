@@ -17,7 +17,10 @@ async function fixture(){
  const receipts:any[]=[];const studio=Object.create(Studio.prototype) as any;Object.assign(studio,{instanceId:'app-instance',authoringTasks:new Map(),root,active:run,browser:{id:'session',runtime:run},materials,current:()=>page,reader:()=>({checkpoints:async()=>({items:receipts})}),checkpoint:vi.fn(async(_body:any,options:any)=>{const receipt={id:'receipt-'+receipts.length,pageId:options.pageId,navigationGeneration:_body.generation,captureConsistency:'consistent',metadata:{authoring:structuredClone(options.authoring)}};receipts.push(receipt);return receipt;})});
  const body={projectId:'project',draftId:draft.draftId,operationId:'operation',selection:true,purpose:'field',fieldId:'field',selectionId:'selection',pageId:'page',generation:1,leaseEpoch:1};return {studio,body,page,root,materials,draft,receipts,target};
 }
-it.each(['cancelled','timed-out'])('retains %s receipts without adding a card, including journal recovery',async outcome=>{
+it.each([
+ ['cancelled','acquiring'],['timed-out','acquiring'],
+ ['cancelled','receipt-saved'],['timed-out','receipt-saved'],
+])('retains %s receipts without adding a card when recovering %s',async(outcome,stage)=>{
  const f=await fixture();
  const runDir=path.join(f.root,'raw-interrupted');
  const store=await EvidenceStore.create(runDir,{id:'recording',projectId:'project',kind:'demonstrate',mode:'synthetic',objective:'Interrupted capture'});
@@ -33,8 +36,9 @@ it.each(['cancelled','timed-out'])('retains %s receipts without adding a card, i
  expect(result).toMatchObject({stage:'interrupted',status:'partial',receiptId:expect.any(String)});
  const journal=path.join(f.root,'authoring','operation.json');
  const operation=JSON.parse(await readFile(journal,'utf8'));
- delete operation.receiptId;
- operation.stage='acquiring';
+ if(stage==='acquiring')delete operation.receiptId;
+ delete operation.reason;
+ operation.stage=stage;
  await writeFile(journal,JSON.stringify(operation));
  f.studio.instanceId='restart';
  expect(await f.studio.authoringOperation(f.body)).toMatchObject({stage:'interrupted',receiptId:result.receiptId});
@@ -45,6 +49,19 @@ it.each(['cancelled','timed-out'])('retains %s receipts without adding a card, i
 
 it('queries an associated operation after a lost response without another receipt/card',async()=>{const f=await fixture();await f.studio.captureAndAuthor(f.body);const result=await f.studio.authoringOperation(f.body);expect(result.stage).toBe('associated');expect(result.purpose).toBe('field');expect(result.fieldId).toBe('field');await f.studio.captureAndAuthor(f.body);expect(f.receipts).toHaveLength(1);expect(f.receipts[0]).toMatchObject({pageId:'page',navigationGeneration:1});expect((await f.materials.service.getDraft('project',f.draft.draftId)).content.checkpoints).toHaveLength(1);});
 it('receipt-only retry preserves purpose/target and associates once',async()=>{const f=await fixture();const author=vi.spyOn(f.materials,'authorReceipt');author.mockRejectedValueOnce(new Error('disk unavailable'));const first=await f.studio.captureAndAuthor(f.body);expect(first.stage).toBe('receipt-saved');const saved=await f.studio.authoringOperation(f.body);expect(saved.receiptId).toBe(first.receiptId);f.page.navigationGeneration++;const result=await f.studio.captureAndAuthor(f.body);expect(result).toMatchObject({stage:'associated',purpose:'field',fieldId:'field',target:f.target});expect(f.receipts).toHaveLength(1);expect(f.receipts[0]).toMatchObject({pageId:'page',navigationGeneration:1});expect((await f.materials.service.getDraft('project',f.draft.draftId)).content.checkpoints).toHaveLength(1);});
+it('refuses to associate a saved intent with a different or missing original receipt',async()=>{
+ const f=await fixture();
+ vi.spyOn(f.materials,'authorReceipt').mockRejectedValueOnce(new Error('disk unavailable'));
+ const first=await f.studio.captureAndAuthor(f.body);
+ expect(first.stage).toBe('receipt-saved');
+ f.receipts[0].id='other';
+ expect(await f.studio.authoringOperation(f.body)).toMatchObject({stage:'unknown'});
+ f.receipts.length=0;
+ expect(await f.studio.captureAndAuthor(f.body)).toMatchObject({stage:'unknown'});
+ expect(f.studio.checkpoint).toHaveBeenCalledTimes(1);
+ expect((await f.materials.service.getDraft('project',f.draft.draftId)).content.checkpoints).toHaveLength(0);
+});
+
 it('rejects intent retry after navigation before acquisition, retaining the intent',async()=>{const f=await fixture();f.studio.checkpoint.mockRejectedValueOnce(new Error('capture unavailable'));await expect(f.studio.captureAndAuthor(f.body)).rejects.toThrow('capture unavailable');f.page.navigationGeneration++;const result=await f.studio.captureAndAuthor(f.body);expect(result.stage).toBe('source-expired');expect(f.studio.checkpoint).toHaveBeenCalledTimes(1);expect(f.receipts).toHaveLength(0);expect(JSON.parse(await readFile(path.join(f.root,'authoring','operation.json'),'utf8')).stage).toBe('source-expired');});
 it('a stored operation cannot be reused for another draft or changed purpose',async()=>{const f=await fixture();await f.studio.captureAndAuthor(f.body);await expect(f.studio.captureAndAuthor({...f.body,draftId:'other'})).rejects.toThrow(/identity|draft/i);await expect(f.studio.captureAndAuthor({...f.body,purpose:'observation',selection:false})).rejects.toThrow(/identity|purpose/i);});
 

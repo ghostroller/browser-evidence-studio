@@ -605,12 +605,15 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     return operation;
   }
   protected async recoverAuthoringReceipt(operation:any){
-    if(operation.receiptId)return;
+    // Older journals may record a receipt before recording its interrupted outcome.
+    // Never re-associate an unverified receipt or reinterpret a completed association.
+    if(operation.receiptId&&['associated','interrupted','source-expired'].includes(operation.stage))return;
     let cursor:string|undefined;
     do{const checkpoints=await this.reader(operation.recordingId).checkpoints({limit:100,maxBytes:32768,cursor,fields:['pageId','navigationGeneration','captureConsistency','/metadata/authoring','/metadata/captureOutcome']});
       ensure(!checkpoints.items.some((item:any)=>item.readStatus),'原始收据超出读取预算，保存状态仍未知',409);
       const found=checkpoints.items.find((item:any)=>(item['/metadata/authoring']??item.metadata?.authoring)?.operationId===operation.operationId) as any;
       if(found){
+        ensure(!operation.receiptId||found.id===operation.receiptId,'原始收据编号不一致，保存状态仍未知',409);
         const author=found['/metadata/authoring']??found.metadata.authoring;
         ensure(author.projectId===operation.projectId&&author.draftId===operation.draftId&&author.recordingId===operation.recordingId&&author.fingerprint===operation.fingerprint&&author.appInstanceId===operation.appInstanceId&&JSON.stringify(author.source)===JSON.stringify(operation.source),'原始收据的操作身份不一致，保存状态仍未知',409);
         operation.receiptId=found.id;
@@ -619,6 +622,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
         operation.stage='receipt-saved';if(operation.fingerprint&&(found.captureConsistency!=='consistent'||found.pageId!==operation.source?.pageId||found.navigationGeneration!==operation.source?.generation))operation.sourceExpired=true;return;
       }cursor=checkpoints.nextCursor;
     }while(cursor);
+    ensure(!operation.receiptId,'未找到关联的原始收据，保存状态仍未知',409);
   }
   protected async reconcileAuthoring(operation:any){
     try{await this.recoverAuthoringReceipt(operation);delete operation.recoveryError;}
