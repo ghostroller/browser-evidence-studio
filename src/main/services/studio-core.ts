@@ -46,6 +46,11 @@ export type ManagedPage<I extends PageIdentity, V> = I & { view:V; page:Page; ca
 interface ManagedOperation { browser:Browser; gate:GateTransport; page:Page; targetId:string; documentEpoch:number; }
 interface PendingOperation { targetId:string; leaseEpoch:number; abort:AbortController; gate?:GateTransport; promise:Promise<ManagedOperation>; }
 interface CheckpointOperation { id:string; pageId:string; phase:'draining'|'capturing'|'saving'; startedAt:string; abort:AbortController; done:Promise<void>; }
+function authoringInterruption(outcome: unknown) {
+  if (outcome === 'cancelled' || outcome === 'timed-out') {
+    return { stage: 'interrupted', reason: (outcome === 'cancelled' ? '采集已取消' : '采集超时') + '，已保留原始收据，未创建保存点。请重新选择。' };
+  }
+}
 interface HandoffReleaseResult { passed:true; handoffId:string; }
 function canonicalValidationInput(value:unknown):unknown {
   if(Array.isArray(value))return value.map(canonicalValidationInput);
@@ -602,13 +607,16 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
   protected async recoverAuthoringReceipt(operation:any){
     if(operation.receiptId)return;
     let cursor:string|undefined;
-    do{const checkpoints=await this.reader(operation.recordingId).checkpoints({limit:100,maxBytes:32768,cursor,fields:['pageId','navigationGeneration','captureConsistency','/metadata/authoring']});
+    do{const checkpoints=await this.reader(operation.recordingId).checkpoints({limit:100,maxBytes:32768,cursor,fields:['pageId','navigationGeneration','captureConsistency','/metadata/authoring','/metadata/captureOutcome']});
       ensure(!checkpoints.items.some((item:any)=>item.readStatus),'原始收据超出读取预算，保存状态仍未知',409);
       const found=checkpoints.items.find((item:any)=>(item['/metadata/authoring']??item.metadata?.authoring)?.operationId===operation.operationId) as any;
       if(found){
         const author=found['/metadata/authoring']??found.metadata.authoring;
         ensure(author.projectId===operation.projectId&&author.draftId===operation.draftId&&author.recordingId===operation.recordingId&&author.fingerprint===operation.fingerprint&&author.appInstanceId===operation.appInstanceId&&JSON.stringify(author.source)===JSON.stringify(operation.source),'原始收据的操作身份不一致，保存状态仍未知',409);
-        operation.receiptId=found.id;operation.stage='receipt-saved';if(operation.fingerprint&&(found.captureConsistency!=='consistent'||found.pageId!==operation.source?.pageId||found.navigationGeneration!==operation.source?.generation))operation.sourceExpired=true;return;
+        operation.receiptId=found.id;
+        const interruption=authoringInterruption(found['/metadata/captureOutcome']??found.metadata?.captureOutcome);
+        if(interruption){Object.assign(operation,interruption);return;}
+        operation.stage='receipt-saved';if(operation.fingerprint&&(found.captureConsistency!=='consistent'||found.pageId!==operation.source?.pageId||found.navigationGeneration!==operation.source?.generation))operation.sourceExpired=true;return;
       }cursor=checkpoints.nextCursor;
     }while(cursor);
   }
@@ -653,6 +661,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     }
     const pending=await this.reconcileAuthoring(operation);if(pending)return pending;
     const common={operationId:operation.operationId,receiptId:operation.receiptId,purpose:operation.purpose??(operation.target?'field':'observation'),fieldId:operation.fieldId,target:operation.target};
+    if(operation.stage==='interrupted')return {...common,stage:'interrupted',status:'partial',reason:operation.reason};
     if(operation.sourceExpired)return {...common,stage:'source-expired',status:'partial'};
     if(operation.receiptId){const draft=await this.materials.service.getDraft(operation.projectId,operation.draftId);const card=draft.content.checkpoints.find(item=>item.operationId===operation.operationId);if(card){ensure(card.sourceReceiptRef===operation.receiptId&&sameReplayPosition(card.anchor,operation.position),'Operation card has a different original receipt or source position',409);return {...common,stage:'associated',status:'saved',card,draft:materialSummary(draft)};}}
     return {...common,stage:operation.receiptId?'receipt-saved':operation.stage??'not-captured',status:'partial',reason:operation.reason};
@@ -673,7 +682,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     if(operation){
       try{await this.recoverAuthoringReceipt(operation);}catch(error){return {stage:'unknown',status:'partial',operationId:body.operationId,reason:'原件读取失败，无法确认是否已采集：'+String(error)};}
       if(!operation.receiptId&&(operation.stage==='acquiring'||operation.stage==='unknown'||operation.appInstanceId&&operation.appInstanceId!==this.instanceId)){operation.stage='interrupted';operation.reason='原采集执行者已结束，未查得原始收据；请重新选择。';await atomicJson(file,operation);}
-      if(operation.stage==='interrupted')return {stage:'interrupted',status:'partial',operationId:body.operationId,reason:operation.reason};
+      if(operation.stage==='interrupted')return {stage:'interrupted',status:'partial',operationId:body.operationId,receiptId:operation.receiptId,reason:operation.reason};
     }
     if(!operation){
       ensure(run&&run.projectId===body.projectId,'Start recording in this project before creating a live savepoint',409);const page=this.current();
@@ -694,6 +703,11 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
       if(!current()){operation.stage='source-expired';await atomicJson(file,operation);return {stage:'source-expired',status:'partial',operationId:operation.operationId,reason:'原页面身份已过期；请重新选择。'};}
       let receipt:any;try{receipt=await this.checkpoint({title:operation.title,description:operation.notes,generation:source.generation},{pageId:source.pageId,authoring:operation});}catch(error){try{await this.recoverAuthoringReceipt(operation);if(!operation.receiptId)operation.stage='not-captured';}catch(readError){operation.stage='unknown';operation.recoveryError=String(readError);}await atomicJson(file,operation);throw error;}
       operation.receiptId=receipt.id;operation.stage='receipt-saved';await run!.store.flush();
+      const interruption=authoringInterruption(receipt.metadata?.captureOutcome);
+      if(interruption){
+        Object.assign(operation,interruption);await atomicJson(file,operation);
+        return {...interruption,status:'partial',operationId:operation.operationId,receiptId:receipt.id};
+      }
       if(!current()||receipt.captureConsistency!=='consistent'||receipt.pageId!==source.pageId||receipt.navigationGeneration!==source.generation){operation.sourceExpired=true;operation.stage='source-expired';await atomicJson(file,operation);return {status:'partial',stage:'source-expired',receiptId:operation.receiptId,reason:'采集期间来源变化；原件保留，请重新选择。'};}
     }
     try{await atomicJson(file,operation);const authored=await this.materials.authorReceipt(operation.projectId,operation);

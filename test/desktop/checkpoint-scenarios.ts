@@ -3,7 +3,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Studio } from '@/main/services/studio';
 import { makeDispatch } from '@/main/services/dispatch';
-import { setUiTheme } from './ui-layout';
+import { selectWorkspaceProject, setUiTheme } from './ui-layout';
 
 async function waitUntil<T>(read:()=>T|Promise<T>,accept:(value:T)=>boolean,label:string,timeoutMs=30000):Promise<T>{
   const deadline=Date.now()+timeoutMs;
@@ -17,6 +17,10 @@ export async function runCheckpointScenarios(studio:Studio,url:string){
   const profile=await studio.createProfile({projectId:project.id,name:'isolated checkpoint profile'});
   await studio.startRun({projectId:project.id,profileId:profile.id,url:url+'/orders'});
   const run=studio.required(),page=studio.current(),dispatch=makeDispatch(studio);
+  if(!process.env.BES_SKIP_UI){
+    await selectWorkspaceProject(studio,project.id);
+    await waitUntil(()=>page.view.getVisible(),Boolean,'visible synthetic page before checkpoint capture',5000);
+  }
   const originalEvaluate=page.page.evaluate,originalCapture=page.view.webContents.capturePage;
   let lateDom!:(html:string)=>void,screenshotDone!:()=>void;
   const screenshotReady=new Promise<void>(resolve=>{screenshotDone=resolve;});
@@ -34,18 +38,31 @@ export async function runCheckpointScenarios(studio:Studio,url:string){
     else{
       const ui=studio.window.window.webContents;
       const leaseBeforePresentation=run.leaseEpoch,controllerBeforePresentation=run.controller;
+      const clickVisible=async(selector:string,name:string)=>{
+        await waitUntil(()=>ui.executeJavaScript(`(() => {
+          const button=Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(button=>
+            (button.getAttribute('aria-label')||button.textContent.trim())===${JSON.stringify(name)} &&
+            !button.disabled && !button.closest('[inert]') && button.checkVisibility());
+          if(!button)return false;
+          button.click();return true;
+        })()`),Boolean,name,5000);
+      };
       await setUiTheme(studio,'dark');
-      await ui.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(button=>button.textContent.trim()==='连接与环境')?.click()`);
+      await clickVisible('.topbar button','连接信息');
+      await waitUntil(()=>ui.executeJavaScript(`document.querySelector('[role=dialog] .overlay-heading h2')?.textContent`),title=>title==='连接信息','connection dialog opens',5000);
       await waitUntil(()=>page.view.getVisible(),visible=>!visible,'checkpoint dialog hides native view without waiting for capture',5000);
       assert.equal(run.locked,true);assert.equal(run.checkpointTask?.id,operationId);
-      await ui.executeJavaScript(`Array.from(document.querySelectorAll('.overlay-heading button')).find(button=>button.textContent.trim()==='返回工作台')?.click()`);
+      assert.equal(run.leaseEpoch,leaseBeforePresentation);assert.equal(run.controller,controllerBeforePresentation);
+      await clickVisible('[role=dialog] .overlay-heading button','返回工作台');
+      await waitUntil(()=>ui.executeJavaScript(`!document.querySelector('[role=dialog]')`),Boolean,'connection dialog closed',5000);
       await waitUntil(()=>page.view.getVisible(),Boolean,'checkpoint dialog restores native view',5000);
       assert.equal(studio.window.mask.getVisible(),true,'Closing the dialog cannot release an active checkpoint input lock');
       assert.equal(run.leaseEpoch,leaseBeforePresentation);assert.equal(run.controller,controllerBeforePresentation);
       await setUiTheme(studio,'light');
-      await ui.executeJavaScript(`(()=>{const button=Array.from(document.querySelectorAll('.panel-tabs button')).find(button=>button.textContent==='保存点');if(!button)return;button.focus();button.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0,ctrlKey:false}));button.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0}));button.click();})()`);
-      await waitUntil(()=>ui.executeJavaScript(`!!document.querySelector('.checkpoint-progress button:not(:disabled)')`),Boolean,'React checkpoint cancel button',5000);
-      assert.equal(await ui.executeJavaScript(`(()=>{const button=document.querySelector('.checkpoint-progress button:not(:disabled)');if(!button)return false;button.click();return true;})()`),true);
+      assert.equal(run.checkpointTask?.id,operationId);
+      await clickVisible('.checkpoint-progress button','取消采集');
+      await waitUntil(()=>ui.executeJavaScript(`!document.querySelector('.checkpoint-progress')`),Boolean,'cancelled acquisition removed from workbench',5000);
+      assert.equal(run.leaseEpoch,leaseBeforePresentation);assert.equal(run.controller,controllerBeforePresentation);
     }
     const cancelled=await pending;
     assert.equal(cancelled.metadata.captureOutcome,'cancelled');assert.equal(cancelled.metadata.captureStatus,'partial');

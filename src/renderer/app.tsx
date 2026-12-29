@@ -73,6 +73,34 @@ function liveSelectionView(value: unknown): LiveSelectionView | null {
   return value as unknown as LiveSelectionView;
 }
 
+// Acquisition can block the editor. Its cancellation must stay outside the inert
+// selection panel and must not take ownership of another command's busy state.
+function CheckpointProgress({ runId, task, refresh }: {
+  runId: string;
+  task: NonNullable<NonNullable<WorkbenchState['active']>['checkpoint']>;
+  refresh(): Promise<unknown>;
+}) {
+  const client = useWorkbenchClient();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const cancel = async () => {
+    setPending(true);
+    setError('');
+    try {
+      await client.call('cancelCheckpoint', { runId, operationId: task.id });
+      await refresh();
+    } catch (failure) {
+      setError(String(failure));
+      setPending(false);
+    }
+  };
+  return <div className="checkpoint-progress" role="status">
+    <span>{task.phase === 'saving' ? '正在保存原件' : pending ? '正在取消采集' : '正在采集保存点，取消后保留已取得的原件'}</span>
+    <Button disabled={pending || task.phase === 'saving'} onClick={() => void cancel()}>取消采集</Button>
+    {error && <span role="alert" title={error}>{error}</span>}
+  </div>;
+}
+
 export function App(props: { host?: 'electron'; pairing?: BrowserWorkbenchPairingBridge } | { host: 'browser'; client: BrowserWorkbenchClient } = {}) {
   return props.host === 'browser' ? <BrowserWorkbench client={props.client} /> : <ElectronWorkbench pairing={props.pairing} />;
 }
@@ -506,9 +534,9 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
             <li><strong>试跑</strong>选环境、填参数，运行已登记的脚本</li>
             <li><strong>核验</strong>查看历史和结果，核对异常后重试</li>
           </ol></div>}</div>
- {!replayRecordingId && <><div className="browser-toolbar">{liveSession && !active && <><span>实时页面 · 未录制</span><Button disabled={!!busy} onClick={() => perform(() => call('closeSession', {}, '已关闭浏览器会话。'))}>关闭浏览器会话</Button></>}<Button disabled={!active || !!busy || active.controller !== 'human'} onClick={() => perform(() => call('pauseOperations', { paused: !active?.locked }))}>{active?.locked ? '恢复人工输入' : '暂停页面输入'}</Button><Button disabled={!active || !!busy} onClick={() => perform(() => call('pauseCapture', { paused: active?.capture !== 'paused' }))}>{active?.capture === 'paused' ? '恢复录制' : '暂停录制'}</Button>{(toolsOpen || inspectPage?.inspecting) && <Button aria-pressed={!!inspectPage?.inspecting} disabled={!canInspectLivePage} title={!active ? '开始录制后可检查实时页面元素' : !canInspectLivePage ? '需要当前页面和人工控制，且页面输入未暂停' : '检查模式点击目标并记录候选定位器'} onClick={() => perform(() => call('inspect', { enabled: !inspectPage?.inspecting }))}>{inspectPage?.inspecting ? '结束选取（实时页）' : '选取元素（实时页）'}</Button>}{(toolsOpen || active?.controller==='agent') && <Button disabled={!active || !!busy || ['running', 'waiting-human', 'finalizing'].includes(active.execution)} onClick={() => perform(() => call('control', { controller: active?.controller === 'agent' ? 'human' : 'agent' }, active?.controller === 'agent' ? '已收回人工控制。' : '已授予 Agent 控制；人工输入已锁定。'))}>{active?.controller === 'agent' ? '收回人工控制' : '交给 Agent 控制'}</Button>}<div className="topbar-spacer" /></div>{inspectPage?.inspecting && <div className="live-element-selection" role="status" aria-live="polite"><Button onClick={()=>perform(()=>call('inspect',{enabled:false}))}>取消实时选择（Esc）</Button>{liveSelection ? <><strong>已选实时元素：{liveSelection.element?.tag || '未知标签'}</strong><span>页面 {short(inspectPage.title || inspectPage.url || inspectPage.pageId, 60)} · 第 {inspectPage.generation} 代 · frame {short(liveSelection.frameId || '未知', 36)}</span>{liveSelection.element?.role && <span>角色：{short(liveSelection.element.role, 80)}</span>}{liveSelection.element?.name && <span>名称：{short(liveSelection.element.name, 120)}</span>}{liveSelection.element?.text && <span>文本：{short(liveSelection.element.text, 160)}</span>}{!!liveSelection.element?.selectors?.length && <code>候选定位器：{liveSelection.element.selectors.map((selector: string) => short(selector, 120)).join(' · ')}</code>}{liveSelection.sampleError && <span>源节点采样失败：{short(liveSelection.sampleError.message, 160)}</span>}</> : <span>{marking?'标记字段中 · 点击要提取的值，系统会保存现场并打开字段编辑器。':'检查模式已开启：点击页面元素以采样；完成后关闭检查模式。'}</span>}</div>}</>}
+ {!replayRecordingId && <><div className="browser-toolbar">{liveSession && !active && <><span>实时页面 · 未录制</span><Button disabled={!!busy} onClick={() => perform(() => call('closeSession', {}, '已关闭浏览器会话。'))}>关闭浏览器会话</Button></>}<Button disabled={!active || !!busy || !!active.checkpoint || active.controller !== 'human'} onClick={() => perform(() => call('pauseOperations', { paused: !active?.locked }))}>{active?.locked ? '恢复人工输入' : '暂停页面输入'}</Button><Button disabled={!active || !!busy} onClick={() => perform(() => call('pauseCapture', { paused: active?.capture !== 'paused' }))}>{active?.capture === 'paused' ? '恢复录制' : '暂停录制'}</Button>{(toolsOpen || inspectPage?.inspecting) && <Button aria-pressed={!!inspectPage?.inspecting} disabled={!canInspectLivePage} title={!active ? '开始录制后可检查实时页面元素' : !canInspectLivePage ? '需要当前页面和人工控制，且页面输入未暂停' : '检查模式点击目标并记录候选定位器'} onClick={() => perform(() => call('inspect', { enabled: !inspectPage?.inspecting }))}>{inspectPage?.inspecting ? '结束选取（实时页）' : '选取元素（实时页）'}</Button>}{(toolsOpen || active?.controller==='agent') && <Button disabled={!active || !!busy || ['running', 'waiting-human', 'finalizing'].includes(active.execution)} onClick={() => perform(() => call('control', { controller: active?.controller === 'agent' ? 'human' : 'agent' }, active?.controller === 'agent' ? '已收回人工控制。' : '已授予 Agent 控制；人工输入已锁定。'))}>{active?.controller === 'agent' ? '收回人工控制' : '交给 Agent 控制'}</Button>}<div className="topbar-spacer" /></div>{inspectPage?.inspecting && <div className="live-element-selection" role="status" aria-live="polite"><Button onClick={()=>perform(()=>call('inspect',{enabled:false}))}>取消实时选择（Esc）</Button>{liveSelection ? <><strong>已选实时元素：{liveSelection.element?.tag || '未知标签'}</strong><span>页面 {short(inspectPage.title || inspectPage.url || inspectPage.pageId, 60)} · 第 {inspectPage.generation} 代 · frame {short(liveSelection.frameId || '未知', 36)}</span>{liveSelection.element?.role && <span>角色：{short(liveSelection.element.role, 80)}</span>}{liveSelection.element?.name && <span>名称：{short(liveSelection.element.name, 120)}</span>}{liveSelection.element?.text && <span>文本：{short(liveSelection.element.text, 160)}</span>}{!!liveSelection.element?.selectors?.length && <code>候选定位器：{liveSelection.element.selectors.map((selector: string) => short(selector, 120)).join(' · ')}</code>}{liveSelection.sampleError && <span>源节点采样失败：{short(liveSelection.sampleError.message, 160)}</span>}</> : <span>{marking?'标记字段中 · 点击要提取的值，系统会保存现场并打开字段编辑器。':'检查模式已开启：点击页面元素以采样；完成后关闭检查模式。'}</span>}</div>}</>}
         </section>} /></main>
-    <footer className="statusbar"><span role="status">{busy ? '正在处理：' + busy : notice || '就绪'}{active ? ' · ' + label(active.controller) : ''}</span><span>录制完成 ≠ 需求通过</span></footer>
+    <footer className="statusbar">{active?.checkpoint ? <CheckpointProgress key={active.checkpoint.id} runId={active.id} task={active.checkpoint} refresh={refresh}/> : <span role="status">{busy ? '正在处理：' + busy : notice || '就绪'}{active ? ' · ' + label(active.controller) : ''}</span>}<span>录制完成 ≠ 需求通过</span></footer>
     {(error || preferenceError) && <Alert variant="destructive" className="workspace-error"><AlertDescription><strong>操作未完成</strong><span>{error || preferenceError}</span><Button variant="ghost" onClick={() => {setError('');clearPreferenceError();}}>关闭</Button></AlertDescription></Alert>}
     {fixedExecutionId && (overlay==='results' || resultSource) && createPortal(
       <ResultCenter key={JSON.stringify([projectId,fixedExecutionId])} projectId={projectId} executionId={fixedExecutionId}

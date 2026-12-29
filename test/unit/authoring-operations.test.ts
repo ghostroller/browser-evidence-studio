@@ -17,6 +17,32 @@ async function fixture(){
  const receipts:any[]=[];const studio=Object.create(Studio.prototype) as any;Object.assign(studio,{instanceId:'app-instance',authoringTasks:new Map(),root,active:run,browser:{id:'session',runtime:run},materials,current:()=>page,reader:()=>({checkpoints:async()=>({items:receipts})}),checkpoint:vi.fn(async(_body:any,options:any)=>{const receipt={id:'receipt-'+receipts.length,pageId:options.pageId,navigationGeneration:_body.generation,captureConsistency:'consistent',metadata:{authoring:structuredClone(options.authoring)}};receipts.push(receipt);return receipt;})});
  const body={projectId:'project',draftId:draft.draftId,operationId:'operation',selection:true,purpose:'field',fieldId:'field',selectionId:'selection',pageId:'page',generation:1,leaseEpoch:1};return {studio,body,page,root,materials,draft,receipts,target};
 }
+it.each(['cancelled','timed-out'])('retains %s receipts without adding a card, including journal recovery',async outcome=>{
+ const f=await fixture();
+ const runDir=path.join(f.root,'raw-interrupted');
+ const store=await EvidenceStore.create(runDir,{id:'recording',projectId:'project',kind:'demonstrate',mode:'synthetic',objective:'Interrupted capture'});
+ f.studio.active.store=store;
+ f.studio.reader=()=>new EvidenceReader(runDir);
+ f.studio.checkpoint.mockImplementation(async()=>store.appendCheckpoint({
+   key:'partial',captureStartedAt:new Date().toISOString(),captureEndedAt:new Date().toISOString(),
+   pageId:'page',navigationGeneration:1,captureConsistency:'consistent',artifactRefs:[],
+   metadata:{captureOutcome:outcome,captureStatus:'partial',authoring:JSON.parse(await readFile(path.join(f.root,'authoring','operation.json'),'utf8'))},
+ }));
+ const result=await f.studio.captureAndAuthor(f.body);
+ await store.close();
+ expect(result).toMatchObject({stage:'interrupted',status:'partial',receiptId:expect.any(String)});
+ const journal=path.join(f.root,'authoring','operation.json');
+ const operation=JSON.parse(await readFile(journal,'utf8'));
+ delete operation.receiptId;
+ operation.stage='acquiring';
+ await writeFile(journal,JSON.stringify(operation));
+ f.studio.instanceId='restart';
+ expect(await f.studio.authoringOperation(f.body)).toMatchObject({stage:'interrupted',receiptId:result.receiptId});
+ expect(await f.studio.captureAndAuthor(f.body)).toMatchObject({stage:'interrupted',receiptId:result.receiptId});
+ expect(f.studio.checkpoint).toHaveBeenCalledTimes(1);
+ expect((await f.materials.service.getDraft('project',f.draft.draftId)).content.checkpoints).toHaveLength(0);
+});
+
 it('queries an associated operation after a lost response without another receipt/card',async()=>{const f=await fixture();await f.studio.captureAndAuthor(f.body);const result=await f.studio.authoringOperation(f.body);expect(result.stage).toBe('associated');expect(result.purpose).toBe('field');expect(result.fieldId).toBe('field');await f.studio.captureAndAuthor(f.body);expect(f.receipts).toHaveLength(1);expect(f.receipts[0]).toMatchObject({pageId:'page',navigationGeneration:1});expect((await f.materials.service.getDraft('project',f.draft.draftId)).content.checkpoints).toHaveLength(1);});
 it('receipt-only retry preserves purpose/target and associates once',async()=>{const f=await fixture();const author=vi.spyOn(f.materials,'authorReceipt');author.mockRejectedValueOnce(new Error('disk unavailable'));const first=await f.studio.captureAndAuthor(f.body);expect(first.stage).toBe('receipt-saved');const saved=await f.studio.authoringOperation(f.body);expect(saved.receiptId).toBe(first.receiptId);f.page.navigationGeneration++;const result=await f.studio.captureAndAuthor(f.body);expect(result).toMatchObject({stage:'associated',purpose:'field',fieldId:'field',target:f.target});expect(f.receipts).toHaveLength(1);expect(f.receipts[0]).toMatchObject({pageId:'page',navigationGeneration:1});expect((await f.materials.service.getDraft('project',f.draft.draftId)).content.checkpoints).toHaveLength(1);});
 it('rejects intent retry after navigation before acquisition, retaining the intent',async()=>{const f=await fixture();f.studio.checkpoint.mockRejectedValueOnce(new Error('capture unavailable'));await expect(f.studio.captureAndAuthor(f.body)).rejects.toThrow('capture unavailable');f.page.navigationGeneration++;const result=await f.studio.captureAndAuthor(f.body);expect(result.stage).toBe('source-expired');expect(f.studio.checkpoint).toHaveBeenCalledTimes(1);expect(f.receipts).toHaveLength(0);expect(JSON.parse(await readFile(path.join(f.root,'authoring','operation.json'),'utf8')).stage).toBe('source-expired');});
