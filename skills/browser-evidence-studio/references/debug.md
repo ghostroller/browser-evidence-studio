@@ -5,6 +5,7 @@
 ## MCP 自主排查
 
 1. 先用 `bes_task`、`bes_state` 核对授权与当前控制。以 projectId、profileId、sessionId、leaseEpoch 调 `bes_pages`。按交接的 pageId、targetId 与允许源精确绑定，弹窗另核 openerPageId。导航后重新发现 generation，不按标题或前台猜测。
+   明确获准的 `about:blank` 只用作锚点。核对 pageId、targetId、generation 和 page-create 权限，用 `bes_page_create` 指定获准的 HTTP(S) startUrl。作业成功后重新发现新页，核对实际来源再观察。建页不会替换选中页。
 2. 在上述租约与完整页面身份下先调 `bes_debug_events` 开始观察，再调 `bes_snapshot`，确有需要才用 `bes_debug_screenshot`。按 afterSequence 翻到 latest，留意 dropped 与截断。按 stepId、requestId、代际区分前后事件，时间相邻不能证明因果。换授权或租约重置游标。
 3. 复查定位语义、唯一性、可见性、遮挡与可操作性。仅在有依据且授权允许时串行调用 `bes_action`，每步新建 stepId 和 idempotencyKey，动作放入 command，例如 `{"type":"click","selector":"#current"}`。按[作业说明](mcp.md)查询后再看实际页面与事件。新建页用 `bes_page_create` 和获准的 startUrl，成功后重新发现，单独观察。
 4. 失败先留现场，再依据真实差异修正代码。超时或失去目标时保留作业标识，不能重放。不再有新依据时停止。完成或遇到业务歧义时，在控制仍有效的情况下用 `bes_debug_stop` 传会话租约，撤销整份调试授权并核对人工控制。失效或人工接管后不再操作。修订后从新入口独立复跑，保留首次失败、修订和人工介入。

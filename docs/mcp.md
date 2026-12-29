@@ -43,6 +43,8 @@
 
 用 `bes_state` 取得会话四项 `projectId, profileId, sessionId, leaseEpoch`。下表的完整目标还需 `pageId, targetId, generation`。严格核对目标和来源，页面导航后重新发现。按[实时调试约定](agent-live-debug.md)先观察再操作，检查网页效果，遇到控制权变化停止。
 
+默认环境的 `about:blank` 仅在 pageId 和 targetId 均获准时作为锚点显示。`bes_state` 提供三项身份，省略 origin。`bes_pages` 另给固定 URL 和空标题，不提供页面内容。持 page-create 可用该锚点和获准的 HTTP(S) startUrl 建后台页。重新发现后按新页实际来源调试。建页不改变选中页。执行仍需核对选中目标，从空白页使用 from-start-validation 和获准的 startUrl。仅有 execute 时直接从 `bes_state` 取得目标，`bes_pages` 仍需 page-read。
+
 | 工具 | 输入及语义 |
 | --- | --- |
 | `bes_pages` | 会话四项，枚举授权页并返回经过凭据过滤的 URL 和标题。父页编号只在同一可见集合内保留。需 `page-read`。 |
@@ -77,5 +79,11 @@
 所有带幂等键的操作收到 `accepted: true` 只表示 HTTP 202。一次逻辑操作用唯一键，丢回执时在同一实例和授权下用同键原参数重试，改参会冲突。启动作业成功后用其返回的 `executionId` 继续查执行状态。执行完成后再读核验报告，保留失败与不确定结果。作业读成功时即使业务 `status=failed` 也要检查业务错误。取消回执的 `cancellationRequested` 仅表示请求，继续查到终态。MCP 取消中断读取，对正在受理的提交会尝试取得回执并请求取消。客户端断线、超时或关闭进程不能证明作业已停止，需在 BES 核对。进程重启会丢失内存作业关联。
 
 ## 合成回归
+
+补验空白锚点的正式执行时，只在专用合成桌面实例上进行。使用已有固定资料和已审阅脚本的测试项目，创建无入口地址的环境，选中默认空白页。签发仅覆盖该页和合成站点来源的 page-read、page-create 和 execute 授权，向全新 MCP 进程提供该普通授权。依次检查以下结果。
+
+1. `bes_task` 的授权目标与 `bes_state` 中选中页一致，`bes_pages` 给出同一代际、空标题和 `about:blank`。
+2. 用发现的完整锚点和合成站入口调用 `bes_page_create`，等作业成功。重新发现两页，原锚点仍选中，新页来源为合成站。
+3. 用重新发现的选中锚点、固定版本身份和该脚本的实际参数调用 `bes_execute`，模式为 from-start-validation，startUrl 指向获准入口。依次核对启动作业、独立执行页和本次运行终态。若授权不含 results-read，在可信桌面核对运行。不得借用上次的执行结果。
 
 在已按[环境说明](environment.md)安装依赖与 Electron 的工作树运行 `pnpm test test/unit/mcp`。设置 `BES_DEBUG_CHROME` 为本机 Chrome 可执行文件绝对路径再运行，可加入独立临时目录、回环站点与无头浏览器测试。未设置会跳过该项。执行用合成宿主和 worker，经过真实 HTTP、固定资料、持久化、分页和机器报告服务。无头宿主不放开正式执行。上述单测不覆盖可见桌面、真实账号、外部模型自主操作、实体输入、人工验收或打包分发。另见 [Codex 配置与诊断](../skills/browser-evidence-studio/references/codex.md)、[新示范盲测](../examples/bes-eval/mcp-blind.md)和[桌面集成验证](verification.md)。
