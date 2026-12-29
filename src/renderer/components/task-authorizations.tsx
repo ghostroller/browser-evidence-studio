@@ -142,8 +142,8 @@ export function TaskAuthorizations({ runs=[], projectId, session, active, projec
     <p className="hint">逐项授予这次任务所需能力；授权只在当前应用实例有效。页面操作会按所选页面与来源限制，撤销会中断进行中的操作。</p>
     {error && <p role="alert" className="error-inline">{error}</p>}{notice && <p role="status" className="notice">{notice}</p>}
     <p className="hint">{latest?.createdAt?('最近的已封存示范 · '+new Date(latest.createdAt).toLocaleString('zh-CN')):'当前项目没有已封存的人工示范'}</p>
-    <Button disabled={!projectId||!latest||!!pending} onClick={()=>void issue(true)}>授权 Agent 读取最近一次已封存示范</Button>
-    <p className="hint">仅限本项目授权时最近封存的一次人工示范，含讲解文字和订单样值，不含原音。10 分钟内最多 2048 次读取，可随时撤销。无需发布资料版本。</p>
+    <Button variant="default" disabled={!projectId||!latest||!!pending} onClick={()=>void issue(true)}>授权 Agent 读取最近一次已封存示范</Button>
+    <p className="hint">读取教程不会交出浏览器控制权。请让 Agent 先读教程，再确认未明确的需求。仅限本项目授权时最近封存的一次人工示范，含讲解文字和订单样值，不含原音。10 分钟内最多 2048 次读取，可随时撤销。无需发布资料版本。</p>
     <div className="section-label">能力范围</div><div className="task-capabilities">{choices.map(([value, label]) => <label key={value}><input type="checkbox" checked={capabilities.includes(value)}
       onChange={event => setCapabilities(current => event.target.checked ? [...current, value] : current.filter(item => item !== value))} />{label}</label>)}</div>
     <div className="material-grid"><label>有效分钟数<Input aria-label="有效分钟数" type="number" min="0.02" max="480" step="0.01" value={minutes} onChange={event => setMinutes(event.target.value)} /></label>

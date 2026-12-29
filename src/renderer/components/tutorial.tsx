@@ -34,7 +34,7 @@ export function Microphone({ runId }: { runId?: string }) {
         if (valid)
           setNotice(
             missing.length
-              ? '缺少 ' + missing.join('、') + '，可先录音，稍后补转。'
+              ? '可先录音，稍后补转。缺少 ' + missing.join('、')
               : '离线转写文件已就绪',
           );
       },
@@ -115,7 +115,9 @@ export function Microphone({ runId }: { runId?: string }) {
       >
         {live ? '● 停止讲解' : '录制讲解'}
       </Button>
-      <small>{notice}</small>
+      <small className="speech-note" title={notice}>
+        {notice.split('缺少 ')[0]}
+      </small>
       {status && <small role="status">{status}</small>}
     </>
   );
@@ -200,67 +202,81 @@ export function Tutorial({ run }: { run: WorkbenchRunSummary }) {
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
   return (
-    <section className="action-stack">
-      <h3>离线教程</h3>
-      <label>
-        <input
-          type="checkbox"
-          disabled={pending}
-          checked={samples}
-          onChange={(e) => {
-            setSamples(e.target.checked);
-            setPreview('');
-          }}
-        />
-        包含订单接口结构及已核对原件的样值（每组至多三行）
-      </label>
-      <label>
-        业务目标（请说明独立运行的起点，不要填写登录凭据）
-        <textarea
-          disabled={pending}
-          value={goal}
-          onChange={(e) => {
-            setGoal(e.target.value);
-            setPreview('');
-          }}
-        />
-      </label>
-      <label>
-        <input
-          type="checkbox"
-          disabled={pending}
-          checked={voice}
-          onChange={(e) => {
-            setVoice(e.target.checked);
-            setPreview('');
-          }}
-        />
-        包含讲解文字与附近操作
-      </label>
-      <Button disabled={pending} onClick={() => void retrySpeech()}>
-        补转未完成的讲解
-      </Button>
-      {speech && <p role="status">{speech}</p>}
-      <Button disabled={pending} onClick={() => void prepare()}>
-        {pending ? '正在读取…' : '预览教程'}
-      </Button>
-      {error && <p role="alert">{error}</p>}
-      {preview && (
-        <>
-          <p>请核对全部文字，排除敏感信息。离线副本不能通过撤销授权收回。</p>
-          <pre style={{ maxHeight: 280, overflow: 'auto' }}>{preview}</pre>
-          <Button onClick={download}>下载已预览的教程 JSON</Button>
-        </>
-      )}
-      <details>
-        <summary>如何注册 BES Skill</summary>
-        <p>
-          将仓库 skills/browser-evidence-studio 整个目录放入外部 Agent 的技能目录（Codex 可用
-          ~/.agents/skills/），保留 references。新建会话，确认能找到
-          browser-evidence-studio。仅提供已检查的教程文件，要求生成独立 Puppeteer
-          脚本。在线补查需另行授权。
-        </p>
-      </details>
+    <section className="tutorial-editor">
+      <div className="tutorial-options">
+        <h3>离线教程</h3>
+        <p>让 Agent 先读示范，再与你确认需求。仅分享已核对的文件。</p>
+
+        <label>
+          业务目标与起点（请勿填写登录凭据）
+          <textarea
+            rows={4}
+            placeholder="例如，从订单列表开始，汇总上周已完成的订单。"
+            disabled={pending}
+            value={goal}
+            onChange={(e) => {
+              setGoal(e.target.value);
+              setPreview('');
+            }}
+          />
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            disabled={pending}
+            checked={samples}
+            onChange={(e) => {
+              setSamples(e.target.checked);
+              setPreview('');
+            }}
+          />
+          包含订单接口结构及已核对原件的样值（每组至多三行）
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            disabled={pending}
+            checked={voice}
+            onChange={(e) => {
+              setVoice(e.target.checked);
+              setPreview('');
+            }}
+          />
+          包含讲解文字与附近操作
+        </label>
+        <Button disabled={pending} onClick={() => void retrySpeech()}>
+          补转未完成的讲解
+        </Button>
+        {speech && <p role="status">{speech}</p>}
+        <Button variant="default" disabled={pending} onClick={() => void prepare()}>
+          {pending ? '正在读取…' : '预览教程'}
+        </Button>
+        {error && <p role="alert">{error}</p>}
+      </div>
+      <div className="tutorial-output">
+        <h3>导出内容</h3>
+        {!preview && <p>选择要分享的内容，点击“预览教程”核对文件。原音不会导出。</p>}
+        {preview && (
+          <>
+            <p>请核对全部文字，排除敏感信息。离线副本不能通过撤销授权收回。</p>
+            <pre tabIndex={0} aria-label="教程 JSON">
+              {preview}
+            </pre>
+            <Button variant="default" onClick={download}>
+              下载已预览的教程 JSON
+            </Button>
+          </>
+        )}
+        <details>
+          <summary>如何注册 BES Skill</summary>
+          <p>
+            将仓库 skills/browser-evidence-studio 整个目录放入外部 Agent 的技能目录（Codex 可用
+            ~/.agents/skills/），保留 references。新建会话，确认能找到
+            browser-evidence-studio。仅提供已检查的教程文件，要求生成独立 Puppeteer
+            脚本。在线补查需另行授权。
+          </p>
+        </details>
+      </div>
     </section>
   );
 }

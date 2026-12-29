@@ -19,11 +19,12 @@ export function DailyHistory({
     .filter((item) => item.executionMode !== 'current-page-test')
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   return (
-    <section aria-label="日常运行">
+    <section id="daily-history" tabIndex={-1} aria-label="日常运行">
       <strong>日常运行 · {runs.length} 次</strong>
       <p className="hint">
         选好项目和登录环境，核对已登记脚本与参数，选择从起点验证后运行。重试会创建新记录。
       </p>
+      {!runs.length && <p>当前项目还没有从起点运行的记录。</p>}
       {runs.slice(0, limit).map((item, index) => {
         const d = item.daily;
         const previous = runs[index + 1];
@@ -40,9 +41,7 @@ export function DailyHistory({
               {new Date(item.startedAt).toLocaleString()} · 脚本 {statusLabel(item.status)} · 验收{' '}
               {statusLabel(item.validation?.overall ?? '未执行')}
             </summary>
-            <p>
-              {item.directory} · 环境 {item.profileId} · 运行 {item.id}
-            </p>
+
             {d && (
               <>
                 <p>
@@ -67,7 +66,10 @@ export function DailyHistory({
                 <code>daily-results/{d.file}</code>
               </>
             )}
-            {item.error && <p>{item.error}</p>}
+            {item.error && <p className="error-inline">{item.error}</p>}
+            <p>
+              {item.directory} · 环境 {item.profileId} · 运行 {item.id}
+            </p>
             <Button onClick={() => open(item.id)}>查看本次结果</Button>
             <Button disabled={disabled} onClick={() => retry(item)}>
               核对参数后重试

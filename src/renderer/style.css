@@ -775,3 +775,51 @@
 .archive-context-anchor { display: block; height: 1px; scroll-margin-top: 8px; }
 .archive-tabs-nav { position: sticky; top: 0; z-index: 3; background: var(--background); }
 .panel-busy { margin: 0; padding: 5px 12px; color: var(--muted-foreground); font-size: 12px; border-bottom: 1px solid var(--border); }
+
+/* Keep the demonstration guidance in the scrolling pane. */
+.material-panel:has(.demo-guide) { overflow: auto; }
+.material-panel .demo-guide + .material-workbench { height: auto; overflow: visible; }
+.demo-guide { display: grid; gap: 4px; background: var(--info-background); padding: 10px 12px; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.demo-guide strong { color: var(--info); font-size: 13px; }
+.session-controls .run-controls { flex: 1 1 auto; justify-content: flex-end; }
+.session-controls .run-controls > [data-slot="button"]:first-child { flex: none; }
+.speech-note, .run-controls small { font-size: 11px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.environment-controls small { overflow-wrap: anywhere; }
+.workspace-panel { container-type: inline-size; }
+.project-controls { max-height: 40%; overflow: auto; }
+.evidence-strip { max-height: 22%; overflow: auto; }
+.evidence-strip [data-slot="button"] { background: transparent; border-color: transparent; color: var(--muted-foreground); }
+@container (max-width: 420px) {
+  .evidence-strip { gap: 2px; }
+  .evidence-strip [data-slot="button"] { padding-inline: 3px; font-size: 11px; }
+  .project-controls { gap: 4px; }
+}
+.implementation-content > .material-panel { order: 1; }
+.implementation-details, #daily-history { min-width: 0; overflow-wrap: anywhere; grid-template-columns: minmax(0,1fr); }
+#daily-history details { padding: 10px 0; border-top: 1px solid var(--border); }
+#daily-history summary { cursor: pointer; font-weight: 500; }
+#daily-history p, #daily-history code { display: block; white-space: normal; margin-block: 6px; font-size: 12px; }
+#daily-history [data-slot="button"] { margin: 4px 6px 0 0; }
+.browser-project { min-width: 0; overflow-wrap: anywhere; }
+.browser-project pre { max-height: 32vh; overflow: auto; }
+.archive-tabs { overflow-x: auto; flex-shrink: 0; }
+.archive-tabs [data-slot="tabs-trigger"] { flex: none; }
+.archive-body { container-type: inline-size; }
+.tutorial-editor { display: grid; grid-template-columns: minmax(280px, 34%) minmax(0,1fr); gap: 28px; width: 100%; max-width: 1200px; margin: 0 auto; padding: 24px; align-items: start; flex: none; overflow-wrap: anywhere; }
+.tutorial-options, .tutorial-output { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr); gap: 14px; font-size: 13px; }
+.tutorial-editor h3 { font-size: 16px; font-weight: 600; }
+.tutorial-editor p { margin: 0; color: var(--muted-foreground); }
+.tutorial-editor [role="alert"] { color: var(--destructive); }
+.tutorial-editor label:has(input) { display: flex; align-items: flex-start; gap: 8px; }
+.tutorial-editor input[type="checkbox"] { flex: none; width: 15px; height: 15px; margin-top: 2px; accent-color: var(--primary); }
+.tutorial-editor textarea, .tutorial-output pre { width: 100%; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+.tutorial-output pre { background: var(--muted); height: clamp(180px, 48vh, 560px); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.tutorial-output summary { cursor: pointer; }
+@container (max-width: 740px) {
+  .tutorial-editor { grid-template-columns: minmax(0,1fr); padding: 14px; }
+}
+
+[aria-label="运行参数"] { display: grid; gap: 10px; min-width: 0; }
+[aria-label="运行参数"] button { justify-self: start; color: var(--info); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+[aria-label="运行参数"] [role="alert"] { color: var(--destructive); }
+[aria-label="运行参数"] small { color: var(--muted-foreground); }
