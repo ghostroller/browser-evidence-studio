@@ -1,5 +1,7 @@
 # ORDER-001 本地功能基准
 
+新 Agent 评测使用[隔离盲测与自主调试](blind.md)。下方命令仅校准既有脚本。旧 tutorial.md 含问答，prompt.md 含业务规则，均不得作为新盲测输入。
+
 在根目录用 Node 24.21.0、pnpm 12.31.0 和已安装的 Chrome。首次执行 `pnpm install --frozen-lockfile`。PowerShell 示例
 
 ```powershell

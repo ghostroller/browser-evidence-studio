@@ -1,0 +1,46 @@
+{
+  "schema": "bes-tutorial/1",
+  "runId": "synthetic-demonstration-1",
+  "status": "sealed",
+  "goal": "导出这里所有订单的列表与对应详情，包括商品、实付金额、状态、图片归属和物流单号。",
+  "steps": [
+    { "id": "e1", "time": 1000, "kind": "页面切换", "route": "/orders" },
+    { "id": "e2", "time": 1200, "kind": "请求", "route": "/api/orders", "method": "GET" },
+    { "id": "e3", "time": 2000, "kind": "点击", "tag": "a", "label": "详情" },
+    { "id": "e4", "time": 2200, "kind": "页面切换", "route": "/orders/:param" },
+    { "id": "e5", "time": 3100, "kind": "点击", "tag": "a", "label": "返回列表" },
+    {
+      "id": "e6",
+      "time": 4000,
+      "kind": "点击",
+      "tag": "button",
+      "label": "下一页",
+      "locator": {
+        "state": "observed",
+        "candidates": [{ "attr": "id", "value": "next", "count": 1 }]
+      }
+    }
+  ],
+  "samplesIncluded": true,
+  "responses": [
+    {
+      "eventId": "e2",
+      "fields": [
+        { "path": "/page", "value": 1 },
+        { "path": "/total", "value": 7 },
+        { "path": "/hasNext", "value": true },
+        { "path": "/items/0/id", "value": "SYN-001" },
+        { "path": "/items/0/amountCents", "value": 1290 }
+      ]
+    }
+  ],
+  "transcriptIncluded": true,
+  "transcript": [
+    {
+      "start": 1000,
+      "end": 4000,
+      "text": "每一页都要看，同号只算一次。点详情看图片和物流单号，还没发货的也留着，物流单号填 null。"
+    }
+  ],
+  "warning": "手写合成示范，未接入真人录制。"
+}

@@ -7,6 +7,11 @@ try {
   const script = await import(pathToFileURL(file).href);
   const result: unknown = await script.run({ page, input: { baseUrl, variant } });
   process.send!({ result });
+} catch (error) {
+  process.send!({
+    failure: error instanceof Error ? error.message.slice(0, 500) : 'Script failed',
+  });
+  process.exitCode = 1;
 } finally {
   await browser.disconnect();
 }

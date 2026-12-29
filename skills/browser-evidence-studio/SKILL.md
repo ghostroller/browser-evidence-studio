@@ -1,7 +1,9 @@
 ---
 name: browser-evidence-studio
-description: 按一次只读授权自动发现和导出已封存的 BES 人工示范，阅读离线 bes-tutorial/1 示范，生成独立 Puppeteer 单脚本，或接续 Browser Evidence Studio 已固定资料版本的项目任务，按当前任务授权读取示范证据、探索页面、试跑普通 Puppeteer 脚本并核验结果。用于该客户端生成的 task.md/manifest.json/access.json 交接。
+description: 按一次只读授权自动发现和导出已封存的 BES 人工示范，阅读离线 bes-tutorial/1 示范，生成独立 Puppeteer 单脚本，或接续 Browser Evidence Studio 已固定资料版本的项目任务。按授权探索页面、读取失败现场、自主修正定位、独立复跑并核验结果。也用于该客户端生成的 task.md/manifest.json/access.json 交接。
 ---
+
+若任务明确是离线盲测，立即按指定题面处理。仅接收原始教程和[通用说明](references/blind.md)的生成会话不得读取完整 Skill、连接实例、访问仓库或向人补问。已经接触超范围资料时报告污染并停止。
 
 ## 本机测试版优先规则
 
@@ -60,7 +62,7 @@ if (import.meta.main) await (await import('./bes-runtime.mjs')).runStandalone(im
 
 定位时先核对步骤 pageId、frameId、generation 和前后导航，再参考 locator.nameHint、nearby 与 candidates。在新页复查唯一性和可见性，不能照搬旧索引。按同次导出的 networkId 找请求与响应，按 eventId、id、sha256 和 fields[].path 回查样值。校正记录可引用 /steps/0/locator/nameHint 或 /responses/0/fields/0/value，索引按本次实际证据填写。来源冲突、截断和缺口保留原状态。
 
-盲测仅使用题面允许的输入。正常调试先读 [实时调试步骤](references/debug.md)，在单独的试跑页按授权观察并操作。失败时保留现场，归还控制后从新入口独立复跑正式脚本。
+正常调试先读[实时调试步骤](references/debug.md)。Agent 用 scripts/debug.mts 读取现场，自行排查定位、等待和分页问题，只在有明确依据和授权时验证修正。涉及业务取舍时停止并按模式处理。保留每次失败，归还控制后从新入口独立复跑正式脚本。无需用户填写技术参数或编辑资料。
 
 ## 在线补查
 
