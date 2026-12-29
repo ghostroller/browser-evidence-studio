@@ -264,6 +264,7 @@ test('unknown capture queries never issue a second acquisition and can be parked
   await mount(<Harness position={null} live />);
   (await start('新增保存点'))();
   await screen.findByRole('button', { name: '查询采集操作状态' });
+  expect(screen.getByText('采集结果暂时无法确认，请先查询原操作。')).toBeTruthy();
   await expectEditorIdle();
   await click('查询采集操作状态');
   expect(f.call.mock.calls.filter(([method]) => method === 'captureAndAuthor')).toHaveLength(1);
@@ -357,6 +358,7 @@ test('late capture receipt cannot replace another project editing context', asyn
   );
   const view = await mount(<Harness position={null} live />);
   await click('新增保存点', capture.promise);
+  expect(screen.queryByRole('button', { name: '保留记录并继续编辑' })).toBeNull();
   await waitFor(() =>
     expect(f.call.mock.calls.some(([method]) => method === 'captureAndAuthor')).toBe(true),
   );

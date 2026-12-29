@@ -128,7 +128,7 @@ export async function runProductJourney(studio:Studio,reopen=false){
       await wait(()=>read<boolean>("!!document.querySelector('.material-card-list button')"),Boolean,'restored interrupted editor');
       const text=await read<string>('document.body.innerText');
       if(text.includes('查询采集操作状态'))await click('查询采集操作状态');
-      await wait(()=>read<string>('document.body.innerText'),value=>/采集状态：(source-expired|interrupted)/.test(value),'orphan operation recovered to terminal');
+      await wait(()=>read<boolean>("!!document.querySelector('[data-capture-stage=interrupted],[data-capture-stage=source-expired]')?.getClientRects().length"),Boolean,'orphan operation recovered to terminal');
       await click('保留记录并继续编辑');
       if((await read<string>('document.body.innerText')).includes('并处理冲突'))await clickExpression("[...document.querySelectorAll('button')].find(el=>el.textContent.includes('并处理冲突'))");
       if(!await read<boolean>("document.querySelector('.material-card-navigation').open"))await clickExpression("document.querySelector('.material-card-navigation > summary')");await clickExpression("document.querySelector('.material-card-list button')");await click('编辑保存点');
@@ -328,7 +328,7 @@ export async function runProductJourney(studio:Studio,reopen=false){
         await wait(()=>read<boolean>("!!document.querySelector('.checkpoint-progress button:not(:disabled)')"),Boolean,'visible acquisition cancellation');
         await writeFile(path.join(directory,'checkpoint-cancel.renderer.png'),(await ui.capturePage()).toPNG());
         await click('取消采集');
-        await wait(()=>read<boolean>("[...document.querySelectorAll('.material-confirm')].some(el=>el.textContent.includes('采集已中断'))&&!document.querySelector('.checkpoint-progress')"),Boolean,'interrupted savepoint intent');
+        await wait(()=>read<boolean>("document.querySelector('[data-capture-stage=interrupted]')?.textContent.includes('采集已中断')&&!document.querySelector('.checkpoint-progress')"),Boolean,'interrupted savepoint intent');
         assert.equal((await draft()).content.checkpoints.length,0);
         assert.equal(run.controller,'human');assert.equal(run.locked,false);
       }finally{contents.capturePage=original;release();}

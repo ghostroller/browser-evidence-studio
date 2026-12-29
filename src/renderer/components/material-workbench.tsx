@@ -31,6 +31,17 @@ const newId = (prefix: string) => `${prefix}-${crypto.randomUUID()}`;
 const unique = (values: string[]) => [...new Set(values)];
 const endedCapture = (value: any) => !value || ['not-captured','source-expired','interrupted'].includes(value.stage);
 const locksEditor = (value: any) => !endedCapture(value) && !value.paused;
+function captureMessage(stage: unknown) {
+  switch (stage) {
+    case 'interrupted': return '采集已中断，原操作已保留。可以重新选择或新增保存点。';
+    case 'source-expired': return '原页面已变化，请重新选择。原操作已保留。';
+    case 'not-captured': return '尚未取得原件，可以重新选择。';
+    case 'receipt-saved': return '原件已保存，关联尚未完成。重试不会重复采集。';
+    case 'associated': return '原件已关联到保存点。';
+    case 'acquiring': return '正在采集原件，请稍后查询进度。';
+    default: return '采集结果暂时无法确认，请先查询原操作。';
+  }
+}
 
 /** A bounded, version-aware editor. Every mutation is checked against B's draftRevision. */
 type MaterialWorkbenchProps = {
@@ -836,7 +847,7 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
     {conflict&&<Button onClick={()=>run(async()=>{if(client.host==='browser'){const receipt=publication.current;storage.removeItem(`bes.editor.${projectId}.${conflict.draftId}`);resetEditor();publication.current=receipt;}await openDraft(conflict.draftId,true);})}>读取修订 {conflict.draftRevision} {client.host==='browser'?'并放弃旧输入':'并处理冲突'}</Button>}
     {bindingAction==='review'&&<div role="alert" className="action-stack material-confirm"><p>旧记录未区分追加例证和替换首个绑定。请核对字段「{fieldName}」后选择保存方式。</p><div className="button-row"><Button disabled={!!pending} onClick={()=>{setBindingAction('append');setError('');}}>作为附加例证</Button><Button disabled={!!pending} onClick={()=>{setBindingAction('set');setError('');}}>替换首个绑定</Button></div></div>}
     {liveIntent&&<div className="action-stack material-confirm" role="status"><p>选择实时元素将新增当前现场例证，旧卡片位置保留。</p><Button onClick={()=>{setLiveIntent(null);void onCancelLive?.();}}>取消选择</Button></div>}
-    {retryCapture.current&&<div className="action-stack material-confirm" role="status"><p>{retryCapture.current.stage==='interrupted'?'采集已中断，原操作已保留。可以重新选择或新增保存点。':'采集状态：'+retryCapture.current.stage+'；原操作已保留。'}</p><div className="button-row"><Button disabled={!!pending} onClick={()=>run(()=>recordCurrent(false,true))}>{retryCapture.current.stage==='receipt-saved'?'重试关联已保存原件':'查询采集操作状态'}</Button><Button onClick={()=>{if(endedCapture(retryCapture.current))setRetryCapture(null);else setRetryCapture({...retryCapture.current,paused:true});}}>保留记录并继续编辑</Button>{retryCapture.current.paused&&retryCapture.current.recovered?.target&&<Button onClick={()=>{const value=retryCapture.current.recovered;markDirty('field');setFieldTarget(value.target);setFieldCheckpointId(value.card.id);setBindingAction(fieldId?'append':'set');setEditor('field');setRetryCapture(null);}}>使用已保存样例绑定当前字段</Button>}</div></div>}
+    {retryCapture.current&&!pending&&<div className="action-stack material-confirm" data-capture-stage={retryCapture.current.stage} role="status"><p>{captureMessage(retryCapture.current.stage)}</p><div className="button-row"><Button disabled={!!pending} onClick={()=>run(()=>recordCurrent(false,true))}>{retryCapture.current.stage==='receipt-saved'?'重试关联已保存原件':'查询采集操作状态'}</Button><Button onClick={()=>{if(endedCapture(retryCapture.current))setRetryCapture(null);else setRetryCapture({...retryCapture.current,paused:true});}}>保留记录并继续编辑</Button>{retryCapture.current.paused&&retryCapture.current.recovered?.target&&<Button onClick={()=>{const value=retryCapture.current.recovered;markDirty('field');setFieldTarget(value.target);setFieldCheckpointId(value.card.id);setBindingAction(fieldId?'append':'set');setEditor('field');setRetryCapture(null);}}>使用已保存样例绑定当前字段</Button>}</div></div>}
     {recoveryOperations.length>0&&<div className="button-row material-confirm">{recoveryOperations.map(item=><Button key={item.operationId} onClick={()=>setRetryCapture(item)}>恢复采集操作 {item.operationId.slice(0,8)}</Button>)}</div>}
     <div hidden={view!=='archives'}>
       <MaterialArchivePanel active={view==='archives'} key={editorSessionId} catalog={catalogSession.current===editorSessionId?catalog:null} drafts={drafts} revisions={revisions} viewedRevision={viewedRevision} viewedPages={viewedPages} pending={pending} draftReady={!!draft} recordingArchive={recordingArchive} recordingGuardRef={recordingGuardRef} exitGuardRef={archiveExit}
