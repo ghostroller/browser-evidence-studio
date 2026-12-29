@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { cp, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { blind } from './blind.mts';
+import { blind, frozenCollect } from './blind.mts';
 import { evaluate, hash } from './run.mts';
 
 const tutorial = join(import.meta.dirname, 'synthetic-tutorial.json');
@@ -48,6 +48,31 @@ test('only two inputs, no extras, edits or silent legacy defaults', async () => 
   await assert.rejects(call('summary'), /Packet changed/);
   await writeFile(join(packet, 'old.mjs'), '');
   await assert.rejects(call('summary'), /contaminated/);
+});
+test('collect requires its own instructions, an explicit submission and an active intact trial', async () => {
+  const { root, dir, source, call } = await setup();
+  await writeFile(source, 'export async function collect() {}');
+  await call('freeze', source);
+  await assert.rejects(frozenCollect(root), /active frozen collect/);
+  const other = join(dir, 'collect');
+  const summary = await blind([
+    'prepare-collect',
+    other,
+    tutorial,
+    'simulation',
+    'negative control',
+  ]);
+  assert.equal(summary.entry, 'collect');
+  assert.deepEqual((await readdir(join(other, 'packet'))).sort(), [
+    'instructions.md',
+    'tutorial.json',
+  ]);
+  await assert.rejects(frozenCollect(other), /active frozen collect/);
+  await blind(['freeze', other, source]);
+  const { frozen } = await frozenCollect(other);
+  assert.deepEqual(frozen, await readFile(source));
+  await blind(['stop', other, 'contaminated', 'input leaked']);
+  await assert.rejects(frozenCollect(other), /active frozen collect/);
 });
 test('freeze before testing, prevent revision before score, detect changes', async () => {
   const { root, source, call } = await setup();

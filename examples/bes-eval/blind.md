@@ -1,5 +1,7 @@
 # ORDER-001 隔离盲测与调试
 
+使用 MCP 从新录制的合成示范生成 collect.mjs、交付后独立复跑时，见 [MCP 合成盲测](mcp-blind.md)。以下为原有离线 run.mjs 入口。
+
 此页给评测方。使用 Node 24、根包锁定依赖和本机 Chrome。只在隔离测试机执行审核过的合成脚本。示例用[手写合成教程](synthetic-tutorial.json)，不访问真实站点、登录环境或 BES 实例。
 
 ## 生成前分开两端

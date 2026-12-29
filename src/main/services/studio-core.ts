@@ -968,6 +968,15 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     if(body.materialRevisionId)await this.materials.service.revision(project.id,body.materialRevisionId,body.materialContentHash);
     {
       const live=this.browser?.runtime,selected=old?.pages.get(old.selectedPageId)??live?.pages.get(live.selectedPageId),url=selected?this.pageContents(selected)?.getURL():'about:blank';
+      // Fingerprint, profile and revision reads may have yielded to navigation or takeover.
+      // Do not seal the source or start a fresh run after losing an explicit API anchor.
+      if(body.authorizationId&&body.targetId!==undefined){
+        launch.abort.signal.throwIfAborted();
+        ensure(live&&this.active===old&&old?.id===body.runId&&this.browserSessionId===body.sessionId&&
+          live.controller==='agent'&&live.leaseEpoch===body.leaseEpoch&&live.selectedPageId===body.pageId&&
+          selected?.targetId===body.targetId&&selected?.navigationGeneration===body.generation,
+          'Execution anchor changed during preflight',409);
+      }
       if(old)await this.seal(launch);launch.abort.signal.throwIfAborted();
       await this.startRun({projectId:project.id,profileId,url:loginBinding?.entry??body.startUrl??url??'about:blank',kind:'validate'},launch,{freshPage:!currentPageTest});
     }

@@ -461,7 +461,7 @@ export async function runProductJourney(studio:Studio,reopen=false){
     mark('在已授权的合成会话中核对 MCP 工具、任务与目标身份');
     const expected=JSON.stringify({instanceId:connection.instanceId,projectId:session.projectId,profileId:session.profileId,sessionId:session.sessionId,leaseEpoch:session.leaseEpoch,selectedPageId:page.pageId,targetId:page.targetId,generation:page.generation});
     await promisify(execFile)('node',['test/desktop/mcp-readonly.ts'],{windowsHide:true,env:{...process.env,BES_AUTHORIZATION_ID:authorizationId,BES_EXPECTED_SESSION:expected}});
-    report.regressions.mcpReadOnly={officialClient:true,task:true,livePage:true,lease:true};
+    report.regressions.mcpReadOnly={officialClient:true,tools:27,diagnosis:true,task:true,livePage:true,lease:true,pages:true,snapshot:true,staleLeaseRefused:true};
     await click('返回工作台');const runsBefore=studio.runs.length,frontPageId=studio.current().pageId;
     const headers={Authorization:`Bearer ${connection.token}`,'Content-Type':'application/json'};
     const sessionQuery=(p:any)=>new URLSearchParams({authorizationId,pageId:p.pageId,generation:String(p.generation)});

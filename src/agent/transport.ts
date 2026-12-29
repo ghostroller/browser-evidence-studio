@@ -68,7 +68,8 @@ export abstract class LocalTransport {
   readonly #secrets = new Set<string>();
   constructor(options: BesOptions) {
     this.#options = { ...options };
-    if (options.authorizationId) this.#secrets.add(options.authorizationId);
+    if (options.authorizationId && z.uuid().safeParse(options.authorizationId).success)
+      this.#secrets.add(options.authorizationId);
   }
   protected get directory() {
     return path.dirname(this.#options.connectionFile!);
@@ -101,7 +102,7 @@ export abstract class LocalTransport {
       file &&
         path.isAbsolute(file) &&
         path.basename(file) === 'agent-connection.json' &&
-        !file.startsWith('\\\\'),
+        !/^[\\/]{2}/.test(file),
       'CONNECTION_REQUIRED',
       'Set BES_CONNECTION_FILE to the absolute local agent-connection.json path.',
     );

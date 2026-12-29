@@ -1,5 +1,7 @@
 # Agent 实时调试 HTTP 首版
 
+支持 MCP 的宿主优先按 [Skill 受控调试](../skills/browser-evidence-studio/references/debug.md) 调用[已注册的工具](mcp.md)。以下 HTTP 细节供兼容接入和排查服务端行为使用。工具参数不接收连接文件、Bearer 或授权 ID。
+
 适用于 Electron 本机 API。使用当前实例连接文件中的 address 和 Bearer token。不要把令牌写入脚本、日志或版本库。人工在试跑环境签发同一份 page-read 和 page-act 授权，创建新页或接收弹窗还需要 page-create。选择明确的项目、环境、会话、页面和 HTTP(S) 源。仅在 Agent 持有控制且正式执行空闲时调试。停止会撤销整份授权，建议调试单独签发。
 
 ## 调用顺序
