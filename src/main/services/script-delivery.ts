@@ -14,13 +14,35 @@ import type { ScriptDelivery } from './workspace-management';
 const limit = 1024 * 1024;
 type Binding = Pick<ScriptDelivery, 'profileId' | 'configRevision' | 'runId'> & {
   expectedRevision: number;
+  requiresLoginCheck: boolean;
 };
 const bindings = new WeakMap<Studio, Map<string, Binding>>();
+
+function isCurrentBinding(studio: Studio, projectId: string, binding: Binding) {
+  const project = studio.projects.find((p) => p.id === projectId);
+  const profile = studio.profiles.find(
+    (p) => p.projectId === projectId && p.id === binding.profileId,
+  );
+  return (
+    project &&
+    project.lifecycle !== 'archived' &&
+    (project.revision ?? 0) === binding.expectedRevision &&
+    (project.loginBinding !== undefined) === binding.requiresLoginCheck &&
+    profile &&
+    profile.lifecycle !== 'disabled' &&
+    (profile.configRevision ?? 0) === binding.configRevision
+  );
+}
 
 // Expose only the caller's issued scope, never its staging path or the mutable map entry.
 export function deliveryBinding(studio: Studio, authorizationId: string) {
   const binding = bindings.get(studio)?.get(authorizationId);
-  return binding && { ...binding };
+  if (!binding) return;
+  const grant = studio.tasks.get(authorizationId);
+  // Registration bumps the project revision. Preserve the original scope for an
+  // idempotent replay, but never stage a new submission against a stale grant.
+  if (grant.remainingOperations > 0 && !isCurrentBinding(studio, grant.projectId, binding)) return;
+  return { ...binding };
 }
 
 export function pendingDeliveries(studio: Studio) {
@@ -28,18 +50,7 @@ export function pendingDeliveries(studio: Studio) {
   for (const [id, binding] of bindings.get(studio) ?? []) {
     const grant = studio.tasks.get(id);
     if (grant.status !== 'active' || grant.remainingOperations < 1) continue;
-    const project = studio.projects.find((p) => p.id === grant.projectId);
-    const profile = studio.profiles.find(
-      (p) => p.projectId === grant.projectId && p.id === binding.profileId,
-    );
-    if (
-      project &&
-      (project.revision ?? 0) === binding.expectedRevision &&
-      profile &&
-      profile.lifecycle !== 'disabled' &&
-      (profile.configRevision ?? 0) === binding.configRevision
-    )
-      projects.add(grant.projectId);
+    if (isCurrentBinding(studio, grant.projectId, binding)) projects.add(grant.projectId);
   }
   return [...projects];
 }
@@ -94,6 +105,7 @@ export async function authorizeDelivery(studio: Studio, body: AuthorizeTaskInput
     profileId: profile.id,
     configRevision: body.configRevision,
     expectedRevision: body.expectedRevision,
+    requiresLoginCheck: login !== undefined,
     runId: body.tutorialRunId,
   };
   const grant = await studio.authorizeTask(body);
@@ -199,12 +211,7 @@ export async function deliverScript(
           };
           check();
           const { profileId, configRevision, runId, expectedRevision } = binding;
-          const project = studio.projects.find((p) => p.id === projectId);
-          ensure(
-            project && (project.revision ?? 0) === expectedRevision,
-            '任务已变化，请重新授权',
-            409,
-          );
+          ensure(isCurrentBinding(studio, projectId, binding), '任务已变化，请重新授权', 409);
           let bytes: Buffer;
           try {
             bytes = await readScript(studio.root, 'incoming-' + authorizationId, sha256);

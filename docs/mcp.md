@@ -32,7 +32,7 @@
 | --- | --- |
 | `bes_tutorial_latest` | 无参数。核对与连接同目录的 `tutorial-access.json` 和在线授权，返回该次授权固定的项目、示范、时间与不含凭据的 `binding`。不会自动改选新录制。 |
 | `bes_tutorial_read` | 传上一步的 `projectId, runId, binding`。先读 `section=summary`，再选 `steps`、`responses` 或 `transcript`。同区以 `nextCursor` 续传 `cursor`，每次 `limit` 1–100，默认 25。 |
-| `bes_delivery_inspect` | 无参数。核对单独签发的 `script-delivery.json` 与在线授权，返回项目、环境、修订、可空示范、有效期、余量及本次交付的 `binding`。 |
+| `bes_delivery_inspect` | 无参数。核对单独签发的 `script-delivery.json` 与在线授权，返回项目、环境、修订、可空示范、有效期、余量、`requiresLoginCheck` 及本次交付的 `binding`。为真时须在 collect.mjs 同时导出异步 checkLogin(page)。 |
 | `bes_deliver_script` | 按交付核对值传 `projectId, profileId, runId, binding`。无绑定示范时显式传 `runId: null`。另传已审阅的 `source` 和唯一 `idempotencyKey`。轮询作业，成功登记后仍需在可信端审阅运行。 |
 
 [教程](tutorial-evidence.md)首读按 HTTP 页串行校验实例、示范、封存时间、快照、偏移、字节数、全文摘要和格式，最多 32 MiB。只缓存最近一份，后续每次仍在线读同一快照的第一页核权。其他客户端替换快照后应从第一页重读。请求按授权计次，大教程消耗多次，需顺序读取。每批条目约 24 KiB，单项超限返回 `readStatus=json-fragment`，按游标继续，顺序拼接同一 `offset` 的 `text` 到 `last=true` 后解析该项 JSON。讲解来自已有转写，`unavailableClips` 保留不可用数量，附近步骤只有时间关联。没有原音、任意正文或触发转写工具。

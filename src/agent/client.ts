@@ -34,7 +34,13 @@ const grant = z.object({
   remainingOperations: z.int(),
   issuer: z.enum(['human', 'local-test']),
   deliveryBinding: deliveryFile
-    .pick({ profileId: true, runId: true, configRevision: true, expectedRevision: true })
+    .pick({
+      profileId: true,
+      runId: true,
+      configRevision: true,
+      expectedRevision: true,
+      requiresLoginCheck: true,
+    })
     .optional(),
 });
 const capabilities = z.object({
@@ -200,7 +206,8 @@ export class BesClient extends LocalTransport {
         scope.profileId === access.profileId &&
         scope.runId === access.runId &&
         scope.configRevision === access.configRevision &&
-        scope.expectedRevision === access.expectedRevision,
+        scope.expectedRevision === access.expectedRevision &&
+        scope.requiresLoginCheck === access.requiresLoginCheck,
       'DELIVERY_CHANGED',
       'Verify the delivery file against the current desktop grant.',
     );
@@ -218,6 +225,7 @@ export class BesClient extends LocalTransport {
       runId: runId ?? null,
       configRevision,
       expectedRevision,
+      requiresLoginCheck: access.requiresLoginCheck,
       expiresAt,
       binding: binding(access),
       remainingOperations,

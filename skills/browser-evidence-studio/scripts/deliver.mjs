@@ -57,35 +57,54 @@ async function deliver() {
     expiresAt,
     configRevision,
     expectedRevision,
+    requiresLoginCheck,
   } = grant;
   check(
     grant.schemaVersion === 1 &&
       grant.instanceId === instanceId &&
       [authorizationId, projectId, profileId].every(key) &&
       (runId === undefined || key(runId)) &&
+      typeof requiresLoginCheck === 'boolean' &&
       [configRevision, expectedRevision].every((n) => Number.isSafeInteger(n) && n >= 0) &&
       Date.parse(expiresAt) > Date.now(),
   );
   const folder = path.join(path.dirname(dir), 'incoming-' + authorizationId);
   check(file === path.join(folder, 'collect.mjs') && (await lstat(folder)).isDirectory());
-  const request = async (route, body) => {
+  const request = async (route, body, mutation = false) => {
     const response = await fetch(address + route, {
       redirect: 'error',
       signal: AbortSignal.timeout(10000),
       method: body ? 'POST' : 'GET',
       headers: {
         authorization: 'Bearer ' + token,
-        ...(body ? { 'content-type': 'application/json', 'idempotency-key': authorizationId } : {}),
+        ...(body ? { 'content-type': 'application/json' } : {}),
+        ...(mutation ? { 'idempotency-key': authorizationId } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
     });
     check(
-      response.status === (body ? 202 : 200),
+      response.status === (mutation ? 202 : 200),
       '交付请求未完成，HTTP ' + response.status + '。请核对实例与授权。',
     );
     return response.json();
   };
   check((await request('/v1/health')).instanceId === instanceId);
+  const task = await request('/v1/projects/' + projectId + '/query/taskAuthorizations', {
+    authorizationId,
+  });
+  const issued = task.items?.[0];
+  const scope = issued?.deliveryBinding;
+  check(
+    task.instanceId === instanceId &&
+      issued?.authorizationId === authorizationId &&
+      issued.projectId === projectId &&
+      issued.expiresAt === expiresAt &&
+      scope?.profileId === profileId &&
+      scope.runId === runId &&
+      scope.configRevision === configRevision &&
+      scope.expectedRevision === expectedRevision &&
+      scope.requiresLoginCheck === requiresLoginCheck,
+  );
   if (v.inspect) {
     check(!v.script);
     return {
@@ -96,6 +115,7 @@ async function deliver() {
       runId,
       configRevision,
       expectedRevision,
+      requiresLoginCheck,
       expiresAt,
     };
   }
@@ -120,11 +140,15 @@ async function deliver() {
       '此轮已投递其他内容，不能覆盖。修改后需要新授权。',
     );
   }
-  const { jobId } = await request('/v1/projects/' + projectId + '/operations/deliverScript', {
-    instanceId,
-    authorizationId,
-    sha256,
-  });
+  const { jobId } = await request(
+    '/v1/projects/' + projectId + '/operations/deliverScript',
+    {
+      instanceId,
+      authorizationId,
+      sha256,
+    },
+    true,
+  );
   check(key(jobId));
   const until = Math.min(Date.parse(expiresAt), Date.now() + 60000);
   while (Date.now() < until) {

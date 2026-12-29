@@ -25,6 +25,7 @@ export const deliveryFile = issued.extend({
   runId: id.optional(),
   configRevision: z.int().nonnegative(),
   expectedRevision: z.int().nonnegative(),
+  requiresLoginCheck: z.boolean(),
   file: z.string(),
 });
 export function sha256(data: Buffer | string) {
