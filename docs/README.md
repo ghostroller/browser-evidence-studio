@@ -1,6 +1,6 @@
 # 文档入口
 
-[工作台与交接](refactor/14-interaction-spec-and-acceptance.md) · [本机 MCP 和内部客户端](mcp.md) · [Agent 交付](script-delivery.md) · [合成盲测](../examples/bes-eval/blind.md) · [参数与双端入口](script-inputs.md) · [日常执行与归档](daily-results.md) · [教程证据](tutorial-evidence.md) · [受控调试](agent-live-debug.md)
+[工作台与交接](refactor/14-interaction-spec-and-acceptance.md) · [MCP 目录](mcp.md) · [Codex 接入自检](../skills/browser-evidence-studio/references/codex.md) · [新示范盲测](../examples/bes-eval/mcp-blind.md) · [Agent 交付](script-delivery.md) · [合成盲测](../examples/bes-eval/blind.md) · [参数与双端入口](script-inputs.md) · [日常执行与归档](daily-results.md) · [教程证据](tutorial-evidence.md) · [受控调试](agent-live-debug.md)
 
 本文件是当前规范与进度的索引，不复制全部实现历史。每次接续只读取当前任务需要的文档。
 

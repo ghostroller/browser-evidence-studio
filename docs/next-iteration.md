@@ -12,7 +12,7 @@
 | 首版已集成 | 06 · Agent 直接控制 BES 内置浏览器与实时调试 |
 | 首版已集成 | 07 · 教程补足元素定位、网络来源与缺口 |
 | 首版已集成 | 08 · 结果持久化与日常执行 |
-| 只读首版已集成 | [在本机 HTTP API 上增加 stdio MCP 工具适配](mcp.md) |
+| 27 个工具已集成 | [本机 HTTP、stdio MCP](mcp.md) 与 [Codex 接入自检](../skills/browser-evidence-studio/references/codex.md) |
 | 内部首版已集成 | 复用 BES TypeScript 客户端，未独立发布 SDK |
 | 暂不考虑 | BES CLI 工具 |
 | 首版已集成 | [PARAM-01 · 从固定脚本头部生成 BES 参数表单与 Node 帮助](script-inputs.md) |
@@ -41,8 +41,8 @@
 
 ### 剪枝与接入边界
 
-- 已做局部依赖审查。普通桌面脚本可不初始化编辑器、不绑定固定资料，直接运行并归档。受授权 HTTP 执行仍要求固定资料身份，带清单的工作流、手动登记、保存点、字段绑定、回放及严格核验继续兼容。实现映射仍有人工确认。未普查旧项目引用、使用频率及替代路径，[第二轮审查](refactor-handoffs/PRUNING-2-20261230.md)先恢复采集取消与中断后重新选择。录制历史、编辑器、普通脚本及严格核验的依赖调整另批验证。B05 未纳入本次。
-- HTTP/JSON、Skill 和 [stdio MCP](mcp.md) 并存。`pnpm run start:agent` 与 `pnpm run start:agent:test` 启动 Electron，后者仅供本机测试。MCP 宿主启动 `pnpm --silent run start:mcp`，通过 `tools/list` 和 `tools/call` 发现并调用四个只读工具。内部 `BesClient` 核对连接和实例，沿用 HTTP 的任务范围与操作预算。工具扩展、Skill 接入及独立盲测另批验收。
+- [第二轮剪枝](refactor-handoffs/PRUNING-2-20261230.md)已集成。移除历史轮询，按需加载原件、存档、映射和来源核验，普通脚本跳过兼容清单的占位需求。取消或超时保留收据，查询与重新新增分开。保留旧工作流、手工登记、保存点、字段绑定和回放。授权执行仍须核对固定资料。未普查旧项目实际使用频率，B05 未纳入本轮。
+- [Skill](../skills/browser-evidence-studio/SKILL.md) 优先走 MCP，保留 HTTP 接入。`pnpm run start:agent` 和 `pnpm run start:agent:test` 启动 Electron，后者仅供本机测试。MCP 宿主通过 `pnpm --silent run start:mcp` 启动适配器。按[连接说明](../skills/browser-evidence-studio/references/codex.md)运行 `pnpm exec node scripts/check-mcp.ts`。普通授权可追加 `--project <项目标识>`。同机新示范生成及预写负控见[合成记录](../examples/bes-eval/mcp-blind.md)，外部隔离和人工验收仍待补。
 
 ## 实施优先顺序
 
@@ -162,9 +162,9 @@ BES 已经有自己的本机 HTTP/JSON 接口和 `/v1/capabilities`。MCP（Mode
 | 适用场景 | 自研程序、已有脚本、集成测试 | 希望多个支持 MCP 的 Harness 直接调用同一组 BES 工具 |
 | 维护成本 | 每个调用方需理解 BES 协议和错误处理 | BES 需维护服务配置、工具定义、权限映射和兼容性测试 |
 
-**首版保留 HTTP，并通过 stdio 提供只读 MCP。** `bes_health` 与 `bes_capabilities` 检查连接和服务能力。`bes_task` 与 `bes_state` 还需要在桌面签发普通任务授权。工具清单、HTTP 能力和任务授权范围分别核对。
+**保留 HTTP，已提供 stdio MCP。** `tools/list` 发现 27 个工具。`bes_health` 与 `bes_capabilities` 核对连接和 HTTP 能力，教程、一次性交付和普通任务分别验权。执行、控制、作业、数据集及报告的参数见[工具目录](mcp.md)。
 
-MCP 适配器应复用 BES 的任务授权、版本校验、页面控制权和取消机制。工具只暴露任务允许的操作，不能代替用户签发授权。一次调用被受理、脚本执行结束和业务核验通过要分别返回。
+MCP 复用 BES 的任务授权、版本校验、页面控制权和取消机制。完整目录只说明有哪些工具，调用前仍校验对应授权。作业已受理、脚本执行结束和业务核验通过分别返回。
 
 ### MCP 需要配套 Skill 吗
 

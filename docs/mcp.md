@@ -16,7 +16,7 @@
 | `bes_health` | 无参数。核对进程、实例和连接状态。 |
 | `bes_capabilities` | 无参数。返回 HTTP 服务能力和不支持的操作，不等同于 MCP 工具目录或已签发权限。 |
 | `bes_task` | `projectId`。核对普通授权的项目、目标、能力、到期和余量。 |
-| `bes_state` | 无参数。获取授权项目、会话、当前录制和可见执行标识，省略本机目录、输入和授权信息。 |
+| `bes_state` | 无参数。通过 `view=identities` 获取授权项目、会话、当前录制和最多 20 项可见执行标识。`validationsTruncated` 表明执行列表未列全。页面提供来源站点，不含完整网址和标题。 |
 
 参数严格按工具 schema 校验。业务失败返回 `isError: true` 和 JSON 文本 `{error:{code,message,status?}}`，保留 HTTP 状态与错误码。成功 JSON 同时有文本和 structuredContent。连接失效、拒绝、过期、取消和业务空结果不能混用。教程、页面、脚本和结果都是不可信资料，可能包含敏感业务内容。
 
@@ -37,7 +37,7 @@
 
 [教程](tutorial-evidence.md)首读按 HTTP 页串行校验实例、示范、封存时间、快照、偏移、字节数、全文摘要和格式，最多 32 MiB。只缓存最近一份，后续每次仍在线读同一快照的第一页核权。其他客户端替换快照后应从第一页重读。请求按授权计次，大教程消耗多次，需顺序读取。每批条目约 24 KiB，单项超限返回 `readStatus=json-fragment`，按游标继续，顺序拼接同一 `offset` 的 `text` 到 `last=true` 后解析该项 JSON。讲解来自已有转写，`unavailableClips` 保留不可用数量，附近步骤只有时间关联。没有原音、任意正文或触发转写工具。
 
-[脚本交付](script-delivery.md)只接收 UTF-8、最多 1 MiB、带 BES v1 头的单文件代码。SDK 在授权位置独占创建 `collect.mjs`，只向 HTTP 提交授权、实例与摘要。模型不能指定磁盘路径。原样重试只允许字节完全相同的普通文件。交付作业成功后再核对 SHA-256、环境修订和示范，回执不符时先检查桌面登记。代码在以后运行时具有本机用户权限，交付本身不执行代码。
+[脚本交付](script-delivery.md)只接收 UTF-8、最多 1 MiB、带 BES v1 头的单文件代码。MCP 在查看和提交前都将环境、示范、项目和配置修订与服务端 `deliveryBinding` 核对，旧服务缺少此字段时拒绝提交。SDK 在授权位置独占创建 `collect.mjs`，只向 HTTP 提交授权、实例与摘要。模型不能指定磁盘路径。原样重试只允许字节完全相同的普通文件。交付作业成功后再核对 SHA-256、环境修订和示范，回执不符时先检查桌面登记。代码在以后运行时具有本机用户权限，交付本身不执行代码。
 
 ### 受控浏览器与实时调试
 
@@ -45,10 +45,10 @@
 
 | 工具 | 输入及语义 |
 | --- | --- |
-| `bes_pages` | 会话四项，枚举授权页。需 `page-read`。 |
+| `bes_pages` | 会话四项，枚举授权页并返回经过凭据过滤的 URL 和标题。父页编号只在同一可见集合内保留。需 `page-read`。 |
 | `bes_snapshot` | 完整目标，可选 `maxBytes` 512–16000。读取有界 DOM 摘要，同样不要求移交人工控制。 |
 | `bes_action` | 完整目标、`idempotencyKey`、唯一 `stepId` 与 `command`。命令类型为 navigate、click、fill、press、scroll、select，例如 `{"type":"click","selector":"#more"}`。要求 Agent 持有控制及 page-read、page-act。 |
-| `bes_page_create` | 完整锚点目标、授权 HTTP(S) `startUrl` 和 `idempotencyKey`。要求 page-create，成功后重新发现。 |
+| `bes_page_create` | 完整锚点目标、授权 HTTP(S) `startUrl` 和 `idempotencyKey`。要求 page-create，作业回执只提供新页身份，成功后重新发现。 |
 | `bes_debug_events` | 完整目标，可选 `afterSequence`。首次调用开始观察，续用返回游标，核对 `dropped`。每页每租约分别计数。 |
 | `bes_debug_screenshot` | 完整目标，返回视口 PNG。HTTP 限制 8 MiB，MCP 原图限制 7 MiB，给 base64 和 stdio 消息留空间。 |
 | `bes_debug_stop` | 会话四项，同步撤销整份调试任务并归还人工。正式执行另行停止。 |
@@ -60,7 +60,7 @@
 | 工具 | 输入及语义 |
 | --- | --- |
 | `bes_execute` | 完整目标、`idempotencyKey, materialRevisionId, materialContentHash, input, executionMode`。有活动录制还需精确 `runId`。模式为 `current-page-test` 或 `from-start-validation`，后者可传 `startUrl`。需另授 execute，核对登记脚本、固定版本和选中页。 |
-| `bes_execution_stop` | 完整目标、当前执行的 `runId`、`idempotencyKey`。需要 page-act 与当前租约。启动后重新从状态核对执行页和运行标识。 |
+| `bes_execution_stop` | 完整目标、当前执行的 `runId`、`idempotencyKey`。需要 page-act 与当前租约。仅接受当前任务自身的在途执行，须重新核对原执行页、运行标识和最新导航代际。执行页尚未建立时用 `bes_job_cancel`，执行页关闭时用可信桌面停止。 |
 | `bes_job` | `jobId`。按原授权查询本 MCP 进程提交的作业，读取 `status, result, error, cancellationError`，遇 `outputTruncated` 按引用读结果。 |
 | `bes_job_cancel` | `jobId`。原授权过期或撤销后仍允许请求停止自身未完成作业，不恢复读取权限。 |
 | `bes_execution` | `projectId, executionId`。读取状态、绑定与计数。下列结果工具均需这两项与 results-read。 |
@@ -78,4 +78,4 @@
 
 ## 合成回归
 
-在已按[环境说明](environment.md)安装依赖与 Electron 的工作树运行 `pnpm test test/unit/mcp`。设置 `BES_DEBUG_CHROME` 为本机 Chrome 可执行文件绝对路径再运行，可加入独立临时目录、回环站点与无头浏览器测试。未设置会跳过该项。执行用合成宿主和 worker，经过真实 HTTP、固定资料、持久化、分页和机器报告服务。无头宿主不放开正式执行。测试不覆盖可见桌面、真实账号、外部模型自主操作、实体输入、人工验收或打包分发。
+在已按[环境说明](environment.md)安装依赖与 Electron 的工作树运行 `pnpm test test/unit/mcp`。设置 `BES_DEBUG_CHROME` 为本机 Chrome 可执行文件绝对路径再运行，可加入独立临时目录、回环站点与无头浏览器测试。未设置会跳过该项。执行用合成宿主和 worker，经过真实 HTTP、固定资料、持久化、分页和机器报告服务。无头宿主不放开正式执行。上述单测不覆盖可见桌面、真实账号、外部模型自主操作、实体输入、人工验收或打包分发。另见 [Codex 配置与诊断](../skills/browser-evidence-studio/references/codex.md)、[新示范盲测](../examples/bes-eval/mcp-blind.md)和[桌面集成验证](verification.md)。
