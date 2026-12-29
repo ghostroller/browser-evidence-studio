@@ -787,7 +787,12 @@
 .collection-task dt { color: var(--muted-foreground); }
 .collection-task dd button { cursor: pointer; color: var(--info); text-align: left; text-decoration: underline; text-underline-offset: 3px; }
 .collection-task p { color: var(--muted-foreground); }
-.delivery-source { max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.delivery-review-tools { display: flex; align-items: center; gap: 12px; flex: none; padding: 12px 18px; }
+.delivery-review-tools > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.delivery-review-tools code { display: block; font-size: 12px; margin-top: 3px; }
+.delivery-review-tools span, .delivery-review-tools code { color: var(--muted-foreground); }
+.delivery-source { flex: 1; min-height: 0; margin: 0 16px 16px; padding: 16px 20px; border-radius: 6px; border: 1px solid var(--border); background: var(--muted); overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; font-size: 14px; line-height: 1.65; }
+.delivery-source:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .local-script > summary { cursor: pointer; color: var(--muted-foreground); }
 .task-start { display: grid; align-content: start; gap: 10px; padding: 16px; line-height: 1.65; font-size: 13px; overflow-y: auto; overflow-wrap: anywhere; }
 .task-start h2 { font-size: 17px; font-weight: 600; }
@@ -804,6 +809,12 @@
 .environment-controls small { overflow-wrap: anywhere; }
 .workspace-panel { container-type: inline-size; }
 .project-controls { max-height: 40%; overflow: auto; }
+/* Run mode keeps the environment, inputs and history in one scroll container. */
+.workspace-panel[data-daily] { overflow-y: auto; }
+.workspace-panel[data-daily] > *, .workspace-panel[data-daily] .panel-content { flex: none; }
+.workspace-panel[data-daily] :is(.project-controls,.recovery-notice,.inspector,.implementation-content) { max-height: none; overflow: visible; }
+.workspace-panel[data-daily] .code-input { field-sizing: content; resize: none; overflow-y: visible; }
+.workspace-panel[data-daily] :is(.form-stack,[aria-label="运行参数"]) { grid-template-columns: minmax(0,1fr); }
 .evidence-strip { max-height: 22%; overflow: auto; }
 .evidence-strip [data-slot="button"] { background: transparent; border-color: transparent; color: var(--muted-foreground); }
 @container (max-width: 420px) {

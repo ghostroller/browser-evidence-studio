@@ -7,6 +7,7 @@ import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Studio } from '@/main/services/studio';
+import { verifyDeliveryReview } from './delivery-review-journey';
 import { verifyDailyArchive } from './daily-archive-journey';
 import { openWorkbenchTools } from './ui-layout';
 import { startProductSite } from '../fixtures/product-site';
@@ -159,7 +160,8 @@ export async function runProductJourney(studio:Studio,reopen=false){
       const script=path.join(studio.root,'daily-script');
       await mkdir(script);
       const file=path.join(script,'collect.mjs');
-      const source=(await readFile('test/fixtures/daily-collect.txt','utf8')).replace(/\r\n/g,'\n');
+      const fixture=(await readFile('test/fixtures/daily-collect.txt','utf8')).replace(/\r\n/g,'\n');
+      const source=fixture+'\n// '+('long_line_'.repeat(36))+'\n'+Array.from({length:360},(_,i)=>'// 合成审阅行 '+(i+1)).join('\n');
       await writeFile(file,source);
       await click('开始录制');
       await wait(async()=>studio.active?.capture,v=>v==='recording','demo ready');
@@ -181,8 +183,8 @@ export async function runProductJourney(studio:Studio,reopen=false){
         await click('运行已有任务');
         await expectTask('运行已有任务');
         await wait(()=>read<string>("document.querySelector('[aria-label=采集任务概览]')?.innerText||''"),t=>t.includes(receipt.sha256.slice(0,8)),'registered script hash');
-        await disclose('审阅交付代码 · collect.mjs');
-        assert.equal(await read<string>("document.querySelector('.delivery-source').textContent"),(await readFile(scriptFile,'utf8')).replace(/\r\n/g,'\n'));
+        const review=await verifyDeliveryReview(studio,click,await readFile(scriptFile,'utf8'),frames,directory,scriptFile===file);
+        if(scriptFile===file)report.review=review;
         assert.equal(studio.state().validations.length,before);
         return receipt;
       };
@@ -224,7 +226,7 @@ export async function runProductJourney(studio:Studio,reopen=false){
       const update=path.join(studio.root,'daily-update');
       await mkdir(update);
       const candidate=path.join(update,'collect.mjs');
-      await writeFile(candidate,source.replace('合成日常记录','合成新版候选').replace('const id=String(year);',"throw new Error('合成更新失败'); const id=String(year);"));
+      await writeFile(candidate,fixture.replace('合成日常记录','合成新版候选').replace('const id=String(year);',"throw new Error('合成更新失败'); const id=String(year);"));
       report.update=await deliver('授权更新脚本',candidate);
       assert.notEqual(report.delivery.id,report.update.id);
       await fill('采集年度','2025');

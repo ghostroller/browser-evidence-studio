@@ -25,12 +25,14 @@ export function WorkflowInputs({
   directory,
   value,
   onChange,
+  review,
   ready,
 }: {
   projectId: string;
   directory?: string;
   value: string;
   onChange(value: string): void;
+  review?: (source: string, trigger: HTMLButtonElement) => void;
   ready?: (identity: string, fingerprint?: string, protocol?: number) => void;
 }) {
   const client = useWorkbenchClient();
@@ -127,10 +129,14 @@ export function WorkflowInputs({
           <p className="hint">
             Agent 已登记此版本，尚需自行核对代码、访问范围和写入位置。运行脚本会执行本机代码。
           </p>
-          <details>
-            <summary>审阅交付代码 · collect.mjs</summary>
-            <pre className="delivery-source">{sourceText}</pre>
-          </details>
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            disabled={!review}
+            onClick={(event) => review?.(sourceText, event.currentTarget)}
+          >
+            审阅交付代码 · collect.mjs
+          </button>
         </>
       )}
       <button type="button" onClick={() => refresh((n) => n + 1)}>

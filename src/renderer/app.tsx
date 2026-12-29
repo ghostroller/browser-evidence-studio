@@ -31,6 +31,7 @@ import { JsonView, RunRecoveryView, InterruptedValidationView, ArtifactView, Val
 import { ManagedBrowserToolbar } from './components/managed-browser-toolbar';
 import { WorkspaceManagementPanel } from './components/workspace-management';
 import { RecordingArchive } from './components/recording-archive';
+import { DeliveryReview } from './components/delivery-review';
 import { WorkflowInputs } from './components/workflow-inputs';
 import { MaterialWorkbench } from './components/material-workbench';
 import { ReplayWorkspace } from './components/replay-workspace';
@@ -125,6 +126,8 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
   const [selectingHistory, setSelectingHistory] = useState(false);
   const [scriptDirectory, setScriptDirectory] = useState('');
   const [scriptFingerprint,setScriptFingerprint]=useState<string>();
+  const [review,setReview]=useState<{projectId:string;directory:string;fingerprint:string;source:string}>();
+  const reviewTrigger=useRef<HTMLButtonElement|null>(null);
   const inputProtocol=useRef<number|undefined>(undefined);
   const previousInputs=useRef<string>('');
   const acceptInputs=useCallback((identity:string,fingerprint?:string,protocol?:number)=>{
@@ -332,6 +335,7 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
     catch (failure) { if (selection === historySelection.current) setHistory({ error: String(failure), checkpoints: { items: [] } }); }
   };
   const closeOverlay = () => {
+    if (overlay === 'review') setReview(undefined);
     if (overlay === 'management' && managementExit.current) { managementExit.current(() => { setOverlay(null); setArtifact(null); }); return; }
     if (overlay === 'evidence') {
       ++historySelection.current; ++historyRequest.current; ++artifactRequest.current; ++eventRequest.current;
@@ -351,7 +355,7 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
     if (record.projectId && projects.some(project => project.id === record.projectId)) setProjectId(record.projectId);
     if (record.profileId && items(state.profiles).some(profile => profile.id === record.profileId && profile.projectId === record.projectId)) setProfileId(record.profileId);
     setExecutionMode('from-start-validation');
-    closeOverlay(); setPanel('validation'); requestAnimationFrame(()=>document.querySelector('.implementation-content')?.scrollTo?.(0,0)); setNotice('已打开执行面板。核对登录环境、脚本和输入后新建验收运行；旧控制权与执行栈不恢复。');
+    closeOverlay(); setPanel('validation'); requestAnimationFrame(()=>document.querySelector('.workspace-panel[data-daily], .implementation-content')?.scrollTo?.(0,0)); setNotice('已打开执行面板。核对登录环境、脚本和输入后新建验收运行；旧控制权与执行栈不恢复。');
   };
   const queryEvents = async (cursor?: string) => {
     const request = ++eventRequest.current;
@@ -404,7 +408,7 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
     setExpanded(advanced);
     setPanel(next);
     requestAnimationFrame(()=>{
-      document.querySelector('.inspector .panel-content')?.scrollTo?.(0,0);
+      document.querySelector('.workspace-panel[data-daily], .inspector .panel-content')?.scrollTo?.(0,0);
       if (focusPath && scriptPath.current) {const section=scriptPath.current.closest('details');if(section)section.open=true;scriptPath.current.focus();}
     });
   });
@@ -425,7 +429,7 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
       <Button onClick={()=>{setManagementIntent(undefined);setOverlay('management');}}>项目与环境管理</Button><Separator orientation="vertical" className="topbar-separator" /><Button variant="ghost" disabled={!projectId} onClick={() => {setDeliveryOnly(false);setTutorialRunId(undefined);setOverlay('tasks');}}>任务授权</Button><Button variant="ghost" onClick={() => setOverlay('setup')}><Settings />连接信息</Button>
       <BrowserPairingButton bridge={pairing} disabled={!projectId} onOpen={() => setOverlay('pairing')} />
     </WorkbenchHeader>
-    <main className="workspace">{liveSession&&liveSession.projectId!==projectId&&<p role="status">正在浏览其他项目；实时浏览器仍属于 {projects.find(p=>p.id===liveSession.projectId)?.name}，不能向当前项目记录此现场。</p>}<SplitPane key={revision} name="workspace" label="调整工作台与浏览器宽度" initial={30} minFirst="320px" minSecond="400px" first={<aside className="workspace-panel" inert={selectingHistory || !!inspectPage?.inspecting} data-selection-locked={selectingHistory || !!inspectPage?.inspecting || undefined} data-selection-label={selectingHistory?'正在历史页选择元素 · 按 Esc 取消':marking?'正在实时页标记字段 · 点击目标值，按 Esc 取消':'正在实时页选择元素 · 按 Esc 取消'}>
+    <main className="workspace">{liveSession&&liveSession.projectId!==projectId&&<p role="status">正在浏览其他项目；实时浏览器仍属于 {projects.find(p=>p.id===liveSession.projectId)?.name}，不能向当前项目记录此现场。</p>}<SplitPane key={revision} name="workspace" label="调整工作台与浏览器宽度" initial={30} minFirst="320px" minSecond="400px" first={<aside className="workspace-panel" data-daily={panel==='validation'&&!toolsOpen||undefined} inert={selectingHistory || !!inspectPage?.inspecting} data-selection-locked={selectingHistory || !!inspectPage?.inspecting || undefined} data-selection-label={selectingHistory?'正在历史页选择元素 · 按 Esc 取消':marking?'正在实时页标记字段 · 点击目标值，按 Esc 取消':'正在实时页选择元素 · 按 Esc 取消'}>
       <div className="project-controls"><div className="selector-row"><span className="context-label" title="每个项目对应一个采集任务">任务</span><NativeSelect aria-label="项目" title={project?.objective || project?.name} value={projectId} onChange={event => {const id=event.target.value;perform(async()=>{if(!projectId||!materialTransition.current||await materialTransition.current())setProjectId(id);});}}>{!projectId&&<option value="">选择项目</option>}{projects.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</NativeSelect><Button size="icon" aria-label="新建项目" title="新建采集任务（项目）" onClick={() => {setManagementIntent('project');setOverlay('management');}}><Plus /></Button></div>
       <div className="selector-row"><span className="context-label">环境</span><NativeSelect aria-label="登录环境" value={profileId} onChange={event => setProfileId(event.target.value)}>{profiles.length ? profiles.map((profile) => <option key={profile.id} value={profile.id} disabled={!profileCanOpen(profile, client.host.provider)}>{profile.name} · {profileProviderLabel(profile)}{profile.lifecycle === 'disabled' ? ' · 已停用' : ''}</option>) : <option value="">选择登录环境</option>}</NativeSelect><Button size="icon" aria-label="添加环境" title="添加环境" disabled={!projectId||project?.lifecycle==='archived'} onClick={() => {setManagementIntent('profile');setOverlay('management');}}><Plus /></Button></div>
       <div className="session-controls"><div className="environment-controls">{!liveSession?<Button disabled={!compatibleProfile||!!busy} onClick={()=>perform(()=>call('openEnvironment',{projectId,profileId},'环境已打开，尚未录制。'))}>打开环境</Button>:<><Button disabled={!!busy||environmentMismatch||liveSession.locked||liveSession.controller!=='human'} onClick={()=>perform(()=>call('checkEnvironment',{},'已执行只读检查；结果以当前页面为准。'))}>检查登录状态</Button><Button disabled={!!busy||environmentMismatch} onClick={()=>perform(()=>call('saveProfile',{},'已保留持久状态；保存不代表登录仍有效。'))}>保存登录状态</Button></>}<small>{environmentMismatch&&('当前打开：'+(displayedProfile?.name||liveSession?.profileId)+' · ')}{({verified:'登录已验证',expired:'登录检查未通过',unknown:'登录未验证'} as Record<string,string>)[displayedProfile?.loginStatus||'unknown']}</small></div>{(!!active || panel==='materials' || toolsOpen) && <div className="run-controls"><Microphone runId={active?.controller==='human'&&active.capture!=='paused'&&!active.locked&&runs.some(r=>r.id===active.id&&r.kind==='demonstrate')?active.id:undefined}/>{active ? <><Badge value={active.capture} /><Button disabled={!!busy} onClick={() => perform(async () => { const stopped = await call('seal'); setNotice(stopped.status === 'sealed' ? '录制已封存，实时页面保留。' : '录制已停止，附件完整性检查失败。已保存资料仅供开发，详见事件记录。'); await loadHistory(active.id); })}>结束并封存</Button></> : <Button variant="default" className="primary" disabled={!projectId || !compatibleProfile || !!busy || environmentMismatch} onClick={() => perform(() => call('startRun', { projectId, profileId, url, kind: 'demonstrate' }, '录制已启动。'))}>开始录制</Button>}</div>}</div></div>
@@ -460,7 +464,13 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
         {toolsOpen && <Label>运行方式<NativeSelect aria-label="运行方式" value={executionMode} onChange={event => setExecutionMode(event.target.value as typeof executionMode)}><option value="from-start-validation">从起点验证（新页面）</option><option value="current-page-test">当前页面试跑（保留现场）</option></NativeSelect></Label>}
         <Label>固定任务资料<NativeSelect aria-label="固定任务资料版本" value={materialRevisionId} onChange={event => setMaterialRevisionId(event.target.value)}><option value="">开发试跑（无固定资料）</option>{items(revisionPage).filter((entry) => entry.status === 'available').map((entry) => <option key={entry.revisionId} value={entry.revisionId}>{entry.displayNumber ? 'V'+entry.displayNumber+' · ' : ''}{entry.name || entry.revisionId.slice(0,16)} · {entry.contentHash.slice(0,8)}</option>)}</NativeSelect></Label>{revisionPage.nextCursor && <Button onClick={() => perform(async () => { const token=++revisionRequest.current; const page = await client.call('materialRevisions', { projectId, cursor: revisionPage.nextCursor, limit: 50, maxBytes: 24576 }); if(token===revisionRequest.current && currentProject.current===projectId)setRevisionPage((current) => ({ ...page, items: [...items(current), ...items(page)] })); })}>更多资料版本</Button>}
         </>}
-        {project?.scriptDirectory && <WorkflowInputs key={JSON.stringify([projectId,project.scriptDirectory])} ready={acceptInputs} projectId={projectId} directory={project?.scriptDirectory} value={inputJson} onChange={setInputJson}/>}
+        {project?.scriptDirectory && <WorkflowInputs key={JSON.stringify([projectId,project.scriptDirectory])} ready={acceptInputs}
+          review={(source,trigger)=>{
+            if(!scriptFingerprint || !project.scriptDirectory || !project.delivery)return;
+            reviewTrigger.current=trigger;
+            setReview({projectId,directory:project.scriptDirectory,fingerprint:scriptFingerprint,source});
+            setOverlay('review');
+          }} projectId={projectId} directory={project?.scriptDirectory} value={inputJson} onChange={setInputJson}/>}
         <div className="trial-summary">
           <strong>{executionMode==='current-page-test'?'在当前页面运行':'从新页面开始'}</strong>
           <span>{executionMode==='current-page-test'?inspectPage?.url||'尚未打开页面':(project?.loginBinding?.entry??url)}</span>
@@ -503,7 +513,15 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
           reportFocus.current=document.activeElement instanceof HTMLElement && reportBody.contains(document.activeElement)?document.activeElement:null;
           setSelectingHistory(false); setSelectionSession(null); openReplayPosition(location.position); setResultSource(location); closeOverlay();
         }}/>,reportBody)}
-    <Dialog open={!!overlay} onOpenChange={open => { if (!open) closeOverlay(); }}><DialogContent onOpenAutoFocus={event=>{
+    <Dialog open={!!overlay} onOpenChange={open => { if (!open) closeOverlay(); }}><DialogContent onCloseAutoFocus={event=>{
+      const trigger=reviewTrigger.current;
+      reviewTrigger.current=null;
+      if(trigger?.isConnected){ event.preventDefault(); trigger.focus({preventScroll:true}); }
+    }} onOpenAutoFocus={event=>{
+      if(overlay==='review'){
+        const code=document.querySelector<HTMLElement>('.delivery-source');
+        if(code){event.preventDefault();code.focus();}
+      }
       if(overlay==='results' && reportFocus.current && reportBody.contains(reportFocus.current)){
         event.preventDefault();
         reportFocus.current.focus({preventScroll:true});
@@ -511,9 +529,12 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
         reportFocus.current=null;
       }
     }} className={'overlay-panel ' + (overlay === 'management' ? 'management-overlay ' : '') + (['setup','recovery','project','profile'].includes(overlay || '') ? 'narrow' : '')} showCloseButton={false}>
-      <div className="overlay-heading"><Button disabled={stopping||!liveSession&&!state.validationStarting} onClick={()=>void stopExecution()}>全局停止自动化</Button><DialogTitle>{overlay === 'evidence' ? '证据与验收存档' : overlay === 'results' ? '固定版本结果中心' : overlay === 'tasks' ? '任务授权与撤销' : overlay === 'recovery' ? '检查与恢复存档' : overlay === 'pairing' ? '合成浏览器配对' : overlay === 'management' ? '项目与环境管理' : overlay === 'project' ? '新建项目' : overlay === 'profile' ? '添加登录环境' : '连接信息'}</DialogTitle><IconButton icon={X} label="返回工作台" title="关闭并返回工作台" onClick={closeOverlay}/></div>
+      <div className="overlay-heading"><Button disabled={stopping||!liveSession&&!state.validationStarting} onClick={()=>void stopExecution()}>全局停止自动化</Button><DialogTitle>{overlay === 'review' ? '审阅交付代码 · collect.mjs' : overlay === 'evidence' ? '证据与验收存档' : overlay === 'results' ? '固定版本结果中心' : overlay === 'tasks' ? '任务授权与撤销' : overlay === 'recovery' ? '检查与恢复存档' : overlay === 'pairing' ? '合成浏览器配对' : overlay === 'management' ? '项目与环境管理' : overlay === 'project' ? '新建项目' : overlay === 'profile' ? '添加登录环境' : '连接信息'}</DialogTitle>{overlay==='review'?<Button onClick={closeOverlay}>返回工作台</Button>:<IconButton icon={X} label="返回工作台" title="关闭并返回工作台" onClick={closeOverlay}/>}</div>
       {error && <Alert variant="destructive"><AlertDescription>{error}<Button variant="ghost" onClick={() => setError('')}>关闭错误</Button></AlertDescription></Alert>}
-      <DialogDescription className="sr-only">{overlay === 'project' ? '设置项目名称与业务目标' : overlay === 'profile' ? '创建按项目隔离的命名登录环境' : '读取本地存档、连接信息或已保存材料'}</DialogDescription>
+      <DialogDescription className="sr-only">{overlay === 'review' ? '只读源码。请核对访问范围和写入位置。按 Esc 返回工作台。' : overlay === 'project' ? '设置项目名称与业务目标' : overlay === 'profile' ? '创建按项目隔离的命名登录环境' : '读取本地存档、连接信息或已保存材料'}</DialogDescription>
+      {overlay==='review' && (review && review.projectId===projectId && project?.delivery && review.directory===project.scriptDirectory && review.fingerprint===scriptFingerprint
+        ? <DeliveryReview source={review.source} name={project.delivery.name} sha256={project.delivery.sha256}/>
+        : <p role="alert">当前脚本已变化，请返回工作台重新审阅。</p>)}
             {overlay === 'recovery' && <RunRecoveryView key={recoveryRunId} runId={recoveryRunId} active={!!active} onRecovered={refresh} onOpen={() => openHistory(recoveryRunId)} />}
       {overlay === 'management' && <div className="overlay-body management-overlay-body"><WorkspaceManagementPanel initialIntent={managementIntent} onCancelCreate={managementIntent?()=>setOverlay(null):undefined} onCreatedProject={managementIntent==='project'?async value=>{if(projectId&&materialTransition.current&&!await materialTransition.current())throw new Error('项目已创建。请先处理当前工作区未保存输入，再设为当前浏览项目。');setProjectId(value.id);setOverlay(null);}:undefined} onCreatedProfile={managementIntent==='profile'?value=>{if(value.projectId!==projectId)throw new Error('环境已创建于其他项目。请明确选择所属项目后再打开环境。');setProfileId(value.id);setOverlay(null);}:undefined} exitGuardRef={managementExit} state={state} projectId={projectId} onSelectProject={async id=>{if(projectId&&materialTransition.current&&!await materialTransition.current())throw new Error("当前工作区尚未保存，请先处理未保存编辑。");setProjectId(id);}} onRefresh={refresh} onError={setError}/></div>}
       {overlay === 'pairing' && pairing && <BrowserPairingPanel bridge={pairing} projectId={projectId} projectName={project?.name || ''} onError={setError} />}

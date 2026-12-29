@@ -16,9 +16,37 @@ import {
   deliveryIssue,
 } from '@/renderer/components/collection-task';
 import { TaskAuthorizations } from '@/renderer/components/task-authorizations';
+import { DeliveryReview } from '@/renderer/components/delivery-review';
 import { WorkflowInputs } from '@/renderer/components/workflow-inputs';
 
 afterEach(cleanup);
+test.each([true, false])(
+  'review copies exact plain text or selects only code if clipboard access is denied (%s)',
+  async (allowed) => {
+    setTestWorkbenchClient({ call: vi.fn(), bounds: vi.fn() });
+    const source = '<script>unsafe()</script>\n  // 汉字\n\tconst n = 1;';
+    const writeText = vi.fn(async () => {
+      if (!allowed) throw new Error('clipboard denied');
+    });
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    try {
+      render(<DeliveryReview source={source} name={delivery.name} sha256={delivery.sha256} />);
+      const code = screen.getByLabelText('交付脚本源码');
+      expect(code.textContent).toBe(source);
+      expect(code.querySelector('script')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: '复制全部' }));
+      await screen.findByText(allowed ? /已复制全部代码/ : /复制选中的代码/);
+      expect(writeText).toHaveBeenCalledWith(source);
+      if (allowed) fireEvent.keyDown(code, { key: 'a', ctrlKey: true });
+      expect(window.getSelection()?.toString()).toBe(source);
+      expect(document.activeElement).toBe(code);
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'clipboard', previous);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  },
+);
 const project = {
   id: 'one',
   name: '样例任务',
@@ -162,13 +190,18 @@ test('a changed delivery clears the source preview and reads the form for the ne
     .mockResolvedValueOnce({ schema, sourceText: 'old-script' })
     .mockReturnValueOnce(deferred);
   setTestWorkbenchClient({ call, bounds: vi.fn() });
-  const props = { projectId: project.id, value: '{}', onChange: vi.fn() };
+  const review = vi.fn();
+  const props = { projectId: project.id, value: '{}', onChange: vi.fn(), review };
   const view = render(<WorkflowInputs {...props} directory="first" />);
-  await screen.findByText('old-script');
+  const action = '审阅交付代码 · collect.mjs';
+  fireEvent.click(await screen.findByText(action));
+  expect(review).toHaveBeenCalledWith('old-script', screen.getByText(action));
   view.rerender(<WorkflowInputs {...props} directory="second" />);
-  expect(screen.queryByText('old-script')).toBeNull();
+  expect(screen.queryByText(action)).toBeNull();
   finish({ schema, sourceText: '<script>new-script</script>' });
-  await waitFor(() => expect(screen.getByText('<script>new-script</script>')).toBeTruthy());
+  fireEvent.click(await screen.findByText(action));
+  expect(review).toHaveBeenLastCalledWith('<script>new-script</script>', screen.getByText(action));
+  expect(document.querySelector('script')).toBeNull();
   expect(call).toHaveBeenLastCalledWith('workflowInputSchema', {
     projectId: 'one',
     directory: 'second',
