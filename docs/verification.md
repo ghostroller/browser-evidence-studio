@@ -1,5 +1,21 @@
 # 验证记录
 
+## 2026-12-30 · 全新 Agent 首版登记与三组换单
+
+代码 `b9a48cf`，工作树 `D:\Workspace\bes-integrate-2c9680b`，证据在该树 `output/mcp-blind/34ec506c-9371-4653-8ae0-cd359a10da8b/`。下表数字和摘要列前八位，完整值在对应报告。合成数据和生成源码均不入库。
+
+- 本轮示范 3973cc8f。通过 [MCP 分段读取](../examples/bes-eval/mcp-blind.md)的原始教程含 28 步、2 次点击、6 条响应。原始教程 bc56e20b 与通用输入输出说明 f77aca92 的副本在独立非仓库目录，交给未继承评测历史的全新生成上下文。按同机共享工具记作 `shared-agent`。
+- 原件 `collect.mjs` 为 12085 字节。评测方在运行前只审阅范围、核对摘要，不修改提交。仅使用传入页面、回环入口和页面自身请求。试验 6b73c9e5 的 `trial/history/1/run.mjs` 与原件的 SHA-256 均为 `4842184322d3a829683f03c50e08cb6fa9fd8dd1fdc1abc9c926cc29284321a6`。
+- 专项授权经 `bes_delivery_inspect`、`bes_deliver_script`、`bes_job` 登记成功，见 receipt-d0065ae2…json。确认登记时无自动执行。独立启动 Worker 时重读登记目录，按 BES 协议 1 解析参数，核对快照与输入，使用最终 Node 构建清单 `21f86086186e3928c7c949203a111229f566f3e8e820e9ac027cc6dcaef6d978` 和真实 runner-worker.js。随后用原冻结文件运行两次独立 Node 测试。
+
+| 执行路径 | 报告 | 运行 ID | 数据集摘要 | 结果 |
+| --- | --- | --- | --- | --- |
+| BES Worker | worker-396bee1a…json | 396bee1a | 696a8a15 | completed，3 页、7 条订单与 7 条详情，通过 |
+| 独立 Node 首测 | trial/history/2/report.json | 24f08b1c | 65bc8526 | 3 页、7 条订单与 7 条详情，通过 |
+| 独立 Node 换单 | trial/history/3/report.json | 2cc18f68 | 7b2912a7 | 3 页、7 条订单与 7 条详情，通过 |
+
+三份报告的源码、题面、教程摘要及 Git HEAD 一致，运行 ID 与数据集摘要各自不同，失败项均为空。summary 只计两次独立测试，首测及末次均通过，开发现场 0 次、修订 0 次、人工业务介入 0 次。无需调试或反馈。三次 sourceVerification 均为 unassessed。本轮验证的是合成示范到 MCP 登记、受保护 Worker 和独立 Node 的路径，未调用 bes_execute 执行该首版。未验证外部物理隔离、真实业务来源、界面人工接受或批量成功率。
+
 ## 2026-12-30 · 4ee30ec 后的三批集成
 
 在独立工作树 `D:\Workspace\bes-integrate-2c9680b` 按用户全局 Git 身份集成。Node 24.21.0、pnpm 12.31.0，沿用锁安装，未更换依赖。以下目录均相对于该树 `output/`，截图、原始报告与合成数据不提交。
@@ -25,7 +41,7 @@
 
 29ec86b 仅改 test/desktop/refactor-handoff.ts，`pnpm run check` 再次通过。最终 Electron 清单 `2ae4efd3de82aac9979f59887f228dcfa90a201ea2d97e0f59ba1b967500834d`，Node 清单 `21f86086186e3928c7c949203a111229f566f3e8e820e9ac027cc6dcaef6d978`。desktop-1798581692116 固定交接通过，实测建页回执不含 selectedPageId，前台选择保持，后台输入生效，固定版本执行完成，撤权后拒绝读取。dual-host-1798581737430 最终两端与对照均通过，sourceBuildUnchanged 为真。 前面的全量和四组桌面验证对应 75af035 的清单，未在仅修改交接夹具后重复整套测试。
 
-关闭时见 `Untrusted or closing UI sender` 拒绝。未触碰日常实例、真实账号、京东或私有录制，未变更 Codex 注册，未做打包、长测或外部隔离验证。此前依赖审计告警仍待处理。新的合成录制将单独交给无历史上下文的生成方，首版交付与独立评分待记录。
+关闭时见 `Untrusted or closing UI sender` 拒绝。未触碰日常实例、真实账号、京东或私有录制，未变更 Codex 注册，未做打包、长测或外部隔离验证。此前依赖审计告警仍待处理。独立首版交付与评分见本页上方的新试验记录。
 
 ## 2026-12-30 · 第二阶段，完整 MCP 与按需加载
 
