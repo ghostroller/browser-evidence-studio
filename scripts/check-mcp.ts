@@ -5,14 +5,54 @@ import { z } from 'zod';
 import { withResourceCleanup } from './resource-cleanup.ts';
 
 const project = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/);
+// Health, capabilities and jobs are handled directly by the HTTP server. Only
+// routed operations appear in the capabilities directory.
+const endpoints = {
+  bes_health: null,
+  bes_capabilities: null,
+  bes_task: 'POST taskAuthorizations',
+  bes_state: 'GET state',
+  bes_job: null,
+  bes_job_cancel: null,
+  bes_tutorial_latest: 'POST tutorialLatest',
+  bes_tutorial_read: 'POST tutorialPage',
+  bes_delivery_inspect: 'POST taskAuthorizations',
+  bes_deliver_script: 'POST deliverScript',
+  bes_pages: 'GET pages',
+  bes_snapshot: 'GET snapshot',
+  bes_action: 'POST action',
+  bes_page_create: 'POST createPage',
+  bes_debug_events: 'GET debugEvents',
+  bes_debug_screenshot: 'GET debugScreenshot',
+  bes_debug_stop: 'POST debugStop',
+  bes_execute: 'POST startValidation',
+  bes_execution_stop: 'POST stopRunner',
+  bes_execution: 'POST execution',
+  bes_execution_items: 'POST executionItems',
+  bes_dataset_batches: 'POST datasetBatches',
+  bes_dataset_records: 'POST datasetRecords',
+  bes_assess_execution: 'POST assessExecution',
+  bes_execution_reports: 'POST executionReports',
+  bes_execution_report: 'POST executionReport',
+  bes_execution_report_items: 'POST executionReportItems',
+};
+const specialGrants = ['tutorial-read', 'script-deliver'];
+const requiredCapabilities = [
+  ...specialGrants,
+  'page-read',
+  'page-act',
+  'page-create',
+  'execute',
+  'results-read',
+];
 const stages = {
   arguments: '只接受可选的 --project 项目标识',
   environment: '请从可信宿主设置当前实例连接，检查普通任务时还需要该任务授权',
   handshake: '请检查 pnpm、仓库依赖和 start:mcp',
-  discovery: '请检查服务端身份、版本和工具目录',
+  discovery: '请核对服务端身份和版本，当前目录应完整列出 27 个工具，无重复或额外工具',
   health: '请核对 BES 进程、当前连接文件和实例身份',
-  capabilities: '请核对 BES 能力接口及版本',
-  task: '请核对项目、授权类型、有效期和剩余操作次数',
+  capabilities: '请核对 BES 版本和 HTTP 能力清单，确认当前工具所需的操作与授权类型均已声明',
+  task: '请核对项目、有效期和剩余次数，普通任务不能使用教程或交付专项授权',
   close: '关闭 MCP 客户端失败',
 };
 
@@ -64,9 +104,14 @@ export async function checkMcp(args: string[], env: NodeJS.ProcessEnv) {
         !client.getServerCapabilities()?.tools
       )
         throw Error();
-      const { tools } = await client.listTools();
+      const { tools, nextCursor } = await client.listTools();
       const names = new Set(tools.map((t) => t.name));
-      if (!['bes_health', 'bes_capabilities', 'bes_task', 'bes_state'].every((n) => names.has(n)))
+      const expected = Object.keys(endpoints);
+      if (
+        nextCursor !== undefined ||
+        tools.length !== expected.length ||
+        !expected.every((name) => names.has(name))
+      )
         throw Error();
       stage = 'health';
       z.object({
@@ -76,10 +121,20 @@ export async function checkMcp(args: string[], env: NodeJS.ProcessEnv) {
         processId: z.int().positive(),
       }).parse(await toolResult(client, 'bes_health'));
       stage = 'capabilities';
-      z.object({
-        schemaVersion: z.literal(1),
-        operations: z.array(z.object({ method: z.string(), operation: z.string() })).nonempty(),
-      }).parse(await toolResult(client, 'bes_capabilities'));
+      const directory = z
+        .object({
+          schemaVersion: z.literal(1),
+          taskAuthorization: z.object({ capabilities: z.array(z.string()) }),
+          operations: z.array(z.object({ method: z.string(), operation: z.string() })),
+        })
+        .parse(await toolResult(client, 'bes_capabilities'));
+      const operations = new Set(directory.operations.map((op) => op.method + ' ' + op.operation));
+      const capabilities = new Set(directory.taskAuthorization.capabilities);
+      if (
+        !Object.values(endpoints).every((op) => op === null || operations.has(op)) ||
+        !requiredCapabilities.every((name) => capabilities.has(name))
+      )
+        throw Error();
       if (projectId) {
         stage = 'task';
         const grant = z
@@ -91,7 +146,11 @@ export async function checkMcp(args: string[], env: NodeJS.ProcessEnv) {
             capabilities: z.array(z.string()).nonempty(),
           })
           .parse(await toolResult(client, 'bes_task', { projectId }));
-        if (!(Date.parse(grant.expiresAt) > Date.now())) throw Error();
+        if (
+          !(Date.parse(grant.expiresAt) > Date.now()) ||
+          grant.capabilities.some((name) => specialGrants.includes(name) || !capabilities.has(name))
+        )
+          throw Error();
       }
       stage = 'close';
       return {
