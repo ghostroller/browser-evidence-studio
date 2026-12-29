@@ -1,5 +1,36 @@
 # 验证记录
 
+## 2026-12-30 · 第二阶段，完整 MCP 与按需加载
+
+### 身份和边界
+
+在 `D:\Workspace\bes-integrate-2c9680b` 从 85e54fc 合入 3d9bd33、db683f5 和 4ef2162，补入 a82326e、de08478、85b3d33。Node 24.21.0、pnpm 12.31.0，依赖和安装锁与第一阶段相同。应用和桌面源码 caa4ebf，后续 4bb4277 仅改评测题面及断言，92491a1 仅补测试夹具，8b66b69 更新接口和架构文档。未改变受保护构建的源码、配置与锁。下列路径相对该树 `output/`，合成目录和截图不入库。
+
+- `pnpm run check` 通过。受保护的 `pnpm run build` 与 `pnpm run build:node` 通过。Electron 构建清单 SHA-256 为 `2887fdb97d7e732125c3d7ddf57e06e3beb8acdf81058862ffc0b20b3d12df94`，Node 为 `fb9fa586a168f670c1a4fd619491d6d601a039f678f81095a83645146f8d1932`。四轮 Electron 均核对同一清单。
+- 定向 14 文件 139 项通过，补丁合并后 12 文件 81 项通过。自检返回类型收窄问题已修正。指定合成浏览器后，`pnpm exec node --test examples/bes-eval/mcp-tutorial.test.mts examples/bes-eval/blind.test.mts examples/bes-eval/oracle.test.mts` 的 11 项均通过。环境变量缺失时其中两项会跳过。
+- 全量首次打开合成调试、登录、教程与 MCP 负控，170 文件 1270 项中 1269 项通过。product-session-boundaries 使用绕过构造器的测试对象，缺少项目等初始集合。在 92491a1 只补测试对象，7 项原断言通过。再次执行 `pnpm run test --fileParallelism --maxWorkers=3`，170 个文件 1270 项全部通过，无跳过。两轮都设置 BES_DEBUG_CHROME、BES_LOGIN_TEST_BROWSER、BES_TUTORIAL_CHROME、BROWSER_EXECUTABLE_PATH，并为 BES_MCP_BLIND=regression 负控分配新 UUID。
+
+### 授权与可见桌面
+
+- `node scripts/toolchain.mjs desktop --product-journey` 对应 desktop-1798576619845。真实 UI 取消一次合成采集再直接新增，保留两份收据且只关联成功一份。原始界面证据见 journey-evidence/checkpoint-cancel.renderer.png（仅渲染层）。新建任务、封存、固定版本、映射、授权、报告、重启通过，三种自动核验结论分别为 pass、fail、inconclusive。详情见 product-journey-summary.json。
+- 同一实例执行 `pnpm exec node scripts/check-mcp.ts`，健康、能力和 27 个工具名称通过校验。缺少普通授权时带项目的自检在环境阶段拒绝。授权由工作台实际签发后，带项目自检、官方客户端工具发现、四个基础工具、授权页面列表、快照和过期租约拒绝均通过。见上述报告的 regressions.mcpReadOnly。其余工具使用隔离 HTTP、无头 Chromium 或合成执行宿主分层验证，未逐项在桌面调用 27 个工具。
+- 授权回归覆盖未授权前台页与父页编号、普通授权与专项授权分离、交付文件与服务端签发绑定不符时拒绝落盘、停止执行时核对原任务和原执行页、撤销和旧租约。状态摘要仍有明确截断标记，页面清单另走受限读取。已受理、执行完成、来源核验和人工接受分开。
+- `--product-daily` 对应 desktop-1798576754880。预写合成脚本经 Skill 交付，在窄屏和宽屏分别审阅（左栏各有一个纵向滚动区，均无横向溢出），运行、失败、重启、恢复、归档与 Excel、CSV、JSON、SQLite、截图五种导出均通过。系统目录选择用合成替身且先取消一次。证据为 product-daily-result.json、product-daily-reopen-result.json 和 journey-evidence/review-narrow.png、journey-evidence/review-wide.png。
+- `--authoring-recovery` 对应 desktop-1798576813346，意图落盘后按标记终止合成子进程，重启可检查中断、保留旧操作并编辑。默认 `node scripts/toolchain.mjs desktop` 对应 desktop-1798576858870，完整标准桌面通过，含保存点进度、弹窗、超时、迟到响应、部分原件、恢复 UI、五个崩溃时点各两次重开。关闭阶段可见 UI 发送者拒绝，标准窗口截图曾回退到分别标识的渲染层与原生层。
+- `pnpm run test:dual-host` 指定本机合成测试 Chrome。dual-host-1798577070458 两宿主和对照内容一致，期间补了单测夹具，导致源码清单变化，整轮判失败。在干净的 8b66b69 上重跑 dual-host-1798577237440，Electron、Node 与跨端对照均通过，sourceBuildUnchanged 为真。
+
+### 两次新的同机盲测
+
+使用[合成评测入口](../examples/bes-eval/mcp-blind.md)。每轮新建 UUID、合成录制和未继承评测历史的生成上下文，仅提供 instructions.md 与 tutorial.json。生成上下文仍可见基础项目约定，共享本机工具与文件系统，均记为 shared-agent。评测方只审查脚本范围，不代改生成代码。以下 ID、摘要列前八位。
+
+| 试验 | 观察 |
+| --- | --- |
+| mcp-blind/b7fab5eb… | 题面 a9772109，首次登记脚本 5e0893c9，首次正式执行 37eb4f08 的分页字段检查失败。仅回传独立开发现场 27f8c761，修订 ce98276d 后 26c2da59 仍失败。题面未明确 pages 类型，生成脚本给数组，判分器要求整数。两次失败、一次调试、一次修订完整保留。 |
+| mcp-blind/2a7e05ba… | 4bb4277 只澄清后续题面三个分页字段类型，未改判分器。新示范 cb9db042，题面 5da85421，首版 accacda1，MCP 登记作业 7ee35a6d 成功。脚本与教程摘要均匹配。独立 Node 运行 92f772ee、d73c8d98 对应数据集 887cb259、c84d17d9，两次均覆盖三页并通过。零调试、零修订、零人工业务介入。 |
+| mcp-blind/118e7532… | 预写失败脚本的 simulation 负控。登记后按预期失败，保留 synthetic-negative，不算模型生成。 |
+
+正式记录见相应 trial/history 下的 report.json、开发现场 scene.json 和该轮 receipt 文件。独立 Node 两次换单的 sourceVerification 均为 unassessed。这些结果不能推出外部隔离、真实业务可用性、用户接受或稳定成功率。未更改用户 Codex 注册，未在真实 Codex 对话中调用工具。未访问真实实例、账号或私有录制，未做安装包、长测、Docker 或远端 CI。生产依赖 8 项和开发依赖 57 项审计告警见下方第一阶段记录，仍未处理。
+
 ## 2026-12-30 · 第一阶段，本机只读 MCP 和保存点取消
 
 独立树 `D:\Workspace\bes-integrate-2c9680b`，以下证据目录均位于该树 `output/`。仅用独立的合成实例，不读取用户连接和业务数据。Node 24.21.0、pnpm 12.31.0，执行 `pnpm install --frozen-lockfile`。MCP 使用官方客户端与服务端 2.6.0，独立源码入口，不随安装包交付。
