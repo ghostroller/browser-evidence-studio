@@ -5,7 +5,7 @@ import type { DraftSummary, RevisionSummary, MaterialEdit, MaterialEntityCollect
 import { useWorkbenchClient, scopedWorkbenchCall, type ScopedWorkbenchCall } from '../lib/workbench-client';
 import { electronMaterialClient, scopedMaterialCall, type MaterialWorkbenchClient } from '../lib/material-workbench-client';
 import React, { useCallback, useMemo, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { CheckpointCard, MaterialAnnotation, MaterialField, MaterialRequirement } from '@/contracts/materials';
+import type { CheckpointCard, MaterialAnnotation, MaterialDifference, MaterialField, MaterialRequirement } from '@/contracts/materials';
 import { sameReplayPosition, type HistoricalTarget, type ReplayPosition, type SourceNode } from '@/contracts/recording';
 import type { WorkspaceView } from '@/contracts/workspace';
 import type { DataRule, FieldSourceProof } from '@/contracts/workflow';
@@ -241,6 +241,10 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
     storage.setItem(key,encodeEditorSnapshot(snapshot));protectedCache.current.delete(key);
     storage.setItem(`bes.activeDraft.${snapshot.projectId}`,snapshot.draftId);
   };
+  const autoSaveSnapshot = (snapshot: EditorSnapshot) => {
+    try { persistSnapshot(snapshot); }
+    catch { setNotice('本机未提交输入暂时无法持久化，请先保存草稿再退出。'); }
+  };
   const call = useMemo(() => scopedMaterialCall(client, projectId), [client, projectId]);
   const refreshLists = useCallback(async (background = false) => {
     if(!ownsSession())return;
@@ -361,8 +365,7 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
   }, [archiveOpen, needsCatalog, projectId, refreshLists, call, editorSessionId, refreshToken]);
   useEffect(()=>{
     if(!draft||draftRef.current?.draftId!==draft.draftId||scopeRef.current!==projectId)return;
-    try{persistSnapshot(currentSnapshot(draft));}
-    catch{setNotice('本机未提交输入暂时无法持久化，请先保存草稿再退出。');}
+    autoSaveSnapshot(currentSnapshot(draft));
   },[projectId,draft,cardId,title,notes,kind,cardRequirementIds,newCardRequirement,requirementId,requirementDescription,rulesJson,fieldId,fieldName,fieldDescription,fieldDataset,fieldPath,fieldPolicy,fieldValueType,sourceProofJson,fieldTarget,fieldCheckpointId,fieldAnnotationId,annotationId,annotationTarget,annotationText,interpretation,bindingAction,technicalDirty,retryVersion,editor,briefObjective,briefScope]);
   // Acquire a complete detached projection before adopting a new CAS baseline.
   // Any edit/selection in flight keeps both old input and its old revision.
@@ -446,8 +449,9 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
       checkpointId:card.id,anchor:card.anchor,purpose,...(purpose==='annotation'&&annotationId?{annotationId}:{}),...(purpose==='field'&&fieldId?{fieldId}:{})};
     pendingSelection.current={...request,action};setError('');onSelectTarget(request);
   };
-  const mutate = async (edits: Edit[], message: string, expected = draftRef.current, ownLock=false, hold=false): Promise<Draft|null> => {
-    if (!editable() || !ownsSession() || !expected || (pendingRef.current&&!ownLock) || draftRef.current?.draftId !== expected.draftId || draftRef.current.draftRevision !== expected.draftRevision) return null;
+  const mutate = async (edits: Edit[], message: string, expected = draftRef.current, onSaved?: (draft: Draft) => void): Promise<Draft|null> => {
+    // Snapshot saves already own the write lock through preparation and reread.
+    if (!editable() || !ownsSession() || !expected || (pendingRef.current&&!onSaved) || draftRef.current?.draftId !== expected.draftId || draftRef.current.draftRevision !== expected.draftRevision) return null;
     pendingRef.current = true;
     const scope = projectId, selection = selectionRequest.current, write = ++writeRequest.current;
     const activeWrite = () => ownsSession() && selectionRequest.current === selection && write === writeRequest.current && draftRef.current?.draftId === expected.draftId;
@@ -459,6 +463,7 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
       if (!current()) return null;
       if (result.status === 'conflict') { setConflict(result.current); setError(`草稿已由其他操作更新：本地修订 ${expected.draftRevision}，当前修订 ${result.current.draftRevision}。请重新读取后再编辑。`); return null; }
       editCommitted=true;draftRef.current = result.draft; setDraft(result.draft); setNotice(message); setPages(empty());
+      onSaved?.(result.draft);
       await client.waitAfterWrite?.(result);if(!activeWrite())return null;
       await Promise.all(COLLECTIONS.map(collection => loadCollection(result.draft, collection, selection)));
       for (const [collection, id] of [['checkpoints', cardId], ['fields', fieldId], ['requirements', requirementId], ['annotations', annotationId]] as const) {
@@ -478,7 +483,7 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
         setError(editCommitted?'保存已完成，但资料回读失败。旧请求不会重复提交，请读取服务器结果并核验后继续。':'结果待确认：保存请求可能已经完成。不会自动重试，也不会用新修订重复复制保存点。请读取服务器结果并核验后再继续。');
       } else setError(String(failure));
     } return null; }
-    finally { if (!hold && ownsSession() && selectionRequest.current === selection && write === writeRequest.current) { pendingRef.current = false; setPending(''); } }
+    finally { if (!onSaved && activeWrite()) { pendingRef.current = false; setPending(''); } }
   };
   const card = entity<CheckpointCard>('checkpoints',cardId);
   const prepareEditorTransition=(capture=false)=>saveEditor(undefined,false,capture?new Set([...dirty.current].filter(part=>['card','link','annotation'].includes(part))):undefined);
@@ -582,6 +587,7 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
     if(!parts.size)return {draft:expected,snapshot:currentSnapshot(expected)};
     pendingRef.current=true;setPending('保存编辑快照');setError('');
     const current=()=>ownsSession()&&selectionRequest.current===token&&draftRef.current?.draftId===expected.draftId;
+    let handedToPublisher = false;
     try{
       const snapshot=currentSnapshot(expected);
       const bindingCard=parts.has('field')&&bindingAction==='set'&&fieldTarget&&fieldCheckpointId
@@ -597,23 +603,16 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
         ids:{checkpoint:newId('checkpoint'),requirement:newId('requirement'),linkedRequirement:newId('requirement'),field:newId('field'),annotation:newId('annotation'),example:newId('example')},
       });
       if(!current())return null;
-      const receipt=await mutate(edits,'编辑快照已保存到草稿。',expected,true,hold);if(!receipt||!current())return null;
-      for(const part of parts)dirty.current.delete(part);if(nextCard)setCardId(nextCard.id);if(nextAnnotation)setAnnotationId(nextAnnotation.id);
-      if(nextRequirement&&(parts.has('requirement')||parts.has('field'))){setRequirementId(nextRequirement.id);setRequirementDescription(nextRequirement.description);setRulesJson(JSON.stringify(nextRequirement.rules,null,2));}
-      if(linkedRequirement)setNewCardRequirement('');
       const updateLinks=nextCard&&(parts.has('card')||parts.has('field')||parts.has('link'));
-      if(updateLinks)setCardRequirementIds(nextCard.requirementIds);
       // The editor can remain open after Ctrl+S. An appended target is not
       // the field's primary binding and must not become one on a later edit.
       const primary=nextField&&bindingAction==='append'?{
         fieldTarget:nextField.target??null,fieldCheckpointId:nextField.checkpointId??'',fieldAnnotationId:nextField.annotationId??'',
       }:undefined;
-      if(primary){setFieldTarget(primary.fieldTarget);setFieldCheckpointId(primary.fieldCheckpointId);setFieldAnnotationId(primary.fieldAnnotationId);}
-      if(nextField){setFieldId(nextField.id);setBindingAction('keep');setTechnicalDirty(false);}
-      // Return the acknowledged projection synchronously; React state setters
-      // may not have committed when the same action immediately archives it.
+      // Keep generated identities and the acknowledged revision together, even
+      // if the editor unmounts before the collection reads or React effects run.
       const savedSnapshot:EditorSnapshot={
-        ...snapshot,draftRevision:receipt.draftRevision,dirty:[...dirty.current],
+        ...snapshot,
         cardId:nextCard?.id??snapshot.cardId,annotationId:nextAnnotation?.id??snapshot.annotationId,
         ...(nextRequirement&&(parts.has('requirement')||parts.has('field'))?{
           requirementId:nextRequirement.id,requirementDescription:nextRequirement.description,rulesJson:JSON.stringify(nextRequirement.rules,null,2),
@@ -622,12 +621,44 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
         ...(updateLinks?{cardRequirementIds:nextCard.requirementIds}:{}),
         ...(nextField?{...primary,fieldId:nextField.id,bindingAction:'keep',technicalDirty:false}:{}),
       };
+      const receipt = await mutate(edits, '编辑快照已保存到草稿。', expected, saved => {
+        for (const part of parts) dirty.current.delete(part);
+        savedSnapshot.draftRevision = saved.draftRevision;
+        savedSnapshot.dirty = [...dirty.current];
+        autoSaveSnapshot(savedSnapshot);
+        if (nextCard) setCardId(savedSnapshot.cardId);
+        if (nextAnnotation) setAnnotationId(savedSnapshot.annotationId);
+        if (nextRequirement && (parts.has('requirement') || parts.has('field'))) {
+          setRequirementId(savedSnapshot.requirementId);
+          setRequirementDescription(savedSnapshot.requirementDescription);
+          setRulesJson(savedSnapshot.rulesJson);
+        }
+        if (linkedRequirement) setNewCardRequirement('');
+        if (updateLinks) setCardRequirementIds(savedSnapshot.cardRequirementIds);
+        if (primary) {
+          setFieldTarget(primary.fieldTarget);
+          setFieldCheckpointId(primary.fieldCheckpointId);
+          setFieldAnnotationId(primary.fieldAnnotationId);
+        }
+        if (nextField) { setFieldId(nextField.id); setBindingAction('keep'); setTechnicalDirty(false); }
+      });
+      if (!receipt || !current()) return null;
+      handedToPublisher = hold;
       return {draft:receipt,snapshot:savedSnapshot};
     }catch(failure){if(current())setError(failure instanceof Error?failure.message:String(failure));return null;}
-    finally{if(current()&&(!hold||dirty.current.size)){pendingRef.current=false;setPending('');}}
+    finally{if(current()&&!handedToPublisher){pendingRef.current=false;setPending('');}}
   };
   const saveEditor=async(force?:EditorPart,hold=false,onlyParts?:Set<EditorPart>):Promise<Draft|null>=>
     (await saveEditorSnapshot(force,hold,onlyParts))?.draft??null;
+  const prepareDraftExit = async () => {
+    if (!ownsSession() || liveIntent || preparingProject || bootstrapPending || pendingRef.current || unknownEditRef.current) return false;
+    // A failed initial read leaves no editable draft. No write is needed to
+    // inspect a fixed version, explicitly create a copy, or leave this session.
+    if (!draftRef.current) return !dirty.current.size;
+    const selection = selectionRequest.current;
+    const saved = await saveEditor();
+    return !!saved && ownsSession() && selection === selectionRequest.current;
+  };
   const saveCard=()=>saveEditor('card');
   const saveRequirement=()=>saveEditor('requirement');
   const saveField=async()=>{if(await saveEditor('field'))setEditor('summary');};
@@ -735,8 +766,7 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
     finally { if (scopeRef.current === scope && token === selectionRequest.current && write === writeRequest.current) { pendingRef.current = false; setPending(''); } }
   });
   const createDraft = (baseRevisionId?:string) => directoryAction(async () => {
-    if (!ownsSession()||pendingRef.current) return;
-    if(!await saveEditor())return;
+    if (!await prepareDraftExit() || !ownsSession()) return;
     const scope = projectId, token = ++selectionRequest.current;
     ++writeRequest.current; pendingRef.current = true;
     setPending('新建草稿'); setError('');
@@ -779,8 +809,7 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
     }catch(failure){if(current())setError(String(failure));}finally{if(current()){pendingRef.current=false;setPending('');}}
   };
   const viewRevision=async(item:Revision)=>{
-    if(!ownsSession()||pendingRef.current)return;
-    if(!await saveEditor())return;
+    if (!await prepareDraftExit() || !ownsSession()) return;
     const token=++revisionRequest.current,scope=projectId;
     setViewedRevision(null);setViewedPages(empty());setError('');
     try{
@@ -844,10 +873,22 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
     });
     return savedRevision;
   };
+  const compareDraft = async (id: string) => {
+    if (!await prepareDraftExit() || !ownsSession()) throw new Error('请先处理当前工作副本的未保存输入。');
+    let cursor: string | undefined;
+    const values: MaterialDifference[] = [];
+    do {
+      const page = await call('materialDraftDiff', { draftId: id, cursor, limit: 100, maxBytes: 28672 });
+      if (!ownsSession()) return [];
+      values.push(...page.items);
+      cursor = page.nextCursor;
+    } while (cursor);
+    return values;
+  };
   const copyWorkingDraft=async(id:string)=>{
     const copyKey=`${projectId}/${id}`;if(copyingDraft.current.has(copyKey))return;copyingDraft.current.add(copyKey);let copiedId:string|undefined;
     try{await directoryAction(async()=>{
-    const saved=await saveEditor();if(!saved||!ownsSession())return;
+    if (!await prepareDraftExit() || !ownsSession()) return;
     const key=`bes.copy.${projectId}.${id}`;
     const prior=storage.getItem(key);
     const original=await call('materialDraft',{draftId:id});
@@ -870,10 +911,14 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
   const prepareArchive=async()=>{if(publication.current){await publish();return;}const saved=await saveEditor();if(!saved)return;const impact=await call('prepareMaterialArchive',{draftId:saved.draftId});const open=impact.recordings.filter((item:any)=>['recording','sealing'].includes(item.status)).map((item:any)=>item.id);setArchiveImpact(open);setArchivePrompt(true);};
   const confirmArchive=async()=>{if(archiveImpact.length&&!nativeCall)throw new Error('存在尚未封存的录制，请在本实例的运行控制界面完成封存后刷新。');if(archiveImpact.length){const state=await callNative('state');if(archiveImpact.length!==1||state.active?.id!==archiveImpact[0]||state.active.projectId!==projectId)throw new Error('存在其他未封存录制，请先在对应环境完成收尾。');await callNative('seal');}setArchivePrompt(false);await publish();};
   const startCheckpoint=async()=>{if(captureDisabled)return;if(position){changeEditor(()=>{newCardAnchor.current=structuredClone(position);setCardId('');setTitle('保存点 '+new Date(position.sourceTimeMs).toLocaleTimeString());setNotes('');setKind('observation');setCardRequirementIds([]);setEditor('card');markDirty('card');});}else if(live)await recordCurrent();else if(onStartRecording){await onStartRecording();await recordCurrent();}else throw new Error(client.host==='browser'?'请先选择已封存录制的真实来源位置。':'请打开环境并开始录制，或暂停历史回放。');};
-  useEffect(()=>{if(transitionRef)transitionRef.current=async()=>{if(liveIntent)return false;if(archiveExit.current&&!archiveExit.current())return false;if(directoryWrite.current)await directoryWrite.current;
-    // A failed first read has no editable draft. It must not trap the user in tools.
-    if(!draftRef.current&&!pendingRef.current&&!dirty.current.size&&!unknownEditRef.current)return true;
-    return !!await saveEditor();};return()=>{if(transitionRef)transitionRef.current=null;};});
+  useEffect(() => {
+    if (transitionRef) transitionRef.current = async () => {
+      if (archiveExit.current && !archiveExit.current()) return false;
+      if (directoryWrite.current) await directoryWrite.current;
+      return prepareDraftExit();
+    };
+    return () => { if (transitionRef) transitionRef.current = null; };
+  });
   useEffect(()=>{const key=(event:KeyboardEvent)=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();if(!viewedRevision&&!liveIntent)void saveEditor();}if(event.key==='Escape'&&liveIntent){setLiveIntent(null);void onCancelLive?.();}};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);});
   const fields = Object.values(entityCache.current.fields??{}) as MaterialField[];
   const cardFields=fields.filter(field=>field.checkpointId===cardId||field.examples?.some(example=>example.checkpointId===cardId)||card?.requirementIds.some(id=>currentRequirements.find(req=>req.id===id)?.fieldIds.includes(field.id)));
@@ -890,12 +935,12 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
     {retryCapture.current&&!pending&&<div className="action-stack material-confirm" data-capture-stage={retryCapture.current.stage} role="status"><p>{captureMessage(retryCapture.current.stage)}</p><div className="button-row"><Button disabled={!!pending} onClick={()=>run(()=>recordCurrent(false,true))}>{retryCapture.current.stage==='receipt-saved'?'重试关联已保存原件':'查询采集操作状态'}</Button><Button onClick={()=>{if(endedCapture(retryCapture.current))setRetryCapture(null);else setRetryCapture({...retryCapture.current,paused:true});}}>保留记录并继续编辑</Button>{retryCapture.current.paused&&retryCapture.current.recovered?.target&&<Button onClick={()=>{const value=retryCapture.current.recovered;markDirty('field');setFieldTarget(value.target);setFieldCheckpointId(value.card.id);setBindingAction(fieldId?'append':'set');setEditor('field');setRetryCapture(null);}}>使用已保存样例绑定当前字段</Button>}</div></div>}
     {recoveryOperations.length>0&&<div className="button-row material-confirm">{recoveryOperations.map(item=><Button key={item.operationId} onClick={()=>setRetryCapture(item)}>恢复采集操作 {item.operationId.slice(0,8)}</Button>)}</div>}
     <div hidden={view!=='archives'}>
-      <MaterialArchivePanel active={view==='archives'} key={editorSessionId} catalog={catalogSession.current===editorSessionId?catalog:null} drafts={drafts} revisions={revisions} viewedRevision={viewedRevision} viewedPages={viewedPages} pending={pending} draftReady={!!draft} recordingArchive={recordingArchive} recordingGuardRef={recordingGuardRef} exitGuardRef={archiveExit}
+      <MaterialArchivePanel active={view==='archives'} key={editorSessionId} catalog={catalogSession.current===editorSessionId?catalog:null} drafts={drafts} revisions={revisions} viewedRevision={viewedRevision} viewedPages={viewedPages} pending={pending || (preparingProject || bootstrapPending ? '正在准备工作副本' : '')} draftReady={!!draft} recordingArchive={recordingArchive} recordingGuardRef={recordingGuardRef} exitGuardRef={archiveExit}
         listState={listState} onRefresh={refreshLists} onPrepareArchive={prepareArchive} recoveringPublication={!!publication.current} publicationOpen={archivePrompt}
         archivePrompt={archivePrompt ? <section className="archive-publish-confirm" role="region" aria-label="确认存档范围"><h3>固定当前工作副本</h3><p>将「{catalog?.drafts?.[draft?.draftId??'']?.name||'当前工作副本'}」中的保存点、字段、注释、任务目标与引用录制保存为一致快照。</p><Label>版本名称<Input value={archiveName} onChange={event=>setArchiveName(event.target.value)}/></Label>{archiveImpact.length>0&&<p>以下录制尚未结束：{archiveImpact.join('、')}。结束后保留浏览页面。</p>}<div className="button-row"><Button disabled={!!pending} onClick={()=>run(confirmArchive)}>{archiveImpact.length?'结束这段录制并保存版本（保留页面）':'确认保存存档版本'}</Button><Button disabled={!!pending} onClick={()=>{setArchivePrompt(false);setArchiveName('');setArchiveImpact([]);onEditWorkspace?.();}}>返回继续编辑</Button></div></section> : null}
         onViewRevision={viewRevision} onClearRevision={()=>{++revisionRequest.current;setViewedRevision(null);setViewedPages(empty());}}
         onReturnToWorkspace={()=>{setViewedRevision(null);onEditWorkspace?.();}} onCreateDraft={createDraft} onCopyDraft={copyWorkingDraft} onSwitchDraft={switchDraft} onManage={manage} onMore={moreList} onMoreRevision={moreRevisionCollection} onOpenReplay={onOpenReplay}
-        onCompareDraft={async id=>{if(!await saveEditor())throw new Error('请先处理当前工作副本的未保存输入。');let cursor:string|undefined;const values:any[]=[];do{const page=await call('materialDraftDiff',{draftId:id,cursor,limit:100,maxBytes:28672});values.push(...page.items);cursor=page.nextCursor;}while(cursor);return values;}}
+        onCompareDraft={compareDraft}
         onCompareRevision={async(from,to)=>{let cursor:string|undefined;const values:any[]=[];do{const page=await call('materialDiff',{fromRevisionId:from,toRevisionId:to,cursor,limit:100,maxBytes:28672});values.push(...page.items);cursor=page.nextCursor;}while(cursor);return values;}} />
     </div>
     {view==='archives'?null:viewedRevision?<div className="action-stack"><p>正在查看固定版本；内容只读。</p><div className="button-row"><Button onClick={()=>{setViewedRevision(null);onEditWorkspace?.();}}>返回当前工作副本</Button><Button onClick={()=>run(()=>createDraft(viewedRevision.revisionId))}>基于此版继续编辑</Button></div></div>:!draft?<p>正在准备工作副本。</p>:<>

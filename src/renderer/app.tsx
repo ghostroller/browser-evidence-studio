@@ -141,6 +141,7 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
   const [managementIntent, setManagementIntent] = useState<'project' | 'profile' | undefined>();
   const [overlay, setOverlay] = useState<string | null>(null);
   const [recoveryRunId, setRecoveryRunId] = useState('');
+  const recoveryTarget = useRef<{ projectId: string; runId: string } | null>(null);
   const [history, setHistory] = useState<HistoryState | null>(null);
   const [historyRunId, setHistoryRunId] = useState('');
   const [artifact, setArtifact] = useState<WorkbenchResult<'artifact'> | null>(null);
@@ -327,6 +328,17 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
     const selection = ++historySelection.current, context = stateContext.current;
     return () => stateMounted.current && stateClient.current === client && context === stateContext.current && selection === historySelection.current;
   };
+  // Project changes clear the previous evidence selection. Select the restored
+  // recording afterwards so the existing reader validates it in its own project.
+  React.useLayoutEffect(() => {
+    const target = recoveryTarget.current;
+    recoveryTarget.current = null;
+    if (!target || target.projectId !== projectId || target.runId !== recoveryRunId || overlay !== 'recovery') return;
+    beginEvidenceSelection(target.runId);
+    setHistoryRunId(target.runId);
+    setHistoryTab('checkpoints');
+    setOverlay('evidence');
+  }, [projectId]);
   const readHistory = useCallback(async (runId: string) => {
     const data = await client.call('history', { runId });
     if (data.summary?.run && (data.summary.run.id !== runId ||
@@ -388,16 +400,39 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
       throw failure;
     }
   };
+  const invalidateEvidenceSelection = () => {
+    ++historySelection.current; ++artifactRequest.current; ++eventRequest.current;
+    selectedHistoryRun.current = '';
+  };
   const closeOverlay = () => {
     if (overlay === 'review') setReview(undefined);
     if (overlay === 'management' && managementExit.current) { managementExit.current(() => { setOverlay(null); setArtifact(null); }); return; }
-    if (overlay === 'evidence') {
-      ++historySelection.current; ++artifactRequest.current; ++eventRequest.current;
-      selectedHistoryRun.current = '';
-    }
+    if (overlay === 'recovery') recoveryTarget.current = null;
+    if (overlay === 'evidence' || overlay === 'recovery') invalidateEvidenceSelection();
     setOverlay(null); setArtifact(null);
   };
-  const openRecovery = (runId: string) => { setRecoveryRunId(runId); setOverlay('recovery'); };
+  const openRecovery = (runId: string) => {
+    invalidateEvidenceSelection();
+    recoveryTarget.current = null;
+    setRecoveryRunId(runId);
+    setOverlay('recovery');
+  };
+  const openRecoveredEvidence = async () => {
+    const run = items(state.runs).find(item => item.id === recoveryRunId);
+    const owner = run?.projectId;
+    if (!owner || run.status === 'unreadable' || !items(state.projects).some(item => item.id === owner)) {
+      throw new Error('尚未确认恢复后录制的所属项目，请刷新后重试。');
+    }
+    if (owner === projectId) return openHistory(run.id);
+    const selection = ++historySelection.current, context = stateContext.current;
+    const canLeave = !materialBusy && (!materialTransition.current || await materialTransition.current());
+    if (!stateMounted.current || stateClient.current !== client || context !== stateContext.current ||
+        selection !== historySelection.current || currentProject.current !== projectId) return;
+    if (!canLeave) throw new Error('当前工作区仍在处理资料或有未保存输入，请先返回工作台处理后再切换项目。');
+    closeReplayWorkspace();
+    recoveryTarget.current = { projectId: owner, runId: run.id };
+    setProjectId(owner);
+  };
   const openFixedResults = (executionId: string) => {
     ++historySelection.current; ++artifactRequest.current; ++eventRequest.current;
     selectedHistoryRun.current = '';
@@ -459,7 +494,11 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
     if (currentProject.current !== projectId) return;
     setToolsProject(advanced ? projectId : '');
     setEditorRequested(advanced && (next !== 'validation' || editorMounted));
-    if (!advanced) setExecutionMode('from-start-validation');
+    if (!advanced) {
+      // The editor can unmount in the batch that releases its last write lock.
+      setMaterialBusy(false);
+      setExecutionMode('from-start-validation');
+    }
     setPanel(next);
     requestAnimationFrame(()=>{
       document.querySelector('.workspace-panel[data-daily], .inspector .panel-content')?.scrollTo?.(0,0);
@@ -598,7 +637,7 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
       {overlay==='review' && (review && review.projectId===projectId && project?.delivery && review.directory===project.scriptDirectory && review.fingerprint===scriptFingerprint
         ? <DeliveryReview source={review.source} name={project.delivery.name} sha256={project.delivery.sha256}/>
         : <p role="alert">当前脚本已变化，请返回工作台重新审阅。</p>)}
-            {overlay === 'recovery' && <RunRecoveryView key={recoveryRunId} runId={recoveryRunId} active={!!active} onRecovered={refresh} onOpen={() => openHistory(recoveryRunId)} />}
+            {overlay === 'recovery' && <RunRecoveryView key={recoveryRunId} runId={recoveryRunId} active={!!active} onRecovered={refresh} onOpen={openRecoveredEvidence} />}
       {overlay === 'management' && <div className="overlay-body management-overlay-body"><WorkspaceManagementPanel initialIntent={managementIntent} onCancelCreate={managementIntent?()=>setOverlay(null):undefined} onCreatedProject={managementIntent==='project'?async value=>{if(projectId&&materialTransition.current&&!await materialTransition.current())throw new Error('项目已创建。请先处理当前工作区未保存输入，再设为当前浏览项目。');setProjectId(value.id);setOverlay(null);}:undefined} onCreatedProfile={managementIntent==='profile'?value=>{if(value.projectId!==projectId)throw new Error('环境已创建于其他项目。请明确选择所属项目后再打开环境。');setProfileId(value.id);setOverlay(null);}:undefined} exitGuardRef={managementExit} state={state} projectId={projectId} onSelectProject={async id=>{if(projectId&&materialTransition.current&&!await materialTransition.current())throw new Error("当前工作区尚未保存，请先处理未保存编辑。");setProjectId(id);}} onRefresh={refresh} onError={setError}/></div>}
       {overlay === 'pairing' && pairing && <BrowserPairingPanel bridge={pairing} projectId={projectId} projectName={project?.name || ''} onError={setError} />}
       {overlay === 'setup' && <div className="overlay-body"><HostCapabilitiesSummary host={client.host} embedded={!!client.nativePresentation} /><p>Agent 使用单一本机 HTTP 接口；可信工作台使用窄 IPC。连接文件只供本机当前用户读取。</p><Label>连接文件<code className="block-code">{state.connection?.file || '启动后生成'}</code></Label><Label>地址<code className="block-code">{state.connection?.address || '尚未准备'}</code></Label><details><summary>如何注册 BES Skill</summary>
