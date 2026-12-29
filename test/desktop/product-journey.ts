@@ -130,7 +130,7 @@ export async function runProductJourney(studio:Studio,reopen=false){
       const script=path.join(studio.root,'daily-script');
       await mkdir(script);
       await writeFile(path.join(script,'collect.mjs'),await readFile('test/fixtures/daily-collect.txt'));
-      await click('运行已有任务');await expectTask('运行已有任务');await fill('脚本目录',script);await click('登记脚本目录');
+      await click('运行已有任务');await expectTask('运行已有任务');await disclose('手动登记本地脚本');await fill('脚本目录',script);await click('登记脚本目录');
       for(const year of [2024,2026,2025]){
         if(year!==2024)await click('核对参数后重试');
         await fill('采集年度',String(year));
@@ -183,7 +183,7 @@ export async function runProductJourney(studio:Studio,reopen=false){
       await mkdir(script);
       await writeFile(path.join(script,'collect.mjs'),await readFile('test/fixtures/daily-collect.txt','utf8')+
         '\nexport async function checkLogin(page){return page.evaluate(()=>{const id=document.querySelector("#logged-in")?.textContent;return id?{status:"verified",account:id}:{status:"expired"}})}');
-      await click('运行已有任务');await fill('脚本目录',script);await click('登记脚本目录');
+      await click('运行已有任务');await disclose('手动登记本地脚本');await fill('脚本目录',script);await click('登记脚本目录');
       await clickExpression("[...document.querySelectorAll('summary')].find(el=>el.textContent.startsWith('脚本登录绑定'))");
       const bind=async(account:string)=>{
         await fill('业务入口',site.url+'/orders');

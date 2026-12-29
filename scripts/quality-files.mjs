@@ -1,5 +1,7 @@
 // Incremental formatting adoption: complete files, never edited line fragments.
 export const formattedFiles = [
+  'src/main/services/script-delivery.ts',
+  'test/unit/script-delivery.test.ts',
   'src/shared/login-binding.ts',
   'src/runner/login-check.ts',
   'src/renderer/components/login-binding.tsx',
@@ -17,6 +19,8 @@ export const formattedFiles = [
   'src/runner/result-archive.ts',
   'src/renderer/components/daily-history.tsx',
   'src/renderer/components/task-start.tsx',
+  'src/renderer/components/collection-task.tsx',
+  'test/renderer/collection-task.test.tsx',
   'src/renderer/components/task-authorizations.tsx',
   'test/renderer/refactor-authorizations.test.tsx',
   'test/renderer/task-start.test.tsx',

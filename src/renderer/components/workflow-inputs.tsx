@@ -35,6 +35,7 @@ export function WorkflowInputs({
 }) {
   const client = useWorkbenchClient();
   const [schema, setSchema] = useState<Schema | null>(null),
+    [sourceText, setSourceText] = useState<string>(),
     [error, setError] = useState(''),
     [kind, setKind] = useState<'standalone' | 'workflow'>(),
     [revision, refresh] = useState(0),
@@ -42,16 +43,18 @@ export function WorkflowInputs({
   useEffect(() => {
     let alive = true;
     setSchema(null);
+    setSourceText(undefined);
     setKind(undefined);
     setName(undefined);
     setError('');
     ready?.('');
     if (projectId && directory)
       void client
-        .call('workflowInputSchema', { projectId })
+        .call('workflowInputSchema', { projectId, directory })
         .then((result) => {
           if (!alive) return;
           setSchema(result.schema as Schema | null);
+          setSourceText(result.sourceText);
           setName(result.name);
           setKind(result.entryKind);
           ready?.(
@@ -119,6 +122,17 @@ export function WorkflowInputs({
   return (
     <section aria-label="运行参数">
       {name && <strong>{name}</strong>}
+      {sourceText && (
+        <>
+          <p className="hint">
+            Agent 已登记此版本，尚需自行核对代码、访问范围和写入位置。运行脚本会执行本机代码。
+          </p>
+          <details>
+            <summary>审阅交付代码 · collect.mjs</summary>
+            <pre className="delivery-source">{sourceText}</pre>
+          </details>
+        </>
+      )}
       <button type="button" onClick={() => refresh((n) => n + 1)}>
         刷新参数
       </button>

@@ -79,6 +79,7 @@ export interface WorkbenchValidationSummary extends Omit<ValidationRecord, 'resu
   validation?: WorkflowRunResult['validation'];
 }
 export interface WorkbenchState {
+  pendingDeliveries?: string[];
   instanceId: string;
   projects: Project[];
   profiles: Profile[];

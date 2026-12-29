@@ -1,3 +1,4 @@
+import { deliverySource, pendingDeliveries } from './script-delivery';
 import { tutorialResponse } from './tutorial-response';
 import { narration,speechTools } from './narration';
 import { readFile, stat } from 'node:fs/promises';
@@ -86,7 +87,7 @@ export function makeDispatch(studio:Studio){
     if(source==='api'&&['createProject','updateProject'].includes(method))ensure(!body.scriptDirectory,'Workflow directories are registered in the trusted client UI',403);
     if(source==='api'&&method==='startValidation')ensure(!['directory','scriptDirectory','entry','code','manifest'].some(key=>body[key]!==undefined),'Validation only runs the registered workflow; paths and code are not accepted',403);
     switch(method){
-      case 'state':return studio.state();case 'projects':return {items:studio.projects};case 'project':{const p=studio.projects.find(p=>p.id===body.projectId);ensure(p,'Unknown project',404);return p;}
+      case 'state':return source==='ui'?{...studio.state(),pendingDeliveries:pendingDeliveries(studio)}:studio.state();case 'projects':return {items:studio.projects};case 'project':{const p=studio.projects.find(p=>p.id===body.projectId);ensure(p,'Unknown project',404);return p;}
       case 'inspectRunRecovery':ensure(source==='ui','Archive recovery inspection is available in the trusted client only',403);return inspectRunRecovery(studio,body);
       case 'recoverRun':ensure(source==='ui','Archive recovery is available in the trusted client only',403);return recoverRun(studio,body);
       case 'recoverRunIndexes':ensure(source==='ui','Archive index recovery is available in the trusted client only',403);return recoverRunIndexes(studio,body);
@@ -100,10 +101,12 @@ export function makeDispatch(studio:Studio){
       case 'workflowInputSchema':{
         ensure(source==='ui','Input forms require the trusted client',403);
         const project=studio.projects.find(p=>p.id===body.projectId);ensure(project,'Unknown project',404);
+        if(body.directory!==undefined)ensure(body.directory===project.scriptDirectory,'脚本目录已变化，请刷新参数',409);
         if(!project.scriptDirectory)return {schema:null};
+        const sourceText=project.delivery?await deliverySource(studio.root,project.delivery,project.scriptDirectory):undefined;
         const {loaded,header,scriptFingerprint}=await studio.scriptInputs(project.scriptDirectory);
         const entryKind=loaded.standalone?'standalone':'workflow';
-        if(header)return {schema:header.schema,protocol:header.version,name:header.name,scriptFingerprint,entryKind};
+        if(header)return {sourceText,schema:header.schema,protocol:header.version,name:header.name,scriptFingerprint,entryKind};
         if(!loaded.manifest.inputSchema)return {schema:null,scriptFingerprint,entryKind};
         const file=await resolveRegisteredFile(project.scriptDirectory,path.resolve(path.dirname(loaded.manifestPath),loaded.manifest.inputSchema));
         ensure((await stat(file)).size<=262144,'Input schema is too large for the form',413);
@@ -153,6 +156,7 @@ export function makeDispatch(studio:Studio){
     if(source==='api'&&['state','projects','project','profiles','workflows','runs','handoffs'].includes(method)){
       const grant=studio.tasks.get(body.authorizationId);
       ensure(!grant.capabilities.includes('tutorial-read'),'Tutorial authorization is limited to tutorial queries',403);
+      ensure(!grant.capabilities.includes('script-deliver'),'Delivery authorization cannot discover workspace information',403);
       const capability=method==='workflows'?'execute':method==='runs'?'history-read':method==='handoffs'?'page-read':grant.capabilities[0];
       const projectId=body.projectId??(['handoffs','runs'].includes(method)?studio.runs.find(item=>item.id===body.runId)?.projectId:undefined)??grant.projectId;
       if(method==='runs')body.projectId=projectId;

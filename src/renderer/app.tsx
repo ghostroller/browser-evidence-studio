@@ -1,3 +1,4 @@
+import { CollectionTask,deliveryIssue } from './components/collection-task';
 import { TaskStart } from './components/task-start';
 import { DailyHistory } from './components/daily-history';
 import {LoginPanel} from './components/login-binding';
@@ -100,6 +101,7 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
   const [materialBusy, setMaterialBusy] = useState(false);
   const [toolsProject, setToolsProject] = useState('');
   const [expanded, setExpanded] = useState(false);
+  const [deliveryOnly,setDeliveryOnly]=useState(false);
   const [tutorialRunId, setTutorialRunId] = useState<string>();
   const editorMounted = !!projectId && toolsProject === projectId;
   const toolsOpen = expanded && editorMounted;
@@ -188,6 +190,7 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
   const compatibleProfile = profileCanOpen(selectedProfile, client.host.provider) && project?.lifecycle !== 'archived';
   const environmentMismatch = !!liveSession && (liveSession.projectId !== projectId || liveSession.profileId !== profileId);
   const displayedProfile = items(state.profiles).find(profile => profile.id === (liveSession?.profileId ?? profileId));
+  const deliveryProblem=deliveryIssue(project,selectedProfile);
   const validationDisabledReason = environmentMismatch?'所选项目或环境与当前打开的环境不同，请选回当前环境或先关闭浏览器会话。': !validationProjectId || !validationProfileId
     ? '先选择项目和命名登录环境。'
     : ['running', 'waiting-human', 'finalizing', 'stopping'].includes(active?.execution ?? '')
@@ -197,7 +200,8 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
       : project?.loginBinding && active && items(state.runs).find(r=>r.id===active.id)?.kind==='demonstrate' ? '请先结束人工示范再运行绑定脚本。'
       : project?.loginBinding && executionMode==='current-page-test' ? '绑定任务需要从起点验证（新页面）。'
       : materialRevisionId && !selectedMaterialRevision ? '所选固定资料版本未在当前列表，请刷新版本后再运行。'
-      : !project?.scriptDirectory ? '先审阅脚本并登记可信的本地目录。'
+      : !project?.scriptDirectory ? '先授权 Agent 交付脚本，或登记已有本地脚本。'
+      : deliveryProblem ? deliveryProblem
       : !scriptFingerprint ? '请刷新并确认脚本参数。'
       : scriptDirectory.trim()!==(project?.scriptDirectory||'') ? '请先登记修改后的脚本目录，避免运行旧代码。'
       : executionMode==='current-page-test' && !inspectPage ? '当前页面试跑需要先打开目标页。'
@@ -255,8 +259,17 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
     setHistory(result); setHistoryRunId(id); return result;
   }, [client]);
   useEffect(()=>{stateMounted.current=true;setBusy('');setError('');setNotice('');let queued:ReturnType<typeof setTimeout>|undefined;const update=()=>{if(queued)return;queued=setTimeout(()=>{queued=undefined;void refresh().catch(failure=>setError(String(failure)));},30);};const unsubscribe=client.onChanged(update);void refresh().catch(failure=>setError(String(failure)));const timer=setInterval(update,2000);return()=>{unsubscribe?.();clearInterval(timer);clearTimeout(queued);stateMounted.current=false;++stateContext.current;};},[refresh]);
-  useEffect(() => { setScriptDirectory(project?.scriptDirectory || ''); }, [project?.id, project?.scriptDirectory]);
-  useEffect(() => { if (!profiles.some((entry) => entry.id === profileId)) setProfileId(profiles.find((entry) => profileCanOpen(entry, client.host.provider))?.id || ''); }, [profiles, profileId]);
+  React.useLayoutEffect(() => {
+    setScriptDirectory(project?.scriptDirectory || '');
+    setScriptFingerprint(undefined);
+    inputProtocol.current=undefined;
+  }, [project?.id, project?.scriptDirectory]);
+  useEffect(() => {
+    if (profiles.some(entry=>entry.id===profileId))return;
+    const preferred=project?.loginBinding?.profileId??project?.delivery?.profileId;
+    const available=profiles.filter(entry=>profileCanOpen(entry,client.host.provider));
+    setProfileId((available.find(entry=>entry.id===preferred)??available[0])?.id||'');
+  }, [profiles,profileId,project,client]);
   useEffect(() => { if (selectedPage?.url && document.activeElement !== addressInput.current) setUrl(selectedPage.url); }, [selectedPage?.url]);
   React.useLayoutEffect(() => {
     currentProject.current=projectId;
@@ -390,7 +403,7 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
     setPanel(next);
     requestAnimationFrame(()=>{
       document.querySelector('.inspector .panel-content')?.scrollTo?.(0,0);
-      if (focusPath) scriptPath.current?.focus();
+      if (focusPath && scriptPath.current) {const section=scriptPath.current.closest('details');if(section)section.open=true;scriptPath.current.focus();}
     });
   });
   const openRecordingReplay = async (recordingId: string) => {
@@ -400,15 +413,18 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
     setReplayPosition(null);
     setReplayState(null);
   };
+  const overview=project&&!toolsOpen&&<CollectionTask state={state} project={project} profile={selectedProfile} disabled={!!busy||materialBusy||!!state.validationStarting}
+    open={id=>perform(()=>openValidation(id))} run={panel==='materials'?()=>navigateTask('validation',false):undefined}
+    authorize={()=>{setDeliveryOnly(true);setTutorialRunId(undefined);setOverlay('tasks');}}/>;
   return <BrowserPresentation browserBox={browserBox} revision={revision} overlay={overlay} onError={setError}><WorkbenchShell>
     <WorkbenchHeader><Button disabled={stopping||!liveSession&&!state.validationStarting} onClick={()=>void stopExecution()}>全局停止自动化</Button>
       <Button variant="ghost" size="icon" aria-label="恢复默认布局" title="恢复默认布局" onClick={() => perform(resetLayout)}><PanelLeft /></Button>
       <Button variant="ghost" size="icon" aria-label={preferences.theme === 'light' ? '切换为暗色主题' : '切换为亮色主题'} title={preferences.theme === 'light' ? '切换为暗色主题' : '切换为亮色主题'} onClick={() => perform(() => setTheme(preferences.theme === 'light' ? 'dark' : 'light'))}>{preferences.theme === 'light' ? <Moon /> : <Sun />}</Button>
-      <Button onClick={()=>{setManagementIntent(undefined);setOverlay('management');}}>项目与环境管理</Button><Separator orientation="vertical" className="topbar-separator" /><Button variant="ghost" disabled={!projectId} onClick={() => {setTutorialRunId(undefined);setOverlay('tasks');}}>任务授权</Button><Button variant="ghost" onClick={() => setOverlay('setup')}><Settings />连接信息</Button>
+      <Button onClick={()=>{setManagementIntent(undefined);setOverlay('management');}}>项目与环境管理</Button><Separator orientation="vertical" className="topbar-separator" /><Button variant="ghost" disabled={!projectId} onClick={() => {setDeliveryOnly(false);setTutorialRunId(undefined);setOverlay('tasks');}}>任务授权</Button><Button variant="ghost" onClick={() => setOverlay('setup')}><Settings />连接信息</Button>
       <BrowserPairingButton bridge={pairing} disabled={!projectId} onOpen={() => setOverlay('pairing')} />
     </WorkbenchHeader>
     <main className="workspace">{liveSession&&liveSession.projectId!==projectId&&<p role="status">正在浏览其他项目；实时浏览器仍属于 {projects.find(p=>p.id===liveSession.projectId)?.name}，不能向当前项目记录此现场。</p>}<SplitPane key={revision} name="workspace" label="调整工作台与浏览器宽度" initial={30} minFirst="320px" minSecond="400px" first={<aside className="workspace-panel" inert={selectingHistory || !!inspectPage?.inspecting} data-selection-locked={selectingHistory || !!inspectPage?.inspecting || undefined} data-selection-label={selectingHistory?'正在历史页选择元素 · 按 Esc 取消':marking?'正在实时页标记字段 · 点击目标值，按 Esc 取消':'正在实时页选择元素 · 按 Esc 取消'}>
-      <div className="project-controls"><div className="selector-row"><span className="context-label">项目</span><NativeSelect aria-label="项目" title={project?.objective || project?.name} value={projectId} onChange={event => {const id=event.target.value;perform(async()=>{if(!projectId||!materialTransition.current||await materialTransition.current())setProjectId(id);});}}>{!projectId&&<option value="">选择项目</option>}{projects.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</NativeSelect><Button size="icon" aria-label="新建项目" title="新建项目" onClick={() => {setManagementIntent('project');setOverlay('management');}}><Plus /></Button></div>
+      <div className="project-controls"><div className="selector-row"><span className="context-label" title="每个项目对应一个采集任务">任务</span><NativeSelect aria-label="项目" title={project?.objective || project?.name} value={projectId} onChange={event => {const id=event.target.value;perform(async()=>{if(!projectId||!materialTransition.current||await materialTransition.current())setProjectId(id);});}}>{!projectId&&<option value="">选择项目</option>}{projects.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</NativeSelect><Button size="icon" aria-label="新建项目" title="新建采集任务（项目）" onClick={() => {setManagementIntent('project');setOverlay('management');}}><Plus /></Button></div>
       <div className="selector-row"><span className="context-label">环境</span><NativeSelect aria-label="登录环境" value={profileId} onChange={event => setProfileId(event.target.value)}>{profiles.length ? profiles.map((profile) => <option key={profile.id} value={profile.id} disabled={!profileCanOpen(profile, client.host.provider)}>{profile.name} · {profileProviderLabel(profile)}{profile.lifecycle === 'disabled' ? ' · 已停用' : ''}</option>) : <option value="">选择登录环境</option>}</NativeSelect><Button size="icon" aria-label="添加环境" title="添加环境" disabled={!projectId||project?.lifecycle==='archived'} onClick={() => {setManagementIntent('profile');setOverlay('management');}}><Plus /></Button></div>
       <div className="session-controls"><div className="environment-controls">{!liveSession?<Button disabled={!compatibleProfile||!!busy} onClick={()=>perform(()=>call('openEnvironment',{projectId,profileId},'环境已打开，尚未录制。'))}>打开环境</Button>:<><Button disabled={!!busy||environmentMismatch||liveSession.locked||liveSession.controller!=='human'} onClick={()=>perform(()=>call('checkEnvironment',{},'已执行只读检查；结果以当前页面为准。'))}>检查登录状态</Button><Button disabled={!!busy||environmentMismatch} onClick={()=>perform(()=>call('saveProfile',{},'已保留持久状态；保存不代表登录仍有效。'))}>保存登录状态</Button></>}<small>{environmentMismatch&&('当前打开：'+(displayedProfile?.name||liveSession?.profileId)+' · ')}{({verified:'登录已验证',expired:'登录检查未通过',unknown:'登录未验证'} as Record<string,string>)[displayedProfile?.loginStatus||'unknown']}</small></div>{(!!active || panel==='materials' || toolsOpen) && <div className="run-controls"><Microphone runId={active?.controller==='human'&&active.capture!=='paused'&&!active.locked&&runs.some(r=>r.id===active.id&&r.kind==='demonstrate')?active.id:undefined}/>{active ? <><Badge value={active.capture} /><Button disabled={!!busy} onClick={() => perform(async () => { const stopped = await call('seal'); setNotice(stopped.status === 'sealed' ? '录制已封存，实时页面保留。' : '录制已停止，附件完整性检查失败。已保存资料仅供开发，详见事件记录。'); await loadHistory(active.id); })}>结束并封存</Button></> : <Button variant="default" className="primary" disabled={!projectId || !compatibleProfile || !!busy || environmentMismatch} onClick={() => perform(() => call('startRun', { projectId, profileId, url, kind: 'demonstrate' }, '录制已启动。'))}>开始录制</Button>}</div>}</div></div>
       <div className="task-nav" role="group" aria-label="任务入口">
@@ -421,23 +437,23 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
       {handoff?.status === 'needs-attention' && <div className="banner error"><strong>人工协助未完成</strong><span>超时、取消或连接结束后，没有推断操作成功。当前材料仍保留，请停止后重新开始明确的尝试。</span></div>}
 
       <Tabs value={panel} onValueChange={value => { if (value !== panel) navigateTask(value,true); }} className="inspector">{toolsOpen && <TabsList className="panel-tabs">{[['materials','保存点工作区'],['archives','存档'],['validation','实现与结果']].map(([key,name]) => <TabsTrigger disabled={materialBusy} key={key} value={key} className={panel === key ? 'selected' : ''}>{name}</TabsTrigger>)}</TabsList>}{materialBusy&&!marking&&<p className="panel-busy" role="status">正在处理资料，请稍候…</p>}<div className={"panel-content"+(panel==="validation"?" implementation-content":"")} role="tabpanel">
-      {!toolsOpen && panel==='materials' && <TaskStart runs={runs} projectId={projectId} ready={compatibleProfile} sessionOpen={!!liveSession && !environmentMismatch}
+      {!toolsOpen && panel==='materials' && <TaskStart overview={overview} runs={runs} projectId={projectId} ready={compatibleProfile} sessionOpen={!!liveSession && !environmentMismatch}
         recording={active ? active.projectId!==projectId ? '其他项目正在使用实时页面' : active.capture==='paused'?'录制已暂停':active.controller==='human'?'正在录制操作':'自动化正在执行' : undefined}
-        disabled={!!busy || materialBusy} authorize={id=>{setTutorialRunId(id);setOverlay('tasks');}}
+        disabled={!!busy || materialBusy} authorize={id=>{setDeliveryOnly(false);setTutorialRunId(id);setOverlay('tasks');}}
         preview={id=>perform(async()=>{if(await openHistory(id))setHistoryTab('tutorial');})}
         register={()=>navigateTask('validation',false,true)}/>}
       {editorMounted && <div className="material-panel" hidden={!toolsOpen}><MaterialWorkbench onBusyChange={setMaterialBusy} onMarking={setMarking} captureDisabled={!!busy} recordingGuardRef={recordingExit} transitionRef={materialTransition} onEditWorkspace={()=>setPanel('materials')} onStartRecording={async()=>{if(!liveSession||liveSession.projectId!==projectId)throw new Error('先打开当前项目的登录环境。');if(!window.confirm('开始录制并创建保存点？登录过程不会补录。'))throw new Error('已取消开始录制');await call('startRun',{projectId,profileId:liveSession.profileId});}} view={panel==='archives'?'archives':panel==='validation'?'implementation':'checkpoints'} recordingArchive={<RecordingArchive exitGuardRef={recordingExit} projectId={projectId} runs={runs} onReplay={openRecordingReplay} onDiagnostic={openHistory} onRecovery={openRecovery}/>} projectId={projectId} recordingId={workspaceRunId} position={replayPosition} selectedTarget={historicalTarget} onOpenReplay={openReplayPosition} onSelectTarget={beginHistoricalSelection} live={canInspectLivePage&&active?.projectId===projectId&&active?.capture==='recording'&&active.execution!=='waiting-human'} quickMark={toolsOpen && !replayRecordingId && !inspectPage?.inspecting && !overlay} liveScope={inspectPage && active ? {pageId:inspectPage.pageId,generation:inspectPage.generation,leaseEpoch:active.leaseEpoch} : undefined} liveSelection={active?.selection} onLiveSelect={async selectionId=>{closeReplayWorkspace();await call('inspect',{enabled:true,selectionId});}} onCancelLive={async()=>{await call('inspect',{enabled:false});}} onPublished={id=>{setMaterialRevisionId(id);void refresh().catch(failure=>setError(String(failure)));}} /></div>}
-      {panel === 'validation' && <div className="implementation-details"><Button variant="ghost" onClick={()=>document.getElementById("daily-history")?.focus()}>查看日常运行与重试</Button><div className="form-stack">
+      {panel === 'validation' && <div className="implementation-details">{overview}<Button variant="ghost" onClick={()=>document.getElementById("daily-history")?.focus()}>查看日常运行与重试</Button><div className="form-stack">
         <div className="panel-heading"><h2>运行脚本与查看历史</h2></div>
-        {!project?.scriptDirectory && <p className="hint">登记前请检查脚本访问的网站和写入位置。登记不会自动执行。</p>}
-        <Label>脚本目录<Input ref={scriptPath} value={scriptDirectory} onChange={event => setScriptDirectory(event.target.value)} placeholder="含 collect.mjs 或 workflow.json 的绝对目录" /></Label><Button className="full" disabled={!projectId || !scriptDirectory.trim() || !!busy} onClick={() => perform(() => call('updateProject', { projectId, scriptDirectory, expectedRevision:project?.revision??0 }, '已登记此项目的脚本目录，仅运行你信任的本地脚本。'))}>登记脚本目录</Button>
+        <details className="local-script" key={String(toolsOpen)} open={toolsOpen}><summary>手动登记本地脚本</summary><div className="form-stack"><p className="hint">仅用于自行维护的脚本。请先检查访问的网站和写入位置。登记不会自动执行。</p>
+        <Label>脚本目录<Input ref={scriptPath} value={scriptDirectory} onChange={event => setScriptDirectory(event.target.value)} placeholder="含 collect.mjs 或 workflow.json 的绝对目录" /></Label><Button className="full" disabled={!projectId || !scriptDirectory.trim() || !!busy} onClick={() => perform(() => call('updateProject', { projectId, scriptDirectory, expectedRevision:project?.revision??0 }, '已登记此项目的脚本目录，仅运行你信任的本地脚本。'))}>登记脚本目录</Button></div></details>
         {activeValidation?.loginNotice&&<p role="alert" className="error-inline">{activeValidation.loginNotice}</p>}
         {project?.scriptDirectory&&<LoginPanel key={JSON.stringify([project.id,project.revision,profileId])} project={project} profile={selectedProfile} profiles={profiles} disabled={!!busy||!!active||!compatibleProfile} save={loginBinding=>perform(()=>call('updateProject',{projectId,expectedRevision:project.revision??0,loginBinding},loginBinding?'已绑定登录环境。':'已解除登录绑定。'))}/>}
         {(toolsOpen || !!materialRevisionId) && <>
         {toolsOpen && <Label>运行方式<NativeSelect aria-label="运行方式" value={executionMode} onChange={event => setExecutionMode(event.target.value as typeof executionMode)}><option value="from-start-validation">从起点验证（新页面）</option><option value="current-page-test">当前页面试跑（保留现场）</option></NativeSelect></Label>}
         <Label>固定任务资料<NativeSelect aria-label="固定任务资料版本" value={materialRevisionId} onChange={event => setMaterialRevisionId(event.target.value)}><option value="">开发试跑（无固定资料）</option>{items(revisionPage).filter((entry) => entry.status === 'available').map((entry) => <option key={entry.revisionId} value={entry.revisionId}>{entry.displayNumber ? 'V'+entry.displayNumber+' · ' : ''}{entry.name || entry.revisionId.slice(0,16)} · {entry.contentHash.slice(0,8)}</option>)}</NativeSelect></Label>{revisionPage.nextCursor && <Button onClick={() => perform(async () => { const token=++revisionRequest.current; const page = await client.call('materialRevisions', { projectId, cursor: revisionPage.nextCursor, limit: 50, maxBytes: 24576 }); if(token===revisionRequest.current && currentProject.current===projectId)setRevisionPage((current) => ({ ...page, items: [...items(current), ...items(page)] })); })}>更多资料版本</Button>}
         </>}
-        <WorkflowInputs ready={acceptInputs} projectId={projectId} directory={project?.scriptDirectory} value={inputJson} onChange={setInputJson}/>
+        {project?.scriptDirectory && <WorkflowInputs key={JSON.stringify([projectId,project.scriptDirectory])} ready={acceptInputs} projectId={projectId} directory={project?.scriptDirectory} value={inputJson} onChange={setInputJson}/>}
         <div className="trial-summary">
           <strong>{executionMode==='current-page-test'?'在当前页面运行':'从新页面开始'}</strong>
           <span>{executionMode==='current-page-test'?inspectPage?.url||'尚未打开页面':(project?.loginBinding?.entry??url)}</span>
@@ -500,7 +516,7 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
       <Button disabled={!state.connection?.skillDirectory} onClick={()=>perform(async()=>{await navigator.clipboard.writeText(state.connection!.skillDirectory!);setNotice('路径已复制')})}>复制 Skill 目录路径</Button>
       <p>Codex 可放到业务项目的 .agents/skills/ 或用户主目录的 .agents/skills/。Claude Code 对应 .claude/skills/。确认 browser-evidence-studio 下直接有 SKILL.md。</p>
       <p>新开会话，查找 browser-evidence-studio，确认能读取 references/handoff.md。未识别时检查目录层级和会话的文件访问范围。离线教程单独交付，注册不会签发在线授权。不要复制连接文件或令牌。</p></details><h3>运行版本</h3><JsonView value={state.versions || {}} /><p className="hint">连接 token 是本机管理凭据，不复制到网页或项目源码。</p></div>}
-      {overlay === 'tasks' && <TaskAuthorizations key={projectId} tutorialRunId={tutorialRunId} runs={runs} projectId={projectId} session={state.session} active={active} project={project} onChanged={refresh} />}
+      {overlay === 'tasks' && <TaskAuthorizations key={projectId} deliveryOnly={deliveryOnly} profile={compatibleProfile?selectedProfile:undefined} tutorialRunId={tutorialRunId} runs={runs} projectId={projectId} session={state.session} active={active} project={project} onChanged={refresh} />}
       {overlay==='results' && fixedExecutionId && <div className="overlay-body" ref={attachReport}/>}
       {overlay === 'evidence' && <Tabs className="archive-layout" value={historyTab} onValueChange={value => {++artifactRequest.current;setHistoryTab(value);setArtifact(null);}}><div className="archive-meta"><code>{historyRunId}</code><span>有界读取；缺失、截断与真实空值分开</span><Button disabled={!historyRunId} onClick={() => perform(async () => { await openRecordingReplay(historyRunId); closeOverlay(); })}>回放此存档</Button></div><TabsList className="archive-tabs">{[...(tutorialRun ? [['tutorial','示范教程']] : []),['checkpoints', '原件收据'], ['events', '时间线'], ['gaps', '缺口'], ['summary', '运行摘要'], ['validation', '结构化数据 / 验收']].map(([key, title]) => <TabsTrigger key={key} value={key} className={historyTab === key ? 'selected' : ''}>{title}</TabsTrigger>)}</TabsList><div className="overlay-body archive-body">
         {history?.error && <p className="error-inline" role="alert">已有证据暂时无法读取：{history.error}。不能将读取失败当作没有证据。</p>}

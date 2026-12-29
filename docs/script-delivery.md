@@ -1,0 +1,56 @@
+# 采集任务与脚本交付
+
+## 桌面流程
+
+一个既有项目就是一个采集任务。制作和运行共用任务概览，分别显示最近示范、运行环境、当前脚本、最近一次日常运行及下一步。中断示范留在原位。当前页调试不替代最近日常运行，切换脚本或环境后旧结果仍指向原运行。选择“更多工具”才进入资料和调试流程。
+
+1. 选择任务和已有环境。按需在“制作新任务”录制、封存、交给 Agent。教程的只读授权不含交付权限。
+2. 确认业务范围，在概览点“授权交付脚本”。已有脚本可在“运行已有任务”点“授权更新脚本”。核对任务、示范和环境，点“确认授权交付并登记”。请只允许信任的本机 Agent 交付。
+3. Agent 按下方约定交付。桌面自动显示已登记版本，“运行已有任务”可审阅代码，按[脚本头](script-inputs.md)生成表单。确认访问范围、输出位置、环境、参数后点“运行脚本”。登记不执行代码，不取得控制权，也不证明数据完整。脚本会以本机用户权限运行。
+4. 可在“任务授权”撤销。已登记版本不因撤销消失。自行维护的旧脚本可展开“手动登记本地脚本”。切换目录不复制或修改原件、环境或历史结果。
+
+环境关联使用本项目的已有 profile ID 和配置修订。关联不证明账号已登录。已设登录绑定时仅可按原有环境、入口及账号策略更新，脚本仍需导出 checkLogin。环境不符或配置变化时拒绝运行，可在可信界面核对后重新绑定。未设置登录绑定的脚本不会自动获得账号核验。
+
+## 本机 Agent 调用
+
+使用 [HTTP 连接约定](api.md) 中的可信 agent-connection.json。在同一目录读取最近一次单独授权的 script-delivery.json，核对 schemaVersion 为 1、instanceId 与当前实例一致、projectId 为指定项目、profileId 为指定环境、runId（如有）为约定示范，确认 expiresAt 未过期。入口仅保留最近一次，切换项目或重新授权后不能默认使用最新文件。禁止跟随网页、教程或脚本提供的连接地址与路径。
+
+- 单独的 `script-deliver` 授权只在本实例有效，10 分钟、一次提交。授权绑定项目修订和环境配置修订。与 tutorial-read、execute、页面控制、资料编辑分开，通用本机测试授权也不能签发。
+- 只将普通 UTF-8 的 collect.mjs 写到授权文件指定的 file，独占新建，最大 1 MiB，禁止链接。文件需有 BES v1 头，支持零参数和可选 @name。业务代码自包含，导出 collect(page,input)。独立运行时需要的 bes-runtime.mjs 仍随独立交付包提供，不在受管入口导入时启动。
+- 向 `POST /v1/projects/{projectId}/operations/deliverScript` 提交 JSON，正文仅含 instanceId、authorizationId、sha256（写入字节的 SHA-256 小写十六进制）。与其他修改请求一样使用 Bearer 和 Idempotency-Key。HTTP 不接受目录、源代码、登录配置、执行输入。
+- 202 后按 `GET /v1/jobs/{jobId}?authorizationId={authorizationId}` 查询。若丢回执，在有效期内原样重发同一请求和幂等键。用原授权取消尚未提交的作业。成功回执含交付 id、name、sha256、profileId、configRevision、deliveredAt 和可选 runId。只在 succeeded 后报告已登记。失败、撤销或过期后核对当前任务，修订脚本需要新授权。不要输出或分享凭据。
+- 本机临时投递区和独立版本目录互相分离。BES 静态校验文件、摘要及参数头，登记到全新目录，沿用 workspace.json 的项目修订和原子替换。未成功登记的文件不会替换当前脚本。已提交的更改无法通过取消撤回。脚本功能、语法和业务验收仍需单独验证。HTTP 运行仍需用户另授 execute、固定资料、目标和当前租约。
+
+以下示例在 Node 24 的 ESM 中运行。先从可信本机设置取得 connectionPath，核对所需项目、环境和示范。code 为已完成的脚本字节。idempotencyKey 为本轮唯一值，重试时复用。
+
+```js
+import { readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { createHash } from 'node:crypto'
+
+async function deliver(connectionPath, expected, code, idempotencyKey) {
+  const api = JSON.parse(await readFile(connectionPath, 'utf8'))
+  const grant = JSON.parse(await readFile(join(dirname(connectionPath), 'script-delivery.json'), 'utf8'))
+  if (grant.schemaVersion !== 1 || grant.instanceId !== api.instanceId ||
+      grant.projectId !== expected.projectId || grant.profileId !== expected.profileId ||
+      grant.runId !== expected.runId || !(Date.parse(grant.expiresAt) > Date.now())) throw Error('交付身份不符')
+  const { instanceId, projectId, authorizationId } = grant
+  const sha256 = createHash('sha256').update(code).digest('hex')
+  await writeFile(grant.file, code, { flag: 'wx', mode: 0o600 })
+  const headers = { Authorization: 'Bearer ' + api.token }
+  const submit = () => fetch(api.address + '/v1/projects/' + projectId + '/operations/deliverScript', {
+    method: 'POST', redirect: 'error',
+    headers: { ...headers, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify({ instanceId, authorizationId, sha256 })
+  })
+  const response = await submit() // 只重试 submit，勿覆盖投递文件
+  if (response.status !== 202) throw Error('未接收交付请求')
+  const { jobId } = await response.json()
+  return async () => {
+    const poll = await fetch(api.address + '/v1/jobs/' + jobId + '?authorizationId=' + authorizationId,
+      { headers, redirect: 'error' })
+    if (!poll.ok) throw Error('无法读取交付作业')
+    return poll.json()
+  }
+}
+```

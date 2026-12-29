@@ -1,4 +1,4 @@
-import { profileProvider, type RuntimeProvider } from '../browser/runtime';
+import { assertProfileProvider, profileProvider, type RuntimeProvider } from '../browser/runtime';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -7,7 +7,12 @@ import { ensure, now, StudioError } from '@/shared/errors';
 import { ManagementReceipts, readWorkspaceManifest, type ReceiptDirectory } from '@/shared/workspace-storage';
 
 import {bindLogin,type LoginBinding} from '@/shared/login-binding';
+export interface ScriptDelivery {
+  id: string; profileId: string; configRevision: number; runId?: string;
+  name: string; sha256: string; deliveredAt: string;
+}
 export interface Project {
+  delivery?: ScriptDelivery;
   loginBinding?:LoginBinding;
   id: string; name: string; objective: string; scriptDirectory?: string; createdAt: string;
   revision?: number; lifecycle?: 'active' | 'archived'; updatedAt?: string;
@@ -45,7 +50,7 @@ interface Workspace extends ReceiptDirectory {
 interface Command { operationId?: string; expectedRevision?: number; [key: string]: unknown }
 /** Optional caller authority gate; invoked synchronously at this queue's start.
  * Once started, an atomic transaction is allowed to finish, not falsely rolled back. */
-export interface ManagementExecutionGate { start<T>(operation: () => T): T }
+export interface ManagementExecutionGate { start<T>(operation: () => T): T; beforeCommit?():void }
 const clone = <T,>(value: T): T => structuredClone(value);
 const record = (value: unknown): value is Record<string, any> => !!value && typeof value === 'object' && !Array.isArray(value);
 const key = (value: unknown): string => { ensure(typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value), 'Invalid management identity'); return value; };
@@ -111,6 +116,7 @@ export class WorkspaceManagement {
       const candidate = clone(current), result = { ...await apply(candidate), operationId };
       candidate.workspaceRevision = (current.workspaceRevision ?? 0) + 1;
       await this.receipts.append(candidate, operationId, fingerprint, result);
+      gate?.beforeCommit?.();
       await this.write(this.file, candidate);
       this.publish(candidate); this.host.onChanged?.(); return clone(result);
     };
@@ -129,15 +135,45 @@ export class WorkspaceManagement {
       const project = value.projects.find(item => item.id === key(body.projectId ?? body.id)); ensure(project, 'Unknown project', 404); cas(project, body);
       if (body.name !== undefined) project.name = text(body.name, 'Project name', 200, true);
       if (body.objective !== undefined) project.objective = text(body.objective, 'Project description', 4000);
-      if (body.scriptDirectory !== undefined) project.scriptDirectory = body.scriptDirectory === null || body.scriptDirectory === '' ? undefined : path.resolve(text(body.scriptDirectory, 'Script directory', 4096));
+      if (body.scriptDirectory !== undefined) {
+        const directory = body.scriptDirectory === null || body.scriptDirectory === '' ? undefined : path.resolve(text(body.scriptDirectory, 'Script directory', 4096));
+        if (directory !== project.scriptDirectory) delete project.delivery;
+        project.scriptDirectory = directory;
+      }
       if(body.loginBinding!==undefined){
         const state=this.host.state();
         ensure(!state.validationStarting&&!state.active&&!this.host.taskAuthorizations?.(project.id).some(g=>g.status==='active'&&g.profileId),'请先结束录制、执行及浏览器任务授权，再修改登录绑定',409);
         if(body.loginBinding===null)delete project.loginBinding;
-        else project.loginBinding=bindLogin(project,value.profiles,body.loginBinding);
+        else {
+          project.loginBinding=bindLogin(project,value.profiles,body.loginBinding);
+          if (project.delivery) {
+            project.delivery.profileId = project.loginBinding.profileId;
+            project.delivery.configRevision = project.loginBinding.configRevision;
+          }
+        }
       }
       return bump(project);
     }, gate);
+  }
+  registerDelivery(projectId:string,expectedRevision:number,delivery:ScriptDelivery,gate:ManagementExecutionGate) {
+    return this.transaction('registerDelivery', {projectId,expectedRevision,delivery}, value => {
+      const project = value.projects.find(p=>p.id===projectId);
+      ensure(project && project.lifecycle !== 'archived','采集任务不可用',409);
+      cas(project,{expectedRevision});
+      const profile = value.profiles.find(p=>p.projectId===project.id && p.id===delivery.profileId);
+      ensure(profile && profile.lifecycle!=='disabled' && (profile.configRevision??0)===delivery.configRevision,'交付环境已改变，请重新授权',409);
+      assertProfileProvider(profile,this.host.runtimeProvider??'electron');
+      const state=this.host.state();
+      ensure(!state.active && !state.validationStarting && !this.host.taskAuthorizations?.(projectId).some(g=>g.status==='active'&&g.profileId),'请先结束录制、执行和浏览器授权',409);
+      if (project.loginBinding) {
+        const binding=project.loginBinding;
+        ensure(binding.directory===project.scriptDirectory && binding.profileId===profile.id && binding.configRevision===delivery.configRevision,'请先核对原登录绑定',409);
+      }
+      project.scriptDirectory=path.join(this.host.root,'script-'+key(delivery.id));
+      project.delivery=clone(delivery);
+      if (project.loginBinding) project.loginBinding=bindLogin(project,value.profiles,project.loginBinding);
+      return bump(project);
+    },gate);
   }
   /** Read the persisted manifest after preceding management writes, retaining
    * corruption/not-found errors instead of substituting an empty projection. */
@@ -205,6 +241,8 @@ export class WorkspaceManagement {
     const result = this.activeDependencies(projectId, profileId), state = this.host.state();
     const add = (kind: ManagementDependency['kind'], id: string, label: string) => result.push({ kind, id, label, active: false });
     if(profileId&&this.host.projects.find(p=>p.id===projectId)?.loginBinding?.profileId===profileId)add('profile',profileId,'已绑定项目脚本，请先解除绑定');
+    const delivery=this.host.projects.find(p=>p.id===projectId)?.delivery;
+    if(delivery&&(!profileId||delivery.profileId===profileId))add('history',delivery.id,'项目已登记 Agent 交付脚本');
     const unreadable = (id: string) => add('unreadable', id, '无法核对的资料；不能视为空对象');
     const entries = async (relative: string) => {
       const directory = path.join(this.host.root, relative);

@@ -117,7 +117,12 @@ export function localAgent(studio: Studio) {
       action === 'task' &&
         strings(capabilities) &&
         capabilities.length > 0 &&
-        capabilities.every((c) => c !== 'tutorial-read' && TASK_CAPABILITIES.some((t) => t === c)),
+        capabilities.every(
+          (c) =>
+            c !== 'tutorial-read' &&
+            c !== 'script-deliver' &&
+            TASK_CAPABILITIES.some((t) => t === c),
+        ),
       'Choose task capabilities',
     );
     const input = {

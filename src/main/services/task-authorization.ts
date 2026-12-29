@@ -3,7 +3,7 @@ import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { StudioError } from '@/shared/errors';
 
-export const TASK_CAPABILITIES = ['tutorial-read', 'materials-read', 'materials-edit', 'history-read', 'page-read', 'page-act', 'page-create', 'execute', 'results-read', 'handoff-export'] as const;
+export const TASK_CAPABILITIES = ['tutorial-read', 'script-deliver', 'materials-read', 'materials-edit', 'history-read', 'page-read', 'page-act', 'page-create', 'execute', 'results-read', 'handoff-export'] as const;
 export type TaskCapability = typeof TASK_CAPABILITIES[number];
 export interface TaskAuthorization {
   authorizationId: string; projectId: string; sessionId?: string; profileId?: string;
@@ -38,6 +38,7 @@ export class TaskAuthorizations {
   async issue(scope: TaskScope, input: { issuer?:TaskAuthorization["issuer"]; origins: string[]; pages: TaskAuthorization['pages']; capabilities: TaskCapability[]; durationMs: number; maxOperations: number }): Promise<TaskAuthorization> {
     if (this.grants.size >= 128) reject('AUTHORIZATION_LIMIT', 'This application instance has reached its authorization limit', 429);
     if (!Array.isArray(input.capabilities) || !input.capabilities.length || input.capabilities.some(value => !TASK_CAPABILITIES.includes(value))) reject('AUTHORIZATION_CAPABILITY', 'Unknown task capability');
+    if (input.capabilities.includes('script-deliver') && (input.capabilities.length !== 1 || input.issuer !== 'human' || input.maxOperations !== 1 || scope.directory || scope.sessionId)) reject('AUTHORIZATION_SCOPE', 'Delivery requires a separate single-use desktop authorization');
     const browser = input.capabilities.some(value => ['page-read', 'page-act', 'page-create', 'execute'].includes(value));
     if (!scope.projectId || browser && (!scope.sessionId || !scope.profileId)) reject('AUTHORIZATION_SCOPE', 'Browser capabilities require a current project, session and profile');
     if (input.capabilities.includes('execute') && !scope.directory) reject('DIRECTORY_REQUIRED', 'Execution requires a registered workflow directory');
@@ -80,6 +81,7 @@ export class TaskAuthorizations {
     // The caller's await creates another microtask boundary after check's last
     // check. Registering the operation must be atomic with this final decision.
     if (this.get(id).status !== 'active') reject('AUTHORIZATION_REVOKED', 'Task authorization was revoked before operation registration');
+    if (grant.remainingOperations < 1 && capability==='script-deliver') reject('AUTHORIZATION_BUDGET', 'This delivery has already been claimed', 429);
     if (grant.remainingOperations < 1) { this.revoke(id, 'Task operation budget exhausted', 'exhausted'); reject('AUTHORIZATION_BUDGET', 'Task operation budget exhausted', 429); }
     grant.remainingOperations--;
     const controller = new AbortController(), group = this.active.get(id) ?? new Set(); group.add(controller); this.active.set(id, group);
