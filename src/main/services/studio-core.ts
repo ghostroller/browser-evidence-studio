@@ -1,4 +1,4 @@
-import {scriptUsage} from './script-recovery';
+import {checkManualDirectory,recoveryView,scriptUsage} from './script-recovery';
 import {loginNotice} from '@/runner/login-check';
 import {loginForRun} from '@/shared/login-binding';
 import { DebugStream } from './debug-stream';
@@ -91,13 +91,15 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
   protected validationLaunch?:ValidationLaunch;
   protected readonly validationGrants=new ValidationStartGrants();
   readonly management=new WorkspaceManagement(this);
-  scriptUsage(projectId:string,directory:string,filesHash:string){return scriptUsage(this.validations,projectId,directory,filesHash);}
+  scriptUsage(projectId:string,directory:string,filesHash:string,validationId?:string){return scriptUsage(this.validations,projectId,directory,filesHash,validationId);}
   taskAuthorizations(projectId:string){return this.tasks.list(projectId);}
   readonly materials:ProjectMaterials;
   abstract readonly replayHost:Pick<ReplayHost,'close'>;
   abstract readonly runtimeProvider: 'electron' | 'chromium';
   readonly executions:ProjectExecutions;
   readonly tasks=new TaskAuthorizations(()=>this.taskAuthorizationChanged());
+  // Keep the authorized version outside the public task DTO, for the lifetime of this instance.
+  private readonly executionVersions = new Map<string, {revision:number; fingerprint:string}>();
   protected executingAuthorizationId?:string;
   protected browserAuthorizationId?:string;
   protected closing=false;
@@ -137,6 +139,12 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     try{await file.writeFile(JSON.stringify({at:now(),sessionId,type,data})+'\n');await file.sync();}finally{await file.close();}
   }
   protected pageAudit(r:SessionRuntime<I,V,S>,event:any,sessionId=this.browserSessionId){return this.active===r?r.store!.appendEvent(event):this.sessionAudit(event.type,{...event,projectId:r.projectId,profileId:r.profileId},sessionId);}
+  private checkExecutionVersion(authorizationId:string,projectId:string,fingerprint:string){
+    const grant=this.tasks.get(authorizationId), version=this.executionVersions.get(authorizationId);
+    const project=this.projects.find(item=>item.id===projectId);
+    ensure(grant.status==='active'&&grant.projectId===projectId&&grant.capabilities.includes('execute'),'执行授权已失效',403);
+    ensure(project&&version&&version.revision===(project.revision??0)&&version.fingerprint===fingerprint,'任务或脚本已变化，请重新核对并授权执行',409);
+  }
   async authorizeTask(body:any,issuer:'human'|'local-test'='human'){
     const requestedRevision=body.expectedRevision??this.projects.find(item=>item.id===body.projectId)?.revision??0;
     return this.serialized(async()=>{
@@ -149,8 +157,19 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     ensure(body.projectId===r.projectId&&body.profileId===r.profileId&&body.sessionId===this.browserSessionId&&body.leaseEpoch===r.leaseEpoch,'Task authorization target or lease is stale',409);
     ensure(Array.isArray(body.pageIds)&&body.pageIds.length>0,'Choose the pages covered by task authorization');
     const pages=body.pageIds.map((id:string)=>{const page=r.pages.get(id);ensure(page,'Task page does not exist',409);return {pageId:page.pageId,targetId:page.targetId};});
+    let fingerprint:string|undefined;
+    if(body.capabilities.includes('execute')){
+      ensure(project.scriptDirectory,'Register the workflow directory in the project first',409);
+      fingerprint=(await this.scriptInputs(project.scriptDirectory,project.id)).scriptFingerprint;
+      ensure(this.browser?.runtime===r&&r.controller==='human'&&body.leaseEpoch===r.leaseEpoch,'Task authorization target or lease is stale',409);
+    }
     const grant=await this.tasks.issue({projectId:r.projectId,sessionId:this.browserSessionId!,profileId:r.profileId,directory:project.scriptDirectory},{issuer,origins:body.origins,pages,capabilities:body.capabilities,durationMs:body.durationMs,maxOperations:body.maxOperations});
-    try {await this.sessionAudit('task-authorization-issued',grant);if(this.active===r){await r.store!.appendEvent({type:'task-authorization-issued',source:issuer==='human'?'ui':'local-test',data:grant});await r.store!.flush();}if(grant.capabilities.some(value=>['page-act','page-create','execute'].includes(value))){this.browserAuthorizationId=grant.authorizationId;await this.control('agent');}}
+    try {
+      if(fingerprint){
+        this.executionVersions.set(grant.authorizationId,{revision:project.revision??0,fingerprint});
+        this.checkExecutionVersion(grant.authorizationId,project.id,fingerprint);
+      }
+      await this.sessionAudit('task-authorization-issued',grant);if(this.active===r){await r.store!.appendEvent({type:'task-authorization-issued',source:issuer==='human'?'ui':'local-test',data:grant});await r.store!.flush();}if(grant.capabilities.some(value=>['page-act','page-create','execute'].includes(value))){this.browserAuthorizationId=grant.authorizationId;await this.control('agent');}}
     catch(error){this.tasks.revoke(grant.authorizationId,'Authorization was not durably established');throw error;}
     return {...grant,leaseEpoch:r.leaseEpoch};
   });}
@@ -247,7 +266,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
       ...(selectedPageId?{pageId:selectedPageId}:{}),data:{version:1,previousPageId,selectedPageId,observedAtMs,transitionOrdinal,reason}});
   }
   protected browserState():BrowserSessionStatus|null{const browser=this.browser;if(!browser)return null;const r=browser.runtime;return {sessionId:browser.id,projectId:r.projectId,profileId:r.profileId,recordingId:browser.recordingId,controller:r.controller,leaseEpoch:r.leaseEpoch,locked:r.locked,selectedPageId:r.selectedPageId,closedPageCount:this.closedPages?.length??0,downloads:this.browserDownloads?.list()??[],notice:this.browserNotice,uiAction:this.browserUiAction,pages:[...r.pages.values()].flatMap(p=>{const contents=this.pageContents(p);return contents?[{pageId:p.pageId,targetId:p.targetId,...this.hostIdentity(p),url:contents.getURL(),title:contents.getTitle(),generation:p.navigationGeneration,inspecting:!!this.active&&!!p.capture?.inspecting,openerPageId:p.openerPageId,canGoBack:contents.navigationHistory.canGoBack(),canGoForward:contents.navigationHistory.canGoForward(),loading:contents.isLoadingMainFrame?.()??false,zoomFactor:contents.getZoomFactor?.()??1,loadError:p.loadError,find:p.find,dialog:p.dialog?{id:p.dialog.id,type:p.dialog.value.type(),message:p.dialog.value.message(),defaultValue:p.dialog.value.defaultValue()}:undefined}]:[];})};}
-  state():WorkbenchState{const r=this.active;return {instanceId:this.instanceId,session:this.browserState(),validationStarting:this.validationLaunch?{validationId:this.validationLaunch.validationId,validationRunId:this.validationLaunch.validationRunId}:null,projects:this.projects,profiles:this.profiles,runs:this.runs,validations:this.validations.map(({result,...v})=>({...v,loginNotice:loginNotice(result?.error),daily:dailySummary(result?.output,v.id,v.projectId),executionId:result?.executionBinding?.executionId,executionBinding:result?.executionBinding,validation:result?.validation})),validationRecovery:this.validationRecovery,fixtureUrl:this.fixture?.url,versions:{node:process.versions.node,electron:process.versions.electron,chromium:process.versions.chrome,puppeteer:'25.11.0',rrweb:'2.1.6'},active:r?{id:r.id,projectId:r.projectId,profileId:r.profileId,controller:r.controller,leaseEpoch:r.leaseEpoch,capture:r.capture,execution:r.execution,locked:r.locked,checkpoint:r.checkpointTask?{id:r.checkpointTask.id,pageId:r.checkpointTask.pageId,phase:r.checkpointTask.phase,startedAt:r.checkpointTask.startedAt}:null,pages:[...r.pages.values()].flatMap(p=>{const contents=this.pageContents(p);return contents?[{pageId:p.pageId,targetId:p.targetId,...this.hostIdentity(p),url:contents.getURL(),title:contents.getTitle(),generation:p.navigationGeneration,inspecting:!!p.capture?.inspecting,openerPageId:p.openerPageId}]:[];}),selectedPageId:r.selectedPageId,validationStartGrant:this.validationStartGrant({runId:r.id}).grant,handoff:r.handoff,selection:r.selection}:null,connection:this.connection};}
+  state():WorkbenchState{const r=this.active;return {instanceId:this.instanceId,session:this.browserState(),validationStarting:this.validationLaunch?{validationId:this.validationLaunch.validationId,validationRunId:this.validationLaunch.validationRunId}:null,projects:this.projects.map(project=>recoveryView(this,project)),profiles:this.profiles,runs:this.runs,validations:this.validations.map(({result,...v})=>({...v,loginNotice:loginNotice(result?.error),daily:dailySummary(result?.output,v.id,v.projectId),executionId:result?.executionBinding?.executionId,executionBinding:result?.executionBinding,validation:result?.validation})),validationRecovery:this.validationRecovery,fixtureUrl:this.fixture?.url,versions:{node:process.versions.node,electron:process.versions.electron,chromium:process.versions.chrome,puppeteer:'25.11.0',rrweb:'2.1.6'},active:r?{id:r.id,projectId:r.projectId,profileId:r.profileId,controller:r.controller,leaseEpoch:r.leaseEpoch,capture:r.capture,execution:r.execution,locked:r.locked,checkpoint:r.checkpointTask?{id:r.checkpointTask.id,pageId:r.checkpointTask.pageId,phase:r.checkpointTask.phase,startedAt:r.checkpointTask.startedAt}:null,pages:[...r.pages.values()].flatMap(p=>{const contents=this.pageContents(p);return contents?[{pageId:p.pageId,targetId:p.targetId,...this.hostIdentity(p),url:contents.getURL(),title:contents.getTitle(),generation:p.navigationGeneration,inspecting:!!p.capture?.inspecting,openerPageId:p.openerPageId}]:[];}),selectedPageId:r.selectedPageId,validationStartGrant:this.validationStartGrant({runId:r.id}).grant,handoff:r.handoff,selection:r.selection}:null,connection:this.connection};}
   createProject(body:any){return this.management.createProject(body);}
   updateProject(body:any){return this.management.updateProject(body);}
   createProfile(body:any){return this.management.createProfile(body);}
@@ -814,9 +833,10 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     const r=this.required();ensure(body.runId===r.id,'Run is not active',409);
     return {grant:r.controller==='human'&&!r.locked&&!r.stopping&&!r.ending&&!this.validationLaunch?this.validationGrants.available(this.grantScope()):null};
   }
-  async scriptInputs(directory:string){
+  async scriptInputs(directory:string,projectId?:string){
+    const delivery=this.projects.find(p=>(!projectId||p.id===projectId)&&p.scriptDirectory===directory&&p.delivery)?.delivery;
+    if(!delivery)await checkManualDirectory(this.root,directory);
     const fingerprint=await fingerprintWorkflow(directory,this.dependencyLockPath);
-    const delivery=this.projects.find(p=>p.scriptDirectory===directory&&p.delivery)?.delivery;
     if(delivery)ensure(fingerprint.standalone==='collect.mjs'&&fingerprint.files[0]?.sha256===delivery.sha256,'交付脚本已被修改，请重新交付',409);
     const loaded=await loadWorkflow(directory);
     const header=await readHeader(loaded.entryPath,loaded.manifest.inputSchema);
@@ -826,7 +846,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
   protected async grantBinding(r:ActiveRun<I,V,S>,input:unknown):Promise<ValidationStartBinding>{
     const scope=this.grantScope();ensure(scope?.runId===r.id&&scope.directory,'Register the workflow directory in the project first',409);
     const directory=scope.directory;
-    const {loaded,header,scriptFingerprint}=await this.scriptInputs(directory);if(header)input=resolveInputs(header,input,'grant').input;
+    const {loaded,header,scriptFingerprint}=await this.scriptInputs(directory,r.projectId);if(header)input=resolveInputs(header,input,'grant').input;
     ensure(this.active===r&&JSON.stringify(this.grantScope())===JSON.stringify(scope),'Browser identity or workflow registration changed during authorization',409);
     return {...scope,directory,workflowId:loaded.manifest.workflowId,workflowSha256:scriptFingerprint,inputSha256:fingerprintInput(canonicalValidationInput(input))};
   }
@@ -874,7 +894,8 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     try{
       const directory=options.localTrial?.directory??this.projects.find(p=>p.id===(original?.projectId??body.projectId))?.scriptDirectory;
       ensure(directory,'Register the workflow directory in the project first');
-      const {header,scriptFingerprint}=await this.scriptInputs(directory);
+      const {header,scriptFingerprint}=await this.scriptInputs(directory,original?.projectId??body.projectId);
+      if(body.authorizationId)this.checkExecutionVersion(body.authorizationId,body.projectId,scriptFingerprint);
       ensure(this.active===original,'Validation context changed',409);
       if(body.scriptFingerprint!==undefined||(header&&!options.requireGrant&&!options.localTrial&&!body.authorizationId))ensure(body.scriptFingerprint===scriptFingerprint,'脚本已变化，请刷新参数并重新确认',409);
       const raw=structuredClone(body.input===undefined?{}:body.input);
@@ -892,6 +913,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
       if(launch.grant)this.assertGrantSource(launch.grant);
       launch.abort.signal.throwIfAborted();return await this.launchValidation(body,launch);
     }catch(error){
+      if(!this.workflow&&this.executingAuthorizationId===body.authorizationId)this.executingAuthorizationId=undefined;
       const r=this.active;
       if(!r&&!launch.claimed)await this.sessionAudit('validation-start-rejected',{stage:'preflight',validationId:launch.validationId,projectId:body.projectId,error:String(error).slice(0,512)},launch.validationId).catch(()=>console.warn('Validation rejection audit failed'));
       if(r&&(!original||r===original||r.id===launch.validationRunId)){
@@ -919,6 +941,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     ensure(directory===body.registeredDirectory,'脚本目录已变化',409);
     const registered=await this.management.readProject(project.id);
     ensure(registered.revision===project.revision,'项目配置已改变，请刷新后重试',409);
+    if(body.authorizationId)this.checkExecutionVersion(body.authorizationId,project.id,body.scriptFingerprint);
     const loginBinding=loginForRun(registered,this.profiles,profileId,directory,body.executionMode,body.startUrl);
     if(loginBinding){
       ensure(body.profileId===profileId&&body.projectId===project.id&&(!old||old.store.manifest.kind==='validate'),'请先结束人工示范并选择绑定环境',409);
@@ -938,7 +961,10 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     if(retained)ensure(p===retained&&p.pageId===body.pageId&&p.navigationGeneration===body.generation,'Current-page target changed before execution',409);
     await r.store.updateManifest({executionMode:body.executionMode,executionStart:{pageId:p.pageId,generation:p.navigationGeneration,url:p.page.url(),profileReused:true}});
     const targetLease=r.leaseEpoch;
-    const verifyTarget=()=>{launch.abort.signal.throwIfAborted();ensure(this.active===r&&r.selectedPageId===launch.target!.pageId&&p.targetId===launch.target!.targetId&&p.navigationGeneration===launch.target!.generation&&r.leaseEpoch===targetLease&&r.controller==='agent'&&!r.stopping,'Validation startup lost its authorized target or lease',409);};
+    const verifyTarget=(fingerprint:string=body.scriptFingerprint)=>{
+      launch.abort.signal.throwIfAborted();
+      if(body.authorizationId)this.checkExecutionVersion(body.authorizationId,r.projectId,fingerprint);
+      ensure(this.active===r&&r.selectedPageId===launch.target!.pageId&&p.targetId===launch.target!.targetId&&p.navigationGeneration===launch.target!.generation&&r.leaseEpoch===targetLease&&r.controller==='agent'&&!r.stopping,'Validation startup lost its authorized target or lease',409);};
     verifyTarget();r.execution='running';
     const id=launch.validationId,record:ValidationRecord={id,runId:r.id,projectId:r.projectId,profileId:r.profileId,directory,executionMode:body.executionMode,status:'starting',startedAt:now()};this.validations.unshift(record);
     const context:ValidationLifecycleContext={validationId:id,runId:r.id,projectId:r.projectId,profileId:r.profileId,directory};
@@ -947,7 +973,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     let finishStartup!:()=>void;const startup={abort:launch.abort,gate:undefined as GateTransport|undefined,done:new Promise<void>(resolve=>{finishStartup=resolve;}),finish:()=>finishStartup()};this.workflowStarting=startup;
     try{const gate=new GateTransport(await SocketTransport.connect(this.endpoint,startup.abort.signal),{onCommand:command=>this.gateCommand(p,command),onConflict:conflict=>{void r.store!.appendEvent({type:'control-conflict',source:'runner',data:{validationId:id,pageId:p.pageId,...conflict}}).catch(error=>console.error('Could not persist runner control conflict',error));},onClosed:details=>{void r.store!.appendEvent({type:'operation-transport-closed',source:'runner',data:{validationId:id,pageId:p.pageId,...details}}).catch(error=>console.error('Could not persist runner transport closure',error));}});startup.gate=gate;startup.abort.signal.throwIfAborted();ensure(this.active===r&&r.controller==='agent'&&!r.locked,'Workflow startup lost control',409);this.workflow=await startWorkflow({loginBinding,archive:{root:path.join(this.root,'daily-results'),task:project.id,attempt:id,environment:profileId},directPopups:launch.localTrial?.directPopups,workerEnvironment:this.workerEnvironment(),directory,input:body.submittedInput,expectedFingerprint:body.scriptFingerprint,targetId:p.targetId,transport:gate,dependencyLockPath:this.dependencyLockPath,startupSignal:startup.abort.signal,
       ...(fixed?{execution:{binding:fixed.binding,datasets:fixed.datasets,saveStep:(event:Parameters<ManagedExecution['saveStep']>[0])=>fixed!.saveStep(event)},snapshotDirectory:fixed.snapshotDirectory}:{}),selection:body.selection,
-      beforeWorker:async prepared=>{verifyTarget();if(launch.localTrial)ensure(fileDigest(prepared.fingerprintBefore.files)===launch.localTrial.hash,'Local trial snapshot changed',409);await fixed?.prepared(prepared);if(launch.grant){ensure(prepared.manifest.workflowId===launch.grant.workflowId&&prepared.fingerprintBefore.sha256===launch.grant.workflowSha256&&prepared.inputSha256===launch.grant.inputSha256,'Workflow or input changed after authorization',409);await r.store!.appendEvent({type:'validation-start-grant-applied',source:'runner',data:{grantId:launch.grant.grantId,authorizationRunId:launch.grant.runId,validationRunId:r.id,validationId:id}});}Object.assign(record,await registerValidation(r.store,record,prepared));this.onChanged();await this.observeValidation('registered-before-worker',context,startup.abort.signal);verifyTarget();},
+      beforeWorker:async prepared=>{verifyTarget(prepared.fingerprintBefore.sha256);if(launch.localTrial)ensure(fileDigest(prepared.fingerprintBefore.files)===launch.localTrial.hash,'Local trial snapshot changed',409);await fixed?.prepared(prepared);if(launch.grant){ensure(prepared.manifest.workflowId===launch.grant.workflowId&&prepared.fingerprintBefore.sha256===launch.grant.workflowSha256&&prepared.inputSha256===launch.grant.inputSha256,'Workflow or input changed after authorization',409);await r.store!.appendEvent({type:'validation-start-grant-applied',source:'runner',data:{grantId:launch.grant.grantId,authorizationRunId:launch.grant.runId,validationRunId:r.id,validationId:id}});}Object.assign(record,await registerValidation(r.store,record,prepared));this.onChanged();await this.observeValidation('registered-before-worker',context,startup.abort.signal);verifyTarget();},
       onStarted:async(nodeVersion,signal)=>{await r.store!.appendEvent({type:'validation-running',source:'runner',data:{id,runId:r.id,startEventId:record.recovery?.startEventId,nodeVersion}});await this.observeValidation('running',context,signal);},hooks:{
        checkpoint:async(key,details,signal,hostScope)=>{
          const generation=p.navigationGeneration;

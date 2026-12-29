@@ -6,10 +6,10 @@ import { EvidenceError } from './contracts';
 
 export const hashBytes = (data: Uint8Array | string): string => createHash('sha256').update(data).digest('hex');
 export const jsonBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), 'utf8');
-export async function atomicJson(file: string, value: unknown): Promise<void> {
-  await atomicFile(file, Buffer.from(`${JSON.stringify(value, null, 2)}\n`));
+export async function atomicJson(file: string, value: unknown, beforeRename?: () => void): Promise<void> {
+  await atomicFile(file, Buffer.from(`${JSON.stringify(value, null, 2)}\n`), beforeRename);
 }
-export async function atomicFile(file: string, data: Uint8Array): Promise<void> {
+export async function atomicFile(file: string, data: Uint8Array, beforeRename?: () => void): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true });
   const temporary = `${file}.${randomUUID()}.tmp`;
   const handle = await fs.open(temporary, 'wx');
@@ -18,6 +18,7 @@ export async function atomicFile(file: string, data: Uint8Array): Promise<void> 
     // Windows readers may briefly deny replacement. Keep the synced file and old target intact.
     const retryDelays = [25, 50, 100, 200, 400, 400];
     for (let attempt = 0; ; attempt++) {
+      beforeRename?.();
       try { await fs.rename(temporary, file); break; }
       catch (error) {
         const code = (error as NodeJS.ErrnoException).code;

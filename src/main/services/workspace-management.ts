@@ -6,7 +6,7 @@ import { atomicJson, safeFile } from '@/evidence/files';
 import { ensure, now, StudioError } from '@/shared/errors';
 import { ManagementReceipts, readWorkspaceManifest, type ReceiptDirectory } from '@/shared/workspace-storage';
 
-import {checkScriptMetadata,retainPrevious,verifyPrevious,type PreviousScript,type scriptUsage} from './script-recovery';
+import {checkManualDirectory,checkScriptMetadata,retainPrevious,verifyPrevious,type PreviousScript,type scriptUsage} from './script-recovery';
 import {bindLogin,type LoginBinding} from '@/shared/login-binding';
 export interface ScriptDelivery {
   id: string; profileId: string; configRevision: number; runId?: string;
@@ -43,7 +43,7 @@ interface ManagementState {
 }
 export interface WorkspaceManagementHost {
   root: string; runtimeProvider?:RuntimeProvider; projects: Project[]; profiles: Profile[]; state(): ManagementState;
-  scriptUsage?(projectId:string,directory:string,filesHash:string):ReturnType<typeof scriptUsage>;
+  scriptUsage?(projectId:string,directory:string,filesHash:string,validationId?:string):ReturnType<typeof scriptUsage>;
   taskAuthorizations?(projectId: string): Array<{ authorizationId: string; profileId?: string; status: string }>;
   onChanged?(): void;
 }
@@ -52,8 +52,8 @@ interface Workspace extends ReceiptDirectory {
   [key: string]: unknown;
 }
 interface Command { operationId?: string; expectedRevision?: number; [key: string]: unknown }
-/** Optional caller authority gate; invoked synchronously at this queue's start.
- * Once started, an atomic transaction is allowed to finish, not falsely rolled back. */
+/** Check authority at queue entry and immediately before each replacement attempt.
+ * A successful atomic replacement is final even if authority changes afterwards. */
 export interface ManagementExecutionGate { start<T>(operation: () => T): T; beforeCommit?():void }
 const clone = <T,>(value: T): T => structuredClone(value);
 const record = (value: unknown): value is Record<string, any> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -121,17 +121,21 @@ export class WorkspaceManagement {
       const candidate = clone(current), result = { ...await apply(candidate), operationId };
       candidate.workspaceRevision = (current.workspaceRevision ?? 0) + 1;
       await this.receipts.append(candidate, operationId, fingerprint, result);
-      gate?.beforeCommit?.();
-      await this.write(this.file, candidate);
+      const beforeCommit = gate?.beforeCommit?.bind(gate);
+      beforeCommit?.();
+      await this.write(this.file, candidate, beforeCommit);
       this.publish(candidate); this.host.onChanged?.(); return clone(result);
     };
     const pending = this.tail.then(() => gate ? gate.start(execute) : execute());
     this.tail = pending.catch(() => {}); return pending;
   }
   createProject(body: Command) {
-    return this.transaction('createProject', body, value => {
+    return this.transaction('createProject', body, async value => {
       const project: Project = { id: randomUUID(), name: text(body.name, 'Project name', 200, true), objective: text(body.objective ?? '', 'Project description', 4000), createdAt: now(), revision: 1, lifecycle: 'active' };
-      if (body.scriptDirectory) project.scriptDirectory = path.resolve(text(body.scriptDirectory, 'Script directory', 4096));
+      if (body.scriptDirectory) {
+        project.scriptDirectory = path.resolve(text(body.scriptDirectory, 'Script directory', 4096));
+        await checkManualDirectory(this.host.root, project.scriptDirectory);
+      }
       value.projects.push(project); return project;
     });
   }
@@ -143,6 +147,7 @@ export class WorkspaceManagement {
       if (body.scriptDirectory !== undefined) {
         const directory = body.scriptDirectory === null || body.scriptDirectory === '' ? undefined : path.resolve(text(body.scriptDirectory, 'Script directory', 4096));
         if (directory !== project.scriptDirectory) {
+          if (directory) await checkManualDirectory(this.host.root, directory);
           await retainPrevious(this.host,project);
           delete project.delivery;
           if(directory && directory===project.previousScript?.directory)delete project.previousScript;
@@ -205,8 +210,10 @@ export class WorkspaceManagement {
         ensure(binding.directory===project.scriptDirectory||binding.directory===previous.directory,'请先核对登录绑定目录',409);
         ensure(bindLogin({...project,scriptDirectory:previous.directory},value.profiles,binding).configRevision===binding.configRevision,'登录环境配置已变化，请先重新绑定',409);
       }
+      if (project.previousScript?.completedValidationId && !previous.completedValidationId)
+        project.retentionNotice = '原成功运行记录已无法核对，恢复时仅核对了脚本文件，请重新运行。';
+      else delete project.retentionNotice;
       delete project.previousScript;
-      delete project.retentionNotice;
       project.scriptDirectory=previous.directory;
       project.delivery=previous.delivery;
       if(binding)project.loginBinding=bindLogin(project,value.profiles,binding);

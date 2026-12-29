@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fingerprintInput, fingerprintWorkflow, loadWorkflow } from '@/runner/fingerprint';
 import { dailySummary } from '@/runner/result-archive';
@@ -41,6 +42,26 @@ function validDelivery(root: string, delivery: unknown, directory: unknown) {
   );
 }
 
+// Both outstanding and retained deliveries must keep their environment and hash checks.
+export async function checkManualDirectory(root: string, directory: string) {
+  function check(base: string, candidate: string) {
+    const first = path.relative(base, candidate).split(path.sep)[0];
+    ensure(
+      !/^(?:script|incoming)-[a-f0-9-]{36}$/i.test(first),
+      '交付目录不能手动登记，请恢复原版本或重新交付。',
+      409,
+    );
+  }
+  check(root, directory);
+  try {
+    const [base, candidate] = await Promise.all([realpath(root), realpath(directory)]);
+    check(base, candidate);
+  } catch (error) {
+    // Manual registration can precede creation of the directory. Check again on use.
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+}
+
 export function checkScriptMetadata(root: string, project: Project) {
   if (project.delivery !== undefined)
     ensure(
@@ -80,12 +101,14 @@ export function scriptUsage(
   projectId: string,
   directory: string,
   filesHash: string,
+  validationId?: string,
 ) {
   const attempts = records.filter(
     (r) =>
       r.projectId === projectId &&
       r.directory === directory &&
-      r.executionMode !== 'current-page-test',
+      r.executionMode === 'from-start-validation' &&
+      (validationId === undefined || r.id === validationId),
   );
   const completed = attempts
     .filter((r) => {
@@ -118,9 +141,29 @@ export function scriptUsage(
   return { attempted: attempts.length > 0, completedValidationId: completed?.id };
 }
 
+// The workspace stores a reference, not proof. Present only what the current
+// validation catalog can still verify without mutating the persisted pointer.
+export function recoveryView(host: WorkspaceManagementHost, project: Project): Project {
+  const previous = project.previousScript;
+  if (!previous?.completedValidationId) return project;
+  const usage = host.scriptUsage?.(
+    project.id,
+    previous.directory,
+    previous.filesHash,
+    previous.completedValidationId,
+  );
+  if (usage?.completedValidationId === previous.completedValidationId) return project;
+  return {
+    ...project,
+    previousScript: { ...previous, completedValidationId: undefined },
+    retentionNotice: '原成功运行记录已无法核对，仅保留静态脚本版本，恢复后请重新运行。',
+  };
+}
+
 async function inspect(root: string, directory: string, delivery?: ScriptDelivery) {
   ensure(path.isAbsolute(directory), '原脚本目录无效', 409);
   if (delivery) await deliverySource(root, delivery, directory);
+  else await checkManualDirectory(root, directory);
   const loaded = await loadWorkflow(directory);
   const before = await fingerprintWorkflow(directory);
   const header = await readHeader(loaded.entryPath, loaded.manifest.inputSchema);
@@ -186,5 +229,5 @@ export async function verifyPrevious(host: WorkspaceManagementHost, project: Pro
     '旧脚本内容已改变，不能恢复。当前脚本未变更。',
     409,
   );
-  return previous;
+  return recoveryView(host, project).previousScript!;
 }
