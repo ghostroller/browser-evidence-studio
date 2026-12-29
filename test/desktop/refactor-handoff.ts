@@ -9,6 +9,7 @@ import type { Studio } from '@/main/services/studio';
 import type { FixedTaskAccess } from '@/main/services/fixed-task-handoff';
 import { safeFile } from '@/evidence/files';
 import { makeDispatch } from '@/main/services/dispatch';
+import { selectWorkspaceProject } from './ui-layout';
 import { ArchiveReplayService } from '@/replay/service';
 import { SourceModel } from '@/replay/source-model';
 import { assessAt39Completion, inspectAt39Delivery } from './at39-acceptance';
@@ -46,6 +47,7 @@ export async function runRefactorHandoffScenario(studio: Studio, siteUrl: string
     }`);
     const project = await studio.createProject({ name: 'Fixed handoff smoke', objective: 'Discover and execute a fixed task', scriptDirectory: directory });
     const profile = await studio.createProfile({ projectId: project.id, name: 'Handoff synthetic profile' });
+    await selectWorkspaceProject(studio, project.id);
     await studio.startRun({ projectId: project.id, profileId: profile.id, url: siteUrl + '/lab' });
     const run = studio.required(), page = studio.current();
     await page.page.waitForSelector('#lab-result'); await page.capture!.flush();
@@ -65,10 +67,18 @@ export async function runRefactorHandoffScenario(studio: Studio, siteUrl: string
         rules: [{ type: 'min-rows', count: 1 }], fieldIds: ['result-text'] } },
     ] }, 'ui');
     assert.equal(edited.status, 'saved');
+    // Publish sealed evidence. Legacy run-scoped HTTP calls need a separate
+    // active recording on the same managed page.
+    const sourceRunId = run.id;
+    await studio.seal();
     const revision = await dispatch('publishMaterialDraft', { projectId: project.id, draftId: draft.draftId,
       expectedDraftRevision: edited.draft.draftRevision }, 'ui');
+    await studio.startRun({ projectId: project.id, profileId: profile.id });
+    const live = studio.required();
+    assert.notEqual(live.id, sourceRunId);
+    assert.equal(studio.current().targetId, page.targetId);
     const grant = await dispatch('authorizeTask', { projectId: project.id, profileId: profile.id, sessionId: studio.state().session!.sessionId,
-      leaseEpoch: run.leaseEpoch, pageIds: [page.pageId], origins: [new URL(siteUrl).origin],
+      leaseEpoch: live.leaseEpoch, pageIds: [page.pageId], origins: [new URL(siteUrl).origin],
       capabilities: ['materials-read', 'materials-edit', 'history-read', 'page-read', 'page-act', 'page-create', 'execute', 'results-read', 'handoff-export'],
       durationMs: 300_000, maxOperations: 300 }, 'ui');
     authorizationId = grant.authorizationId;
@@ -96,7 +106,14 @@ export async function runRefactorHandoffScenario(studio: Studio, siteUrl: string
     const hiddenDetail = await dispatch('checkpoint', { key: 'handoff-hidden-detail', title: 'Hidden detail capture' }, 'ui');
     assert.equal(hiddenDetail.metadata?.artifacts?.[0]?.captureStatus, 'complete', JSON.stringify(hiddenDetail.metadata?.artifacts?.[0]));
     assert.equal(hiddenDetail.metadata?.artifacts?.[1]?.captureStatus, 'complete', 'Hidden detail DOM should be captured');
-    await ui.executeJavaScript(`([...document.querySelectorAll('button')].find(item=>item.textContent?.trim()==='返回工作台'))?.click()`);
+    await until(() => ui.executeJavaScript(`(() => {
+      const close = [...document.querySelectorAll('.overlay-heading button')].find(item =>
+        item.getClientRects().length && !item.disabled && item.getAttribute('aria-label') === '返回工作台');
+      if (!close) return false;
+      close.click();
+      return true;
+    })()`), Boolean, 'visible handoff close button');
+    await until(async () => studio.current().view.getVisible(), Boolean, 'native page after handoff');
     const handoffs = await readdir(path.join(studio.root, 'projects', project.id, 'handoffs'));
     assert.equal(handoffs.length, 1);
     const handoffDir = path.join(studio.root, 'projects', project.id, 'handoffs', handoffs[0]);
