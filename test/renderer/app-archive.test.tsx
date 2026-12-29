@@ -118,6 +118,144 @@ test('registered projects default to daily execution without initializing an edi
   expect(call.mock.calls.some(([method])=>method==='workingMaterialDraft'||method==='materialRevisions')).toBe(false);
 });
 
+test('recording, sealing and tutorial preview do not consult legacy evidence until a receipt tab is requested', async () => {
+  stubLayout();
+  let sealed = false;
+  const active = {id:runA,projectId:'project-1',profileId:'profile-1',controller:'human',execution:'ready',capture:'recording',pages:[]};
+  const call=vi.fn(async(method:string)=>{
+    if(method==='state')return {...state,runs:[{...state.runs[0],status:sealed?'sealed':'recording'}],active:sealed?null:active};
+    if(method==='seal'){sealed=true;return {status:'sealed'};}
+    if(method==='history')return history(runA,'A');
+    if(method==='presentation'||method==='narration')return;
+    return emptyWorkspace(method);
+  });
+  setTestWorkbenchClient({call,bounds:vi.fn()});
+  render(<ThemeProvider initial={{theme:'light',layout:{}}}><App/></ThemeProvider>);
+  fireEvent.click(await screen.findByRole('button',{name:'结束并封存'}));
+  const tutorial=await screen.findByRole<HTMLButtonElement>('button',{name:'导出示范教程'});
+  await waitFor(()=>expect(tutorial.disabled).toBe(false));
+  fireEvent.click(tutorial);
+  const dialog = within(await screen.findByRole('dialog'));
+  await dialog.findByText('离线教程');
+  expect(call.mock.calls.some(([method])=>['history','workingMaterialDraft','materialRevisions'].includes(method))).toBe(false);
+  fireEvent.mouseDown(dialog.getByRole('tab',{name:'原件收据'}),{button:0,ctrlKey:false});
+  await dialog.findByText('A 保存点');
+  expect(call).toHaveBeenCalledWith('history',{runId:runA});
+});
+
+test('ordinary results allow review without a demonstration or a history read, keeping original access',async()=>{
+  stubLayout();
+  let available = false;
+  const ordinary = {id:'ordinary',runId:runA,projectId:'project-1',profileId:'profile-1',status:'completed',startedAt:'2026-12-29T11:00:00Z'};
+  const call=vi.fn(async(method:string)=>{
+    if(method==='state')return {...state,projects:[{...state.projects[0],scriptDirectory:'registered'}],validations:[ordinary]};
+    if(method==='workflowInputSchema')return {schema:null,entryKind:'standalone',scriptFingerprint:'code'};
+    if(method==='validation')return {...ordinary,result:{durationMs:1,output:{count:1},validation:{requirements:[],overall:'not-run',executionVerdict:'pass',versionVerdict:'pass'}}};
+    if(method==='reviews')return {items:[]};
+    if(method==='history'){
+      if(!available)throw new Error('synthetic receipt unavailable');
+      return history(runA,'A');
+    }
+    if(method==='presentation')return;
+    return emptyWorkspace(method);
+  });
+  setTestWorkbenchClient({call,bounds:vi.fn()});
+  render(<ThemeProvider initial={{theme:'light',layout:{}}}><App/></ThemeProvider>);
+  await screen.findByText(/普通脚本/);
+  fireEvent.click(screen.getByText('查看本次结果'));
+  const dialog = within(await screen.findByRole('dialog'));
+  await dialog.findByText('当前验收尚无人工判定。');
+  expect(dialog.queryByLabelText('同项目人工示范')).toBeNull();
+  expect(dialog.getByText('执行版本')).toBeTruthy();
+  expect(call.mock.calls.some(([method])=>['history','checkpoints','materialRevisions','workingMaterialDraft'].includes(method))).toBe(false);
+  fireEvent.mouseDown(dialog.getByRole('tab',{name:'原件收据'}),{button:0,ctrlKey:false});
+  await dialog.findByText(/synthetic receipt unavailable/);
+  expect(dialog.queryByText(/没有 checkpoint/)).toBeNull();
+  expect(call).toHaveBeenCalledWith('history',{runId:runA});
+  available=true;
+  fireEvent.click(dialog.getByText('重新读取原件'));
+  await dialog.findByText('A 保存点');
+});
+
+test('an unavailable working copy does not block archive reads or returning to a daily task',async()=>{
+  stubLayout();
+  const call=vi.fn(async(method:string)=>{
+    if(method==='state')return state;
+    if(method==='presentation')return;
+    if(method==='workingMaterialDraft')throw new Error('synthetic draft unavailable');
+    return emptyWorkspace(method);
+  });
+  setTestWorkbenchClient({call,bounds:vi.fn()});
+  render(<ThemeProvider initial={{theme:'light',layout:{}}}><App/></ThemeProvider>);
+  const tools=await screen.findByRole<HTMLButtonElement>('button',{name:'更多工具'});
+  await waitFor(()=>expect(tools.disabled).toBe(false));
+  fireEvent.click(tools);
+  await screen.findByText(/synthetic draft unavailable/);
+  fireEvent.mouseDown(screen.getByRole('tab',{name:'存档'}),{button:0,ctrlKey:false});
+  await waitFor(()=>expect(call.mock.calls.filter(([method])=>method==='materialRevisions')).toHaveLength(1));
+  fireEvent.click(await screen.findByRole('button',{name:'原始录制'}));
+  await screen.findByRole('heading',{level:4,name:new RegExp(runA)});
+  fireEvent.click(screen.getByRole('button',{name:'制作新任务'}));
+  await waitFor(()=>expect(screen.queryByText('存档中心')).toBeNull());
+  expect(screen.getByRole('button',{name:'导出示范教程'})).toBeTruthy();
+});
+
+test('opening run tools lists versions once and only opens the working copy on demand',async()=>{
+  stubLayout();
+  const fixed={revisionId:'fixed-a',contentHash:'stored-hash',status:'available',name:'Fixed A'};
+  const call=vi.fn(async(method:string)=>{
+    if(method==='state')return {...state,projects:[{...state.projects[0],scriptDirectory:'registered'}]};
+    if(method==='workflowInputSchema')return {schema:null,entryKind:'standalone',scriptFingerprint:'code'};
+    if(method==='materialRevisions')return {items:[fixed]};
+    if(method==='presentation')return;
+    return emptyWorkspace(method);
+  });
+  setTestWorkbenchClient({call,bounds:vi.fn()});
+  render(<ThemeProvider initial={{theme:'light',layout:{}}}><App/></ThemeProvider>);
+  await screen.findByText(/普通脚本/);
+  fireEvent.click(screen.getByRole('button',{name:'更多工具'}));
+  await screen.findByRole('option',{name:/Fixed A/});
+  expect(call.mock.calls.some(([method])=>['materialDrafts','workingMaterialDraft','previewImplementation'].includes(method))).toBe(false);
+  fireEvent.change(screen.getByLabelText('固定任务资料版本'),{target:{value:'fixed-a'}});
+  fireEvent.click(screen.getByText('打开实现映射'));
+  const mapping=await screen.findByRole<HTMLButtonElement>('button',{name:'读取实现器映射'});
+  await waitFor(()=>expect(mapping.disabled).toBe(false));
+  expect(call.mock.calls.filter(([method])=>method==='workingMaterialDraft')).toHaveLength(1);
+  expect(call.mock.calls.filter(([method])=>method==='materialRevisions')).toHaveLength(1);
+  expect(call.mock.calls.some(([method])=>method==='previewImplementation')).toBe(false);
+  fireEvent.click(screen.getByRole('button',{name:'运行已有任务'}));
+  await waitFor(()=>expect(screen.queryByText('读取实现器映射')).toBeNull());
+  expect((screen.getByLabelText('固定任务资料版本') as HTMLSelectElement).value).toBe('fixed-a');
+  expect(document.querySelector('.material-workbench')).toBeNull();
+});
+
+test('history selection opens the editor for the last active recording after an external seal', async () => {
+  stubLayout();
+  let changed=()=>{}, sealed=false;
+  const call=vi.fn(async(method:string)=>{
+    if(method==='state')return {...state,projects:[{...state.projects[0],scriptDirectory:'registered'}],
+      runs:[{...state.runs[0],kind:'validate',status:sealed?'sealed':'recording'}],
+      active:sealed?null:{id:runA,projectId:'project-1',profileId:'profile-1',controller:'human',execution:'ready',capture:'recording',pages:[]}};
+    if(method==='workflowInputSchema')return {schema:null,entryKind:'standalone',scriptFingerprint:'code'};
+    if(method==='presentation')return;
+    if(method==='history')return history(runA,'A');
+    return emptyWorkspace(method);
+  });
+  setTestWorkbenchClient({call,bounds:vi.fn(),onChanged:listener=>{changed=listener;return ()=>{};}});
+  render(<ThemeProvider initial={{theme:'light',layout:{}}}><App/></ThemeProvider>);
+  await screen.findByText(/普通脚本/);
+  sealed=true;changed();
+  await waitFor(()=>expect(screen.queryByText('结束并封存')).toBeNull());
+  fireEvent.click(screen.getByRole('button',{name:'更多工具'}));
+  expect(screen.getByText('打开实现映射')).toBeTruthy();
+  fireEvent.click(screen.getByText('选取元素（历史页）'));
+  await screen.findByRole('button',{name:'新增保存点'});
+  expect(call.mock.calls.some(([method])=>method==='history')).toBe(false);
+  fireEvent.click(screen.getByText('打开证据时间线'));
+  await screen.findByText('A 保存点');
+  expect(call).toHaveBeenCalledWith('history',{runId:runA});
+});
+
 test('a slow ordinary report cannot replace the subsequently selected fixed execution', async () => {
   stubLayout();
   const later = deferred<unknown>();

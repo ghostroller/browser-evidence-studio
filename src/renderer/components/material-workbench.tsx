@@ -229,6 +229,13 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
     storage.setItem(`bes.activeDraft.${snapshot.projectId}`,snapshot.draftId);
   };
   const call = useMemo(() => scopedMaterialCall(client, projectId), [client, projectId]);
+  const refreshCatalog = useCallback(async (token: number) => {
+    const next = await call('materialCatalog');
+    if (token === listRequest.current && ownsSession()) {
+      catalogSession.current = editorSessionId;
+      setCatalog(next);
+    }
+  }, [call, editorSessionId]);
   const refreshLists = useCallback(async () => {
     if(!ownsSession())return;
     const token = ++listRequest.current;
@@ -236,9 +243,12 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
       call('materialDrafts', { limit: 50, maxBytes: 24576 }), call('materialRevisions', { limit: 50, maxBytes: 24576 }),
     ]);
       await client.waitAfterWrite?.(nextRevisions);
-      if (token === listRequest.current && ownsSession()) { setDrafts(nextDrafts); void call('materialCatalog').then(value=>{if(token===listRequest.current&&ownsSession()){catalogSession.current=editorSessionId;setCatalog(value);}}).catch(failure=>{if(ownsSession())setError(String(failure));}); setRevisions({...nextRevisions,items:[...nextRevisions.items].sort((a:any,b:any)=>String(b.createdAt).localeCompare(String(a.createdAt)))}); }
+      if (token !== listRequest.current || !ownsSession()) return;
+      setDrafts(nextDrafts);
+      setRevisions(nextRevisions);
+      await refreshCatalog(token);
     } catch (failure) { if (token === listRequest.current && ownsSession()) setError(String(failure)); }
-  }, [call, projectId, editorSessionId]);
+  }, [call, refreshCatalog, editorSessionId]);
   const loadCollection = useCallback(async (selected: Draft, collection: Collection, token: number, cursor?: string) => {
     if(!ownsSession()||selectionRequest.current!==token)return;
     const result: Page<any> = await call('materialCollection', { kind: 'draft', draftId: selected.draftId, collection, cursor, limit: 50, maxBytes: EDITOR_COLLECTION_BYTES });
@@ -304,11 +314,24 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
     ++revisionRequest.current;setViewedRevision(null);setViewedPages(empty());
     draftRef.current = null; setDraft(null); setDrafts({ items: [], outputTruncated: false }); setRevisions({ items: [], outputTruncated: false });
     setPages(empty()); resetEditor(); setPending(''); setError(''); unknownEditRef.current=false;setUnknownEdit(false);setVerifiedResult(null);
-    if(projectId)void refreshLists();
     const bootstrap=selectionRequest.current;
     if(projectId)void call("workingMaterialDraft").then(async value=>{await client.waitAfterWrite?.(value);if(ownsSession()&&selectionRequest.current===bootstrap)return openDraft(value.draftId);}).catch(failure=>{if(ownsSession()&&selectionRequest.current===bootstrap)setError(String(failure));}).finally(()=>{if(ownsSession()){bootstrapContext.current.complete=true;setBootstrapPending(false);}});
     return () => { activeSession.current=false;++listRequest.current; ++selectionRequest.current; ++writeRequest.current; };
-  }, [projectId, refreshLists]);
+  }, [projectId, call, editorSessionId]);
+  const archiveOpen = view === 'archives';
+  const needsCatalog = archiveOpen || !!draft;
+  useEffect(() => {
+    if (!projectId || !needsCatalog) return;
+    if (archiveOpen) void refreshLists();
+    else {
+      // Only the current copy's display name is needed outside the archive.
+      const token = ++listRequest.current;
+      void refreshCatalog(token).catch(failure => {
+        if (token === listRequest.current && ownsSession()) setError(String(failure));
+      });
+    }
+    return () => { ++listRequest.current; };
+  }, [archiveOpen, needsCatalog, projectId, refreshLists, refreshCatalog, refreshToken]);
   useEffect(()=>{
     if(!draft||draftRef.current?.draftId!==draft.draftId||scopeRef.current!==projectId)return;
     try{persistSnapshot(currentSnapshot(draft));}
@@ -324,7 +347,6 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
     const selected=draftRef.current, token=selectionRequest.current, read=++refreshRead.current, activity=editorActivity.current;
     let live=true;
     void (async()=>{
-      await refreshLists();
       const fresh=await call('materialDraft',{draftId:selected.draftId});
       if(!live||!ownsSession()||read!==refreshRead.current||token!==selectionRequest.current||pendingRef.current)return;
       if(fresh.draftRevision===selected.draftRevision)return;
@@ -355,7 +377,7 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
       setBriefObjective(fresh.taskBrief?.objective??'');setBriefScope(fresh.taskBrief?.scope??'');renderEntities(value=>value+1);
     })().catch(failure=>{if(live&&ownsSession())setError(String(failure));});
     return()=>{live=false;};
-  },[refreshToken,writable,pending,draft?.draftId,call,refreshLists]);
+  },[refreshToken,writable,pending,draft?.draftId,call]);
   const inspectUncertainResult=async()=>{
     const selected=draftRef.current,token=selectionRequest.current;
     if(!selected||!writable||!client.canEdit())return;
@@ -604,7 +626,6 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
       if(result.status!=='saved'){setRetryCapture({...request,stage:result.stage});setError([result.reason,result.error].filter(Boolean).join(' '));return;}setRetryCapture(null);
       draftRef.current=result.draft;setDraft(result.draft);
       await Promise.all(COLLECTIONS.map(collection=>loadCollection(result.draft,collection,token)));if(!current())return;
-      await refreshLists();if(!current())return;
       setCardId(result.card.id);setTitle(result.card.title);setNotes(result.card.notes);setKind(result.card.kind);setCardRequirementIds(result.card.requirementIds);setNewCardRequirement('');setAnnotationId('');setAnnotationTarget(null);setAnnotationText('');
       if(request.selection && request.selectionId && quickSelection.current===request.selectionId) {
         resetFieldForm(); setRequirementId('');setRequirementDescription('');setRulesJson('[]');
@@ -821,7 +842,10 @@ function MaterialWorkbenchEditor({ projectId, recordingId, position, selectedTar
   const prepareArchive=async()=>{if(publication.current){await publish();return;}const saved=await saveEditor();if(!saved)return;const impact=await call('prepareMaterialArchive',{draftId:saved.draftId});const open=impact.recordings.filter((item:any)=>['recording','sealing'].includes(item.status)).map((item:any)=>item.id);setArchiveImpact(open);setArchivePrompt(true);};
   const confirmArchive=async()=>{if(archiveImpact.length&&!nativeCall)throw new Error('存在尚未封存的录制，请在本实例的运行控制界面完成封存后刷新。');if(archiveImpact.length){const state=await callNative('state');if(archiveImpact.length!==1||state.active?.id!==archiveImpact[0]||state.active.projectId!==projectId)throw new Error('存在其他未封存录制，请先在对应环境完成收尾。');await callNative('seal');}setArchivePrompt(false);await publish();};
   const startCheckpoint=async()=>{if(captureDisabled)return;if(position){changeEditor(()=>{newCardAnchor.current=structuredClone(position);setCardId('');setTitle('保存点 '+new Date(position.sourceTimeMs).toLocaleTimeString());setNotes('');setKind('observation');setCardRequirementIds([]);setEditor('card');markDirty('card');});}else if(live)await recordCurrent();else if(onStartRecording){await onStartRecording();await recordCurrent();}else throw new Error(client.host==='browser'?'请先选择已封存录制的真实来源位置。':'请打开环境并开始录制，或暂停历史回放。');};
-  useEffect(()=>{if(transitionRef)transitionRef.current=async()=>{if(liveIntent)return false;if(archiveExit.current&&!archiveExit.current())return false;if(directoryWrite.current)await directoryWrite.current;return !!await saveEditor();};return()=>{if(transitionRef)transitionRef.current=null;};});
+  useEffect(()=>{if(transitionRef)transitionRef.current=async()=>{if(liveIntent)return false;if(archiveExit.current&&!archiveExit.current())return false;if(directoryWrite.current)await directoryWrite.current;
+    // A failed first read has no editable draft. It must not trap the user in tools.
+    if(!draftRef.current&&!pendingRef.current&&!dirty.current.size&&!unknownEditRef.current)return true;
+    return !!await saveEditor();};return()=>{if(transitionRef)transitionRef.current=null;};});
   useEffect(()=>{const key=(event:KeyboardEvent)=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();if(!viewedRevision&&!liveIntent)void saveEditor();}if(event.key==='Escape'&&liveIntent){setLiveIntent(null);void onCancelLive?.();}};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);});
   const fields = Object.values(entityCache.current.fields??{}) as MaterialField[];
   const cardFields=fields.filter(field=>field.checkpointId===cardId||field.examples?.some(example=>example.checkpointId===cardId)||card?.requirementIds.some(id=>currentRequirements.find(req=>req.id===id)?.fieldIds.includes(field.id)));
