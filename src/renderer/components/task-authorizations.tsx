@@ -38,16 +38,24 @@ type Props = {
   runs?: WorkbenchRunSummary[];
   projectId: string;
   tutorialRunId?: string;
+  deliveryOnly?: boolean;
+  profile?: WorkbenchState['profiles'][number];
   session?: WorkbenchState['session'];
   active?: WorkbenchState['active'];
-  project?: Pick<WorkbenchState['projects'][number], 'scriptDirectory'>;
+  project?: Pick<
+    WorkbenchState['projects'][number],
+    'scriptDirectory' | 'revision' | 'loginBinding' | 'delivery'
+  >;
   onChanged(): Promise<unknown>;
 };
 
 /** Do not carry a pending grant or an old page selection into a different handoff. */
 export function TaskAuthorizations(props: Props) {
   return (
-    <AuthorizationPanel key={JSON.stringify([props.projectId, props.tutorialRunId])} {...props} />
+    <AuthorizationPanel
+      key={JSON.stringify([props.projectId, props.tutorialRunId, props.deliveryOnly])}
+      {...props}
+    />
   );
 }
 
@@ -55,6 +63,8 @@ function AuthorizationPanel({
   runs = [],
   projectId,
   tutorialRunId,
+  deliveryOnly = false,
+  profile,
   session,
   project,
   onChanged,
@@ -62,6 +72,23 @@ function AuthorizationPanel({
   const client = useWorkbenchClient();
   const latest = latestDemonstration(runs, projectId);
   const tutorialOnly = tutorialRunId !== undefined;
+  const general = !tutorialOnly && !deliveryOnly;
+  const recent = latestDemonstration(runs, projectId, true);
+  const deliveryRun = recent?.status === 'sealed' ? recent.id : undefined;
+  const [initialScope] = useState(() =>
+    JSON.stringify([project?.revision, profile?.id, profile?.configRevision, deliveryRun]),
+  );
+  const [initialDeliveryId] = useState(project?.delivery?.id);
+  const installed =
+    deliveryOnly && !!project?.delivery && initialDeliveryId !== project.delivery.id;
+  const canDeliver =
+    !!project &&
+    !!profile &&
+    profile.projectId === projectId &&
+    profile.lifecycle !== 'disabled' &&
+    (!project.loginBinding || project.loginBinding.profileId === profile.id) &&
+    initialScope ===
+      JSON.stringify([project?.revision, profile?.id, profile?.configRevision, deliveryRun]);
   // Even in the global panel, never change the object behind an open authorization button.
   const [targetId] = useState(() => tutorialRunId ?? latest?.id);
   const target = runs.find(
@@ -179,7 +206,7 @@ function AuthorizationPanel({
     setRevisions([]);
     setRevisionCursor(undefined);
     setRevisionId('');
-    if (!projectId || tutorialOnly) return;
+    if (!projectId || !general) return;
     void client
       .call('materialRevisions', { projectId, limit: 50, maxBytes: 24576 })
       .then((page) => {
@@ -195,7 +222,7 @@ function AuthorizationPanel({
     return () => {
       ++revisionRequest.current;
     };
-  }, [client, projectId, tutorialOnly]);
+  }, [client, projectId, general]);
   useEffect(() => {
     const selected = pages.find((page) => page.pageId === session?.selectedPageId) || pages[0];
     if (!selected) {
@@ -215,7 +242,8 @@ function AuthorizationPanel({
     if (pending || !projectId) return;
     if (revoking) {
       if (revoking.projectId !== projectId || revoking.status !== 'active') return;
-    } else if (tutorial ? !!blocked : tutorialOnly || !canIssue) return;
+    } else if (deliveryOnly ? !canDeliver : tutorial ? !!blocked : tutorialOnly || !canIssue)
+      return;
     const token = ++operation.current;
     setPending(revoking ? '撤销授权' : '创建授权');
     setError('');
@@ -225,21 +253,34 @@ function AuthorizationPanel({
         ? await client.call('revokeTask', { projectId, authorizationId: revoking.authorizationId })
         : await client.call(
             'authorizeTask',
-            tutorial
+            deliveryOnly
               ? {
                   projectId,
-                  tutorialRunId: targetId,
-                  capabilities: ['tutorial-read'],
+                  profileId: profile?.id,
+                  configRevision: profile?.configRevision ?? 0,
+                  expectedRevision: project?.revision ?? 0,
+                  tutorialRunId: deliveryRun,
+                  capabilities: ['script-deliver'],
                   durationMs: 600000,
-                  maxOperations: 2048,
+                  maxOperations: 1,
                 }
-              : {
-                  projectId,
-                  capabilities,
-                  durationMs,
-                  maxOperations,
-                  ...(browser ? { sessionId, profileId, leaseEpoch: lease, pageIds, origins } : {}),
-                },
+              : tutorial
+                ? {
+                    projectId,
+                    tutorialRunId: targetId,
+                    capabilities: ['tutorial-read'],
+                    durationMs: 600000,
+                    maxOperations: 2048,
+                  }
+                : {
+                    projectId,
+                    capabilities,
+                    durationMs,
+                    maxOperations,
+                    ...(browser
+                      ? { sessionId, profileId, leaseEpoch: lease, pageIds, origins }
+                      : {}),
+                  },
           );
       if (token !== operation.current) return;
       // A pre-mutation poll must not resurrect a revoked grant. Show the receipt
@@ -252,7 +293,9 @@ function AuthorizationPanel({
       setNotice(
         revoking
           ? `已撤销 ${result.authorizationId}。`
-          : `${tutorial ? '示范 ' + targetId + ' 的只读' : ''}授权 ${result.authorizationId} 已创建。到期时间为 ${new Date(result.expiresAt).toLocaleString('zh-CN')}。`,
+          : deliveryOnly
+            ? '一次性交付授权已创建。请 Agent 读取本机连接目录的 script-delivery.json，核对本次任务后交付。'
+            : `${tutorial ? '示范 ' + targetId + ' 的只读' : ''}授权 ${result.authorizationId} 已创建。到期时间为 ${new Date(result.expiresAt).toLocaleString('zh-CN')}。`,
       );
       void load();
       void onChanged().catch((failure) => {
@@ -313,12 +356,14 @@ function AuthorizationPanel({
       if (revisionRequest.current === token) setPending('');
     }
   };
-  const visibleGrants = tutorialOnly
-    ? grants.filter((grant) => grant.capabilities.includes('tutorial-read'))
-    : grants;
+  const visibleGrants = deliveryOnly
+    ? grants.filter((g) => g.capabilities.includes('script-deliver'))
+    : tutorialOnly
+      ? grants.filter((grant) => grant.capabilities.includes('tutorial-read'))
+      : grants;
   return (
     <div className="overlay-body form-stack task-authorizations">
-      {!tutorialOnly && (
+      {general && (
         <p className="hint">
           逐项授予这次任务所需能力。授权只在当前应用实例有效。页面操作会按所选页面与来源限制，撤销会中断进行中的操作。
         </p>
@@ -333,40 +378,74 @@ function AuthorizationPanel({
           {notice}
         </p>
       )}
-      <section aria-label="示范只读授权" className="form-stack wrap-anywhere">
-        <h3>将示范交给 Agent</h3>
-        {target ? (
-          <TutorialIdentity run={target} />
-        ) : (
-          targetId && (
-            <p>
-              录制 <code>{targetId}</code>
-            </p>
-          )
-        )}
-        {blocked && (
-          <p role="status" className="hint">
-            {blocked}
+      {deliveryOnly ? (
+        <section className="form-stack wrap-anywhere" aria-label="脚本交付授权">
+          <h3>授权 Agent 交付并登记一个脚本</h3>
+          <p>
+            当前任务 {projectId} · 关联环境 {profile?.name ?? '未选择'}
           </p>
-        )}
-        <p className="hint">
-          仅读取这次示范的操作、讲解文字和业务样值。不提供原音或登录环境，不交出浏览器控制权。仅本实例有效，10
-          分钟内最多读取 2048 次。可随时撤销，已保存的副本无法收回。
-        </p>
-        <Button
-          variant="default"
-          disabled={!projectId || !!blocked || !!pending}
-          onClick={() => void changeGrant(undefined, true)}
-        >
-          授权 Agent 读取最近一次已封存示范
-        </Button>
-        <p className="hint">
-          授权后，请外部 Agent 使用 browser-evidence-studio
-          Skill，核对项目和录制编号，先读教程并确认需求，再生成独立 Puppeteer
-          脚本。可在“连接信息”查看 Skill 注册方法。
-        </p>
-      </section>
-      {!tutorialOnly && (
+          {deliveryRun && (
+            <p>
+              示范编号 <code>{deliveryRun}</code>
+            </p>
+          )}
+          <p>
+            限当前实例，10 分钟内一次。允许登记新的 collect.mjs
+            {project?.scriptDirectory ? '，替换当前运行入口' : ''}
+            。不会自动运行、读取示范或操作网页。
+          </p>
+          <p>
+            {project?.loginBinding
+              ? '新脚本将继续核对原绑定的业务入口和账号。'
+              : '仅关联所选环境。需要核对账号时，请另设登录绑定。'}
+            运行前请审阅代码。撤销无法撤回已登记的脚本。
+          </p>
+          {installed ? (
+            <p role="status">当前已登记 {project?.delivery?.name}。请返回工作台核对版本和参数。</p>
+          ) : canDeliver ? (
+            <Button disabled={!!pending} onClick={() => void changeGrant()}>
+              确认授权交付并登记
+            </Button>
+          ) : (
+            <p role="status">任务、示范或环境已变化，请核对登录绑定和所选环境后重新打开。</p>
+          )}
+        </section>
+      ) : (
+        <section aria-label="示范只读授权" className="form-stack wrap-anywhere">
+          <h3>将示范交给 Agent</h3>
+          {target ? (
+            <TutorialIdentity run={target} />
+          ) : (
+            targetId && (
+              <p>
+                录制 <code>{targetId}</code>
+              </p>
+            )
+          )}
+          {blocked && (
+            <p role="status" className="hint">
+              {blocked}
+            </p>
+          )}
+          <p className="hint">
+            仅读取这次示范的操作、讲解文字和业务样值。不提供原音或登录环境，不交出浏览器控制权。仅本实例有效，10
+            分钟内最多读取 2048 次。可随时撤销，已保存的副本无法收回。
+          </p>
+          <Button
+            variant="default"
+            disabled={!projectId || !!blocked || !!pending}
+            onClick={() => void changeGrant(undefined, true)}
+          >
+            授权 Agent 读取最近一次已封存示范
+          </Button>
+          <p className="hint">
+            授权后，请外部 Agent 使用 browser-evidence-studio
+            Skill，核对项目和录制编号，先读教程并确认需求，再生成独立 Puppeteer
+            脚本。可在“连接信息”查看 Skill 注册方法。
+          </p>
+        </section>
+      )}
+      {general && (
         <>
           <div className="section-label">能力范围</div>
           <div className="task-capabilities">
@@ -492,7 +571,7 @@ function AuthorizationPanel({
         </>
       )}
       <div className="section-label">
-        {tutorialOnly ? '本项目的全部教程授权' : '本实例授权'} ·{' '}
+        {deliveryOnly ? '本任务的交付授权' : tutorialOnly ? '本项目的全部教程授权' : '本实例授权'} ·{' '}
         {instanceId ? instanceId.slice(0, 12) : '读取中'}
       </div>
       {listError && (
@@ -507,13 +586,24 @@ function AuthorizationPanel({
             <StatusBadge
               value={grant.status}
               text={
-                { active: '有效', revoked: '已撤销', expired: '已过期', exhausted: '次数已用完' }[
-                  grant.status
-                ]
+                grant.status === 'active' &&
+                grant.remainingOperations === 0 &&
+                grant.capabilities.includes('script-deliver')
+                  ? '已提交'
+                  : {
+                      active: '有效',
+                      revoked: '已撤销',
+                      expired: '已过期',
+                      exhausted: '次数已用完',
+                    }[grant.status]
               }
             />
           </div>
-          <p>{grant.capabilities.join('、')}</p>
+          <p>
+            {grant.capabilities.includes('script-deliver')
+              ? '交付并登记脚本'
+              : grant.capabilities.join('、')}
+          </p>
           <small>
             剩余 {grant.remainingOperations} / {grant.maxOperations} 次 · 到期{' '}
             {new Date(grant.expiresAt).toLocaleString('zh-CN')}
@@ -525,7 +615,7 @@ function AuthorizationPanel({
             </small>
           )}
           {grant.reason && <small>{grant.reason}</small>}
-          {!tutorialOnly &&
+          {general &&
             grant.status === 'active' &&
             grant.capabilities.includes('handoff-export') &&
             grant.capabilities.includes('materials-read') && (

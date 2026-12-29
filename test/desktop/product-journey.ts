@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { type WebContents } from 'electron';
 import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -84,7 +86,7 @@ export async function runProductJourney(studio:Studio,reopen=false){
       await expectTask('运行已有任务');
       await wait(()=>read<boolean>("document.querySelector('[aria-label=日常运行]')?.innerText.includes('3 次')"),Boolean,'recovered history');
       await click('查看本次结果');
-      await wait(()=>read<boolean>("document.querySelector('[aria-label=运行参数] pre')?.innerText.includes('2025')"),Boolean,'recovered input');
+      await wait(()=>read<boolean>("document.querySelector('[role=dialog] [aria-label=运行参数] pre')?.innerText.includes('2025')"),Boolean,'recovered input');
       const summary=await read<{run:string; labels:string[]; source:string}>(`(()=>{const outcome=document.querySelector('[aria-label="本次结果摘要"]');return {run:outcome.querySelector('small span').textContent,labels:[...outcome.querySelectorAll('dt')].map(el=>el.textContent),source:outcome.innerText}})()`);
       assert.equal(summary.run,rows[0].runId);
       assert.deepEqual(summary.labels,['脚本执行','数据归档','随跑检查','来源核验','人工判定']);
@@ -129,8 +131,35 @@ export async function runProductJourney(studio:Studio,reopen=false){
     if(process.env.BES_TEST_PHASE==='product-daily'){
       const script=path.join(studio.root,'daily-script');
       await mkdir(script);
-      await writeFile(path.join(script,'collect.mjs'),await readFile('test/fixtures/daily-collect.txt'));
-      await click('运行已有任务');await expectTask('运行已有任务');await fill('脚本目录',script);await click('登记脚本目录');
+      const file=path.join(script,'collect.mjs');
+      const source=(await readFile('test/fixtures/daily-collect.txt','utf8')).replace(/\r\n/g,'\n');
+      await writeFile(file,source);
+      await click('开始录制');
+      await wait(async()=>studio.active?.capture,v=>v==='recording','demo ready');
+      const demo=studio.active!.id;
+      await click('结束并封存');
+      await wait(()=>read<boolean>("document.body.innerText.includes('示范已封存')"), Boolean,'sealed demonstration');
+      const deliver=async (button:string,scriptFile:string)=>{
+        const before=studio.state().validations.length;
+        await click(button);
+        await wait(()=>read<string>("document.querySelector('[aria-label=脚本交付授权]')?.innerText||''"),t=>t.includes(demo),'exact delivery scope');
+        await click('确认授权交付并登记');
+        const authorization=await wait(()=>read<string>("document.querySelector('.task-grant:has(button) code')?.textContent||''"),Boolean,'single use grant');
+        const result=await promisify(execFile)('node',['skills/browser-evidence-studio/scripts/deliver.mjs','--connection',path.join(studio.root,'connection','agent-connection.json'),'--script',scriptFile,'--project',studio.projects[0].id,'--profile',studio.profiles[0].id,'--run',demo,'--authorization',authorization],{windowsHide:true});
+        const receipt=JSON.parse(result.stdout) as {status:string;id:string;sha256:string};
+        assert.equal(receipt.status,'succeeded');
+        assert.equal(receipt.sha256,createHash('sha256').update(await readFile(scriptFile)).digest('hex'));
+        await wait(()=>read<string>("document.querySelector('[aria-label=脚本交付授权]')?.innerText||''"),t=>t.includes('当前已登记'),'delivery displayed');
+        await click('返回工作台');
+        await click('运行已有任务');
+        await expectTask('运行已有任务');
+        await wait(()=>read<string>("document.querySelector('[aria-label=采集任务概览]')?.innerText||''"),t=>t.includes(receipt.sha256.slice(0,8)),'registered script hash');
+        await disclose('审阅交付代码 · collect.mjs');
+        assert.equal(await read<string>("document.querySelector('.delivery-source').textContent"),(await readFile(scriptFile,'utf8')).replace(/\r\n/g,'\n'));
+        assert.equal(studio.state().validations.length,before);
+        return receipt;
+      };
+      report.delivery=await deliver('授权交付脚本',file);
       for(const year of [2024,2026,2025]){
         if(year!==2024)await click('核对参数后重试');
         await fill('采集年度',String(year));
@@ -183,7 +212,7 @@ export async function runProductJourney(studio:Studio,reopen=false){
       await mkdir(script);
       await writeFile(path.join(script,'collect.mjs'),await readFile('test/fixtures/daily-collect.txt','utf8')+
         '\nexport async function checkLogin(page){return page.evaluate(()=>{const id=document.querySelector("#logged-in")?.textContent;return id?{status:"verified",account:id}:{status:"expired"}})}');
-      await click('运行已有任务');await fill('脚本目录',script);await click('登记脚本目录');
+      await click('运行已有任务');await disclose('手动登记本地脚本');await fill('脚本目录',script);await click('登记脚本目录');
       await clickExpression("[...document.querySelectorAll('summary')].find(el=>el.textContent.startsWith('脚本登录绑定'))");
       const bind=async(account:string)=>{
         await fill('业务入口',site.url+'/orders');

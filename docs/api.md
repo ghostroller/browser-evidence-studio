@@ -176,6 +176,8 @@ action 的取消也绑定该 job 的独立信号。HTTP 的 `running` 可能仍�
 
 ## 路由
 
+[采集任务的脚本交付](script-delivery.md)使用独立授权的 `POST /v1/projects/{projectId}/operations/deliverScript`。Agent 只能向本机授权位置交付单文件，HTTP 仅接收身份和摘要。登记和执行分别授权。
+
 以下路径均在 `/v1` 下；`POST` 为异步业务任务，job 查询与 cancel 由 API 层处理。项目、profile 和工作流目录由可信客户端设置；HTTP 不接受任意全机脚本路径或代码字符串。
 
 | 方法和路径 | 用途 / 请求要点 |

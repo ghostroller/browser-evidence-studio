@@ -22,8 +22,9 @@ interface ApiFailure { code: string; message: string; status: number; }
 interface Job { id: string; status: JobStatus; operation: string; createdAt: string; updatedAt: string; result?: unknown; error?: ApiFailure; cancellationRequested?: boolean; cancellationError?: ApiFailure; }
 interface InternalJob { public: Job; body: Record<string, unknown>; access?: { authorizationId:string; projectId?:string; capability:TaskCapability }; cancellation?: AbortController; }
 interface Route { verb: string; pattern: RegExp; parameters: string[]; operation: string; mutate?: boolean; readBody?: boolean; lease?: boolean; extra?: Record<string, unknown>; binary?: boolean; }
-const SIGNAL_JOB_OPERATIONS = new Set(['checkpoint', 'startValidation', 'createPage', 'action', 'requestHuman']);
+const SIGNAL_JOB_OPERATIONS = new Set(['checkpoint', 'startValidation', 'createPage', 'action', 'requestHuman', 'deliverScript']);
 function jobCapability(operation:string):TaskCapability {
+  if(operation==='deliverScript')return 'script-deliver';
   if(['createMaterialDraft','editMaterialDraft','publishMaterialDraft'].includes(operation))return 'materials-edit';
   if(['assessExecution'].includes(operation))return 'results-read';
   if(['startValidation'].includes(operation))return 'execute';
@@ -38,7 +39,7 @@ const routes: Route[] = [
   route('GET', /^\/v1\/sessions\/([^/]+)\/debug\/screenshot$/, ['sessionId'], 'debugScreenshot',{binary:true}),
   route('POST', /^\/v1\/sessions\/([^/]+)\/debug\/stop$/, ['sessionId'], 'debugStop',{readBody:true,lease:true}),
   ...['tutorialLatest','tutorialPage','taskAuthorizations','taskChanges','materialDrafts','materialRevisions','materialDraft','materialRevision','materialCollection','materialEntity','materialDiff','recordingStreams','recordingForeground','recordingPositions','resolveRecordingTime','historicalState','historicalNode','historicalLocators','execution','executionItems','datasetBatches','datasetRecords','executionReport','executionReports','executionReportItems'].map(operation=>route('POST',new RegExp(`^/v1/projects/([^/]+)/query/${operation}$`),['projectId'],operation,{readBody:true})),
-  ...['createMaterialDraft','editMaterialDraft','publishMaterialDraft','assessExecution'].map(operation=>route('POST',new RegExp(`^/v1/projects/([^/]+)/operations/${operation}$`),['projectId'],operation,{mutate:true})),
+  ...['createMaterialDraft','editMaterialDraft','publishMaterialDraft','assessExecution','deliverScript'].map(operation=>route('POST',new RegExp(`^/v1/projects/([^/]+)/operations/${operation}$`),['projectId'],operation,{mutate:true})),
   route('GET', /^\/v1\/state$/, [], 'state'),
   route('GET', /^\/v1\/projects$/, [], 'projects'), route('POST', /^\/v1\/projects$/, [], 'createProject', { mutate: true }),
   route('GET', /^\/v1\/projects\/([^/]+)$/, ['projectId'], 'project'),
@@ -123,7 +124,7 @@ function queryBody(url: URL): Record<string, unknown> {
   }
   return body;
 }
-export async function connectionFile(root: string, value: Record<string, unknown>, name: 'agent-connection.json' | 'tutorial-access.json' = 'agent-connection.json'): Promise<string> {
+export async function connectionFile(root: string, value: Record<string, unknown>, name: 'agent-connection.json' | 'tutorial-access.json' | 'script-delivery.json' = 'agent-connection.json'): Promise<string> {
   const directory = path.join(root, 'connection');
   await fs.mkdir(directory, { recursive: true, mode: 0o700 });
   const file = path.join(directory, name), temporary = path.join(directory, `${randomUUID()}.tmp`);
@@ -188,7 +189,7 @@ export async function startApi(options: ApiOptions): Promise<ApiHandle> {
         if(body.instanceId!==instanceId)throw new ApiError('INSTANCE_MISMATCH','Check local instance',409);
         json(response,200,{instanceId,result:await options.localAgent(body)});return;
       }
-      if (verb === 'GET' && url.pathname === '/v1/capabilities') { json(response, 200, { schemaVersion: 1, authentication: 'Bearer token from current-user-only connection file', taskAuthorization: { issuer: options.localAgent?'local-test':'trusted-ui', requestField: 'authorizationId', capabilities: ['materials-read','materials-edit','history-read','page-read','page-act','page-create','execute','results-read','handoff-export'] }, pageCommands:{session:{requiresRecording:false,routes:['GET /v1/sessions/:sessionId/pages','GET /v1/sessions/:sessionId/snapshot','POST /v1/sessions/:sessionId/actions','POST /v1/sessions/:sessionId/pages','GET /v1/sessions/:sessionId/debug/events','GET /v1/sessions/:sessionId/debug/screenshot','POST /v1/sessions/:sessionId/debug/stop']},run:{requiresCurrentRecording:true,routes:['GET /v1/runs/:runId/pages','GET /v1/runs/:runId/snapshot','POST /v1/runs/:runId/actions','POST /v1/runs/:runId/pages']}}, asyncMutations: true, idempotencyHeader: 'Idempotency-Key', bodyLimitBytes: BODY_LIMIT, evidenceDefaults: { queryBytes: 8192, artifactBytes: 4096 }, nativeControl: 'Managed Puppeteer transport gate; HTTP leases alone do not control native connections.', unsupported: ['public-cdp', 'arbitrary-eval', 'websocket-control','one-time-validation-start-grant'], operations: routes.filter(({operation})=>!TRUSTED_ONLY_OPERATIONS.has(operation)).map(({ verb: method, operation }) => ({ method, operation })) }); return; }
+      if (verb === 'GET' && url.pathname === '/v1/capabilities') { json(response, 200, { schemaVersion: 1, authentication: 'Bearer token from current-user-only connection file', taskAuthorization: { issuer: options.localAgent?'local-test':'trusted-ui', requestField: 'authorizationId', capabilities: ['script-deliver','materials-read','materials-edit','history-read','page-read','page-act','page-create','execute','results-read','handoff-export'] }, pageCommands:{session:{requiresRecording:false,routes:['GET /v1/sessions/:sessionId/pages','GET /v1/sessions/:sessionId/snapshot','POST /v1/sessions/:sessionId/actions','POST /v1/sessions/:sessionId/pages','GET /v1/sessions/:sessionId/debug/events','GET /v1/sessions/:sessionId/debug/screenshot','POST /v1/sessions/:sessionId/debug/stop']},run:{requiresCurrentRecording:true,routes:['GET /v1/runs/:runId/pages','GET /v1/runs/:runId/snapshot','POST /v1/runs/:runId/actions','POST /v1/runs/:runId/pages']}}, asyncMutations: true, idempotencyHeader: 'Idempotency-Key', bodyLimitBytes: BODY_LIMIT, evidenceDefaults: { queryBytes: 8192, artifactBytes: 4096 }, nativeControl: 'Managed Puppeteer transport gate; HTTP leases alone do not control native connections.', unsupported: ['public-cdp', 'arbitrary-eval', 'websocket-control','one-time-validation-start-grant'], operations: routes.filter(({operation})=>!TRUSTED_ONLY_OPERATIONS.has(operation)).map(({ verb: method, operation }) => ({ method, operation })) }); return; }
       const jobMatch = /^\/v1\/jobs\/([a-f0-9-]+)(\/cancel)?$/.exec(url.pathname);
       if (jobMatch) {
         const job = jobs.get(jobMatch[1]);
@@ -207,7 +208,7 @@ export async function startApi(options: ApiOptions): Promise<ApiHandle> {
               if(SIGNAL_JOB_OPERATIONS.has(job.public.operation)){
                 // Abort only this job, including a callback still waiting in the
                 // Studio queue. The checkpoint result retains persisted evidence.
-                job.cancellation?.abort(new Error(job.public.operation==='checkpoint'?'Checkpoint acquisition cancelled':job.public.operation==='createPage'?'Task page creation cancelled':job.public.operation==='action'?'Action cancelled':job.public.operation==='requestHuman'?'Handoff startup cancelled':'Validation startup cancelled'));
+                job.cancellation?.abort(new Error(job.public.operation==='deliverScript'?'Script delivery cancelled':job.public.operation==='checkpoint'?'Checkpoint acquisition cancelled':job.public.operation==='createPage'?'Task page creation cancelled':job.public.operation==='action'?'Action cancelled':job.public.operation==='requestHuman'?'Handoff startup cancelled':'Validation startup cancelled'));
               }else{
               void dispatch('cancelJob', { ...job.body, jobId: job.public.id, operation: job.public.operation, operationBody: job.body }).then(() => {
                 if (job.public.status === 'running' || job.public.status === 'waiting-human') job.public.status = 'cancelled';

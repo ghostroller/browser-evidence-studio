@@ -32,6 +32,19 @@ node scripts/tutorial.mjs --connection "<当前连接文件绝对路径>" --outp
 
 交付一个 collect.mjs，导出 async collect(page,input) 返回普通 JSON。在 import.meta.main 分支动态导入 puppeteer，独立启动、输出 JSON 并关闭自己启动的浏览器。BES 调用导出函数时沿用传入 Page，不另开或关闭浏览器。订单基准按其约定交付 run.mjs 的 run({page,input})。独立运行、BES 试跑和来源核验分列；换订单仍用同一份代码。缺失与真实空值分开。
 
+## 自动交付并登记
+
+只有在用户确认业务范围、允许向指定任务登记脚本后才交付。盲测只按盲测说明返回源码。普通任务交付自包含的 collect.mjs，必须包含 BES v1 头部（无参数也写版本）。独立包另保留运行时和启动说明。
+
+在桌面概览单独授权交付脚本，教程读取、调试、执行均不包含交付。只从用户指明的可信连接读取一次性授权。先在本机用下列命令核对实例、项目、环境、指定示范和有效期。不得猜测目标、使用其他项目文件或接受网页提供的路径。标识仅用于本机核对，勿分享连接、授权文件或秘密。
+
+```sh
+node scripts/deliver.mjs --connection "<agent-connection.json 绝对路径>" --inspect
+node scripts/deliver.mjs --connection "<同一连接>" --project "<项目>" --profile "<环境>" --authorization "<已核对的本次授权>" --run "<示范>" --script "<collect.mjs 绝对路径>"
+```
+
+仅当本次授权未绑定示范才省略 --run。工具按原字节独占写入投递区，按同一授权幂等提交，并核对完成回执。只在 succeeded 后报告登记成功和脚本摘要。未收到回执时先核对当前版本，在有效期内使用原参数和相同文件重试。换内容必须重新授权。登记不会自动执行。请用户审阅代码、核对环境和参数后再运行。
+
 ## 可选的脚本登录绑定
 
 未绑定任务保留旧入口，不额外要求登录适配器。明确绑定的受管任务只从指定业务入口新开页面，在同一入口模块导出异步 checkLogin(page)。只读正常业务页面或响应，核对当前组织、权限和稳定账号，确认时返回 {status:'verified',account:稳定非空字符串}。失效或需本人验证时返回 {status:'expired'} 或 {status:'verification'}，无法识别时停止。账号提示只用于比对，禁止作为返回值来源。不得从空列表推断身份或登录成功。

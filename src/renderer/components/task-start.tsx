@@ -4,6 +4,7 @@ import { latestDemonstration } from '@/shared/tutorial';
 import { Button } from './ui/button';
 
 export function TaskStart({
+  overview,
   runs,
   projectId,
   ready,
@@ -14,6 +15,7 @@ export function TaskStart({
   preview,
   register,
 }: {
+  overview?: React.ReactNode;
   runs: WorkbenchRunSummary[];
   projectId: string;
   ready: boolean;
@@ -28,6 +30,7 @@ export function TaskStart({
   const sealed = demo?.status === 'sealed';
   return (
     <section className="task-start" aria-label="制作任务">
+      {overview}
       {demo ? (
         <>
           <h2>{sealed ? '示范已封存' : '示范已中断'}</h2>
@@ -62,9 +65,9 @@ export function TaskStart({
           <h2>
             {recording ||
               (!projectId
-                ? '先新建或选择项目'
+                ? '先新建或选择采集任务'
                 : !ready
-                  ? '为项目添加登录环境'
+                  ? '为任务添加登录环境'
                   : sessionOpen
                     ? '确认登录后开始录制'
                     : '先打开环境并完成登录')}
@@ -79,8 +82,8 @@ export function TaskStart({
       )}
       {!recording && projectId && (
         <div className="task-register">
-          <strong>拿到脚本后</strong>
-          <p>先审阅本地代码、访问范围和输出位置，再登记可信目录。</p>
+          <strong>已有本地脚本</strong>
+          <p>Agent 交付的脚本会自动登记。自行维护脚本时，可手动登记可信目录。</p>
           <Button disabled={disabled} onClick={register}>
             审阅并登记脚本
           </Button>

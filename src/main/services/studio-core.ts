@@ -811,6 +811,8 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
   }
   async scriptInputs(directory:string){
     const fingerprint=await fingerprintWorkflow(directory,this.dependencyLockPath);
+    const delivery=this.projects.find(p=>p.scriptDirectory===directory&&p.delivery)?.delivery;
+    if(delivery)ensure(fingerprint.standalone==='collect.mjs'&&fingerprint.files[0]?.sha256===delivery.sha256,'交付脚本已被修改，请重新交付',409);
     const loaded=await loadWorkflow(directory);
     const header=await readHeader(loaded.entryPath,loaded.manifest.inputSchema);
     ensure((await fingerprintWorkflow(directory,this.dependencyLockPath)).sha256===fingerprint.sha256,'脚本已变化，请刷新参数',409);

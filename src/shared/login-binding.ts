@@ -60,6 +60,19 @@ export function loginForRun(
   mode: string,
   startUrl?: string,
 ) {
+  const delivery = project.delivery;
+  if (delivery) {
+    const profile = profiles.find((p) => p.projectId === project.id && p.id === profileId);
+    ensure(
+      profile &&
+        profile.lifecycle !== 'disabled' &&
+        delivery.profileId === profileId &&
+        (profile.configRevision ?? 0) === delivery.configRevision &&
+        directory === project.scriptDirectory,
+      '交付脚本的环境不符或配置已变化，请核对环境或重新绑定',
+      409,
+    );
+  }
   const binding = project.loginBinding;
   if (binding === undefined) return;
   const current = bindLogin(project, profiles, binding);
