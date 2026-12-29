@@ -117,7 +117,7 @@ function save(file: string, value: Buffer | object) {
   });
 }
 
-async function prepare(root: string, file: string, mode: string, agent: string) {
+async function prepare(root: string, file: string, mode: string, agent: string, collect: boolean) {
   check(modes.includes(mode) && note(agent), 'Expected generation mode and agent/configuration');
   const tutorial = await bytes(file);
   const t = json(tutorial);
@@ -143,7 +143,9 @@ async function prepare(root: string, file: string, mode: string, agent: string) 
           (!t.transcript.length || t.transcriptIncluded !== false)),
     'Expected raw sealed tutorial without additional material',
   );
-  const prompt = await bytes(brief);
+  const prompt = await bytes(
+    collect ? join(import.meta.dirname, 'collect-instructions.md') : brief,
+  );
   await mkdir(root, { mode: 0o700 });
   const packet = join(root, 'packet');
   await mkdir(packet, { mode: 0o700 });
@@ -158,6 +160,7 @@ async function prepare(root: string, file: string, mode: string, agent: string) 
     tutorial: hash(tutorial),
     prompt: hash(prompt),
     mode,
+    ...(collect ? { entry: 'collect' } : {}),
     agent,
     cost: null,
   });
@@ -174,7 +177,8 @@ async function history(root: string) {
       note(trial.id) &&
       note(trial.mode) &&
       modes.includes(trial.mode) &&
-      note(trial.agent),
+      note(trial.agent) &&
+      (trial.entry === undefined || trial.entry === 'collect'),
     'Invalid trial',
   );
   check(
@@ -224,6 +228,7 @@ async function history(root: string) {
           report.script === script &&
           report.tutorial === trial.tutorial &&
           report.prompt === trial.prompt &&
+          report.entry === trial.entry &&
           note(report.runId) &&
           Array.isArray(report.failures),
         'Report mismatch',
@@ -262,6 +267,7 @@ async function history(root: string) {
     createdAt: trial.createdAt,
     runId: trial.runId,
     mode: trial.mode,
+    entry: trial.entry,
     agent: trial.agent,
     tutorial: trial.tutorial,
     prompt: trial.prompt,
@@ -281,12 +287,21 @@ async function history(root: string) {
   return { summary, frozen, previous, number, dir: join(base, String(number)), prompt, tutorial };
 }
 
+export async function frozenCollect(root: string) {
+  const { summary, frozen } = await history(root);
+  check(
+    summary.entry === 'collect' && frozen && !summary.stop,
+    'Expected an active frozen collect trial',
+  );
+  return { summary, frozen };
+}
+
 export async function blind([action, path, ...args]: string[]) {
   check(path, 'Expected command and trial directory');
   const root = resolve(path);
-  if (action === 'prepare') {
+  if (action === 'prepare' || action === 'prepare-collect') {
     check(args.length === 3, 'prepare NEW_DIR TUTORIAL MODE AGENT');
-    await prepare(root, args[0], args[1], args[2]);
+    await prepare(root, args[0], args[1], args[2], action === 'prepare-collect');
     return (await history(root)).summary;
   }
   const { summary, frozen, dir, number, previous, prompt, tutorial } = await history(root);
@@ -324,6 +339,7 @@ export async function blind([action, path, ...args]: string[]) {
     await claim();
     const { evidence } = await evaluate({
       source: frozen,
+      entry: summary.entry === 'collect' ? 'collect' : undefined,
       prompt,
       tutorial,
       variant: 'duplicate',

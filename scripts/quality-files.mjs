@@ -1,5 +1,9 @@
 // Incremental formatting adoption: complete files, never edited line fragments.
 const mcpFiles = [
+  'scripts/check-mcp.ts',
+  'examples/bes-eval/mcp-tutorial.mts',
+  'test/unit/mcp-check.test.ts',
+  'test/unit/mcp-blind.test.ts',
   'scripts/start-mcp.ts',
   'src/agent/client.ts',
   'src/agent/contracts.ts',
@@ -76,6 +80,7 @@ export const formattedFiles = [
   'examples/bes-eval/candidate.mts',
   'examples/bes-eval/blind.mts',
   'examples/bes-eval/blind.test.mts',
+  'examples/bes-eval/mcp-tutorial.test.mts',
   'test/unit/agent-debug-tool.test.ts',
   'examples/bes-eval/synthetic-tutorial.json',
   'skills/browser-evidence-studio/scripts/debug.mts',

@@ -12,6 +12,10 @@ node scripts/review.mjs blind tutorial.json blind-lines.json
 
 ## 普通模式
 
+遇到 readStatus 为 json-fragment 的条目，在同一 offset 从 part 0 开始沿游标连续拼接 text，直到 last 为 true 再解析为一条 JSON。跳段、换快照、缺尾段或未解析完成时不得计作完整条目。
+
+MCP 分段读取时，先核对同一授权、示范、snapshotId、sha256、每段 offset、总数与 nextCursor。按原导出顺序组装 schema、runId、status、goal、association、timeBasis、steps、responses、samplesIncluded、transcript、unavailableClips、transcriptIncluded、warning。仅取教程字段，保留每项原有键序。按 JSON.stringify(value, null, 2) 生成无尾换行的 UTF-8 字节，核对 totalBytes 与 SHA-256 后才可在授权私有目录独占写入校正工具的输入。摘要不符就停止，不能补字段或复用旧确认。宿主无法保留原字节时，按[兼容路径](http.md)另行取得已授权的完整导出，需重新核对身份和摘要。
+
 ```sh
 node scripts/review.mjs init tutorial.json draft.json
 ```

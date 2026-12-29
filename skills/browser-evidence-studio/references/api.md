@@ -1,4 +1,6 @@
-# API 使用
+# HTTP 兼容接口
+
+仅按 [HTTP 兼容路径](http.md) 使用。在线优先使用相应 [MCP 工具](mcp.md)。
 
 本参考随安装包保存，所需常用路由和字段在此可直接读取。开发仓库另有完整 `docs/api.md`；安装包不要求能访问开发目录。固定交接先按 [handoff.md](handoff.md) 核对实例与授权，再调用 `/v1/capabilities`。
 

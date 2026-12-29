@@ -37,6 +37,7 @@ if (import.meta.main) {
 
 type Trial = {
   source: Buffer;
+  entry?: 'collect';
   prompt: Buffer;
   tutorial: Buffer;
   variant: string;
@@ -52,7 +53,7 @@ export function evaluate(input: Trial) {
   );
   return run;
 }
-async function executeTrial({ source, prompt, tutorial, variant, kind }: Trial) {
+async function executeTrial({ source, prompt, tutorial, variant, kind, entry }: Trial) {
   const dir = await mkdtemp(join(tmpdir(), 'bes-order-'));
   const file = join(dir, 'candidate.mjs');
   await writeFile(file, source, { flag: 'wx' });
@@ -70,6 +71,7 @@ async function executeTrial({ source, prompt, tutorial, variant, kind }: Trial) 
     node: process.version,
     head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', cwd: here }).trim(),
     kind,
+    entry,
     harness: await Promise.all(
       [
         'run.mts',
@@ -90,13 +92,17 @@ async function executeTrial({ source, prompt, tutorial, variant, kind }: Trial) 
   };
   function execute(endpoint: string, url: string) {
     return new Promise<unknown>((accept, reject) => {
-      const child = fork(join(here, 'candidate.mts'), [file, endpoint, url, variant], {
-        cwd: dir,
-        timeout: 60000,
-        execArgv: [],
-        env: { SystemRoot: process.env.SystemRoot, TEMP: dir, TMP: dir, TMPDIR: dir },
-        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-      });
+      const child = fork(
+        join(here, 'candidate.mts'),
+        [file, endpoint, url, variant, entry ?? 'run'],
+        {
+          cwd: dir,
+          timeout: 60000,
+          execArgv: [],
+          env: { SystemRoot: process.env.SystemRoot, TEMP: dir, TMP: dir, TMPDIR: dir },
+          stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        },
+      );
       let result: unknown;
       let failure: string | undefined;
       child.on('message', (message: unknown) => {

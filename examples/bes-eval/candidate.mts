@@ -1,11 +1,13 @@
 import puppeteer from 'puppeteer-core';
 import { pathToFileURL } from 'node:url';
-const [file, browserWSEndpoint, baseUrl, variant] = process.argv.slice(2);
+const [file, browserWSEndpoint, baseUrl, variant, entry] = process.argv.slice(2);
 const browser = await puppeteer.connect({ browserWSEndpoint });
 try {
   const [page] = await browser.pages();
   const script = await import(pathToFileURL(file).href);
-  const result: unknown = await script.run({ page, input: { baseUrl, variant } });
+  const input = { baseUrl, variant };
+  const result: unknown =
+    entry === 'collect' ? await script.collect(page, input) : await script.run({ page, input });
   process.send!({ result });
 } catch (error) {
   process.send!({

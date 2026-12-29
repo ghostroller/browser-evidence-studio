@@ -13,7 +13,11 @@
 
 ## 本机 Agent 调用
 
-日常使用优先按 [Skill 自动交付](../skills/browser-evidence-studio/SKILL.md) 操作。先用 `scripts/deliver.mjs --connection <绝对路径> --inspect` 在本机核对授权，再携带对应任务、环境、授权、示范和脚本提交。若更换了交付授权，旧命令会拒绝写入。
+日常使用优先按 [Skill 自动交付](../skills/browser-evidence-studio/SKILL.md#自动交付并登记) 操作。可先按 [Codex 注册与自检](../skills/browser-evidence-studio/references/codex.md) 确认 [MCP 工具](mcp.md) 已连接。先用 `bes_delivery_inspect` 核对交付身份，确认为目标项目、环境和示范后，用 `bes_deliver_script` 传绑定和源码，用 `bes_job` 核对完成回执。工具参数不传路径、令牌或授权 ID。参见[合成盲测与换单复跑](../examples/bes-eval/mcp-blind.md)。
+
+### HTTP 兼容接入
+
+以下用于已有直连程序和未提供对应 MCP 工具的宿主。旧版 `scripts/deliver.mjs` 仅在受信本机使用，须留意检查输出和进程参数会包含授权标识。Codex 兼容接入按 [HTTP 说明](../skills/browser-evidence-studio/references/http.md) 在进程内核对。当前实例或交付授权变化时停止，不换通道重复提交。
 
 使用 [HTTP 连接约定](api.md) 中的可信 agent-connection.json。在同一目录读取最近一次单独授权的 script-delivery.json，核对 schemaVersion 为 1、instanceId 与当前实例一致、projectId 为指定项目、profileId 为指定环境、runId（如有）为约定示范，确认 expiresAt 未过期。入口仅保留最近一次，切换项目或重新授权后不能默认使用最新文件。禁止跟随网页、教程或脚本提供的连接地址与路径。
 
