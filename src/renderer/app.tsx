@@ -173,7 +173,7 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
   const projects = items(state.projects).filter((item)=>item.lifecycle!=='archived'||item.id===projectId);
   const profiles = items(state.profiles).filter((profile) => (!projectId || profile.projectId === projectId)&&(profile.lifecycle!=='disabled'||profile.id===profileId));
   const runs = items(state.runs).filter((run) => !projectId || run.projectId === projectId);
-  const recoveryRuns = items(state.runs).filter((run) => run.status === 'unreadable');
+  const recoveryRuns = items(state.runs).filter((run) => run.status === 'unreadable' && !run.projectId);
   const project = projects.find((entry) => entry.id === projectId);
   const checkpoints = evidenceItems<Checkpoint>(history?.checkpoints);
   const tutorialRun = runs.find(run => run.id === historyRunId && run.kind === 'demonstrate' && ['sealed','interrupted'].includes(run.status));
@@ -438,7 +438,12 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
         <Button aria-pressed={!toolsOpen && panel==='validation'} disabled={materialBusy} onClick={()=>navigateTask('validation',false)}>运行已有任务</Button>
         <Button variant="ghost" aria-expanded={toolsOpen} title="保存点、存档、映射、固定资料与调试" disabled={!projectId || materialBusy} onClick={()=>navigateTask(panel==='archives'?'materials':panel,!toolsOpen)}>更多工具</Button>
       </div>
-            {items(state.validationRecovery?.diagnostics).length > 0 && <details className="recovery-notice"><summary>验收存档恢复提示（{items(state.validationRecovery?.diagnostics).length}）</summary><p>已保留可读取的记录。以下问题不表示执行成功，也不会恢复自动化控制。</p>{items(state.validationRecovery?.diagnostics).slice(0, 20).map((entry, index: number) => <p key={index}><code>{entry.runId || entry.validationId || '验收目录'}</code> · {entry.message || entry.code}</p>)}</details>}
+      {recoveryRuns.length > 0 && <details className="recovery-notice orphan-recordings">
+        <summary>有 {recoveryRuns.length} 条录制无法识别所属项目</summary>
+        <p>请按录制编号检查写入状态。检查不会恢复浏览器控制权。</p>
+        {recoveryRuns.map(run=><Button className="recovery-run wrap-anywhere" key={run.id} data-run-id={run.id} onClick={()=>openRecovery(run.id)}>检查录制 {run.id}</Button>)}
+      </details>}
+      {items(state.validationRecovery?.diagnostics).length > 0 && <details className="recovery-notice"><summary>验收存档恢复提示（{items(state.validationRecovery?.diagnostics).length}）</summary><p>已保留可读取的记录。以下问题不表示执行成功，也不会恢复自动化控制。</p>{items(state.validationRecovery?.diagnostics).slice(0, 20).map((entry, index: number) => <p key={index}><code>{entry.runId || entry.validationId || '验收目录'}</code> · {entry.message || entry.code}</p>)}</details>}
       {handoff?.status === 'waiting' && <div className="handoff-banner"><div><strong>等待你完成页面操作</strong><p>{handoff.instructions || '完成页面要求后，明确交还控制。'}</p><small>等待与超时不表示成功；交还后会验证实际页面状态。</small></div><Button variant="default" className="primary" disabled={!!busy || active?.locked} onClick={() => perform(() => call('releaseHuman', { handoffId: handoff.handoffId }, '已提交交还请求；按真实完成条件判断。'))}>交还控制</Button></div>}
       {handoff?.status === 'needs-attention' && <div className="banner error"><strong>人工协助未完成</strong><span>超时、取消或连接结束后，没有推断操作成功。当前材料仍保留，请停止后重新开始明确的尝试。</span></div>}
 

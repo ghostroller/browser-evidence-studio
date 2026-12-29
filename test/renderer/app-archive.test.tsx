@@ -55,6 +55,24 @@ function emptyWorkspace(method: string) {
   throw new Error(`Unexpected studio method: ${method}`);
 }
 
+test('unknown recording ownership is inspectable without attributing another project or starting recovery', async () => {
+  stubLayout();
+  const call = vi.fn(async (method: string) => {
+    if (method === 'state') return { ...state, runs: [{id:runA,status:'unreadable'}, {id:runB,projectId:'foreign',status:'unreadable'}] };
+    if (method === 'presentation') return undefined;
+    if (method === 'inspectRunRecovery') return {runId:runA,status:'unreadable',inspection:{state:'corrupt',message:'unknown owner'},canRecover:false,canRecoverIndexes:false};
+    return emptyWorkspace(method);
+  });
+  setTestWorkbenchClient({ call, bounds: vi.fn() });
+  render(<ThemeProvider initial={{ theme: 'light', layout: {} }}><App /></ThemeProvider>);
+  fireEvent.click(await screen.findByText('有 1 条录制无法识别所属项目'));
+  expect(screen.queryByRole('button',{name:'检查录制 '+runB})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'检查录制 '+runA}));
+  await waitFor(()=>expect(call).toHaveBeenCalledWith('inspectRunRecovery',{runId:runA}));
+  expect(screen.queryByText('安全恢复存档')).toBeNull();
+  expect(call.mock.calls.some(([method])=>method==='recoverRun')).toBe(false);
+});
+
 async function showRecordingArchive() {
   const tools = screen.getByRole('button',{name:'更多工具'});
   await waitFor(()=>expect((tools as HTMLButtonElement).disabled).toBe(false));

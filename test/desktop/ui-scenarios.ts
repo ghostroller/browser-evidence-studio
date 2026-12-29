@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Studio } from '@/main/services/studio';
-import { captureUiFrame, openWorkbenchTools, runUiLayoutScenarios, setUiTheme } from './ui-layout';
+import { captureUiFrame, openWorkbenchTools, selectWorkspaceProject, runUiLayoutScenarios, setUiTheme } from './ui-layout';
 
 /** Exercise persisted judgments and project-scoped comparisons using a completed synthetic validation. */
 export async function runReviewUiScenarios(studio: Studio): Promise<void> {
@@ -35,21 +35,25 @@ export async function runReviewUiScenarios(studio: Studio): Promise<void> {
     throw new Error(`Review UI timed out: ${label}; ${diagnostics}`);
   }
   async function click(label: string, scope = 'document') {
-    await waitFor(() => evaluate<boolean>(`(() => {const button=Array.from((${scope})?.querySelectorAll('button') || []).find(node=>node.textContent.trim()===${JSON.stringify(label)});if(!button||button.disabled)return false;if(button.getAttribute('role')==='tab'){button.focus();button.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0,ctrlKey:false}));button.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0}));}button.click();return true;})()`), Boolean, label);
+    await waitFor(() => evaluate<boolean>(`(() => {const button=Array.from((${scope})?.querySelectorAll('button') || []).find(node=>node.getClientRects().length && (node.textContent.trim()===${JSON.stringify(label)}||node.getAttribute('aria-label')===${JSON.stringify(label)}));if(!button||button.disabled)return false;if(button.getAttribute('role')==='tab'){button.focus();button.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0,ctrlKey:false}));button.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0}));}button.click();return true;})()`), Boolean, label);
   }
   async function openReport() {
     await waitFor(() => evaluate<boolean>(`(() => {const select=document.querySelector('select[aria-label="项目"]');if(!select||select.disabled||!Array.from(select.options).some(option=>option.value===${JSON.stringify(project.id)}))return false;select.value=${JSON.stringify(project.id)};select.dispatchEvent(new Event('change',{bubbles:true}));return true;})()`), Boolean, 'select validation project');
     await waitFor(() => evaluate<string>(`document.querySelector('select[aria-label="项目"]')?.value || ''`), value => value === project.id, 'project selected');
     await openWorkbenchTools(studio, click);
     await click('存档', `document.querySelector('.panel-tabs')`);
+    await click('原始录制');
     const visibleRuns = studio.runs.filter(run => run.projectId === project.id);
-    await waitFor(() => evaluate<number>(`document.querySelectorAll('.run-list .run-item').length`), count => count === visibleRuns.length, 'fresh project archive list');
-    const index = visibleRuns.findIndex(run => run.id === record.runId);
-    assert(index >= 0);
-    await evaluate<void>(`document.querySelectorAll('.run-list .run-item')[${index}].click()`);
+    await waitFor(()=>evaluate<boolean>(`(()=>{const area=document.querySelector('.recording-archive');if(!area||area.getAttribute('aria-busy')==='true')return false;const back=area.querySelector('button[aria-label="返回录制列表"]');if(back?.getClientRects().length)back.click();const search=area.querySelector('input[placeholder="名称或录制 ID"]');if(!search)return false;if(search.value){Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(search,'');search.dispatchEvent(new Event('input',{bubbles:true}));}return true;})()`),Boolean,'reset archive search');
+    await waitFor(() => evaluate<number>(`document.querySelectorAll('[aria-label="录制目录"] .archive-list-entry').length`), count => count === visibleRuns.length, 'fresh project archive list');
+    await evaluate<void>(`(()=>{const search=document.querySelector('.recording-archive input[placeholder="名称或录制 ID"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(search,${JSON.stringify(record.runId)});search.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    await waitFor(() => evaluate<number>(`document.querySelectorAll('[aria-label="录制目录"] .archive-list-entry').length`), count=>count===1,'recording selected by exact id');
+    await click('查看录制详情',`document.querySelector('.recording-archive')`);
+    await waitFor(()=>evaluate<boolean>(`(()=>{const detail=document.querySelector('.recording-archive .archive-identity');if(!detail?.textContent.includes(${JSON.stringify(record.runId)}))return false;if(!detail.open)detail.querySelector('summary').click();return true;})()`),Boolean,'recording identity verified');
+    await click('原件诊断',`document.querySelector('.recording-archive')`);
     await waitFor(() => evaluate<string>(`document.querySelector('.archive-meta code')?.textContent || ''`), value => value === record.runId, 'validation run opened');
     await click('结构化数据 / 验收', `document.querySelector('.archive-tabs')`);
-    await evaluate<void>(`document.querySelector('.validation-list button').click()`);
+    await waitFor(()=>evaluate<boolean>(`(()=>{const target=[...document.querySelectorAll('.validation-list button')].find(b=>b.querySelector('span')?.textContent===${JSON.stringify(record.id.slice(0,8))});if(!target?.getClientRects().length||target.disabled)return false;target.click();return true;})()`),Boolean,'open matching validation');
     await waitFor(() => evaluate<number>(`document.querySelectorAll('.review-history .review-entry').length`), count => count === 20, 'initial bounded review page');
   }
   await waitFor(() => evaluate<boolean>(`!!document.querySelector('.native-browser.inactive') && !document.querySelector('select[aria-label="项目"]')?.disabled`), Boolean, 'sealed run reaches the empty workspace');
@@ -62,9 +66,10 @@ export async function runReviewUiScenarios(studio: Studio): Promise<void> {
   await waitFor(() => evaluate<boolean>(`!!document.querySelector('input[aria-label="环境名称"]')`), Boolean, 'new profile dialog');
   await evaluate<void>(`(() => {const input=document.querySelector('input[aria-label="环境名称"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'UI 合成环境');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await click('创建登录环境', `document.querySelector('[role="dialog"]')`);
-  await waitFor(() => evaluate<boolean>(`!document.querySelector('[role="dialog"]') && document.querySelector('select[aria-label="登录环境"]')?.selectedOptions[0]?.textContent === 'UI 合成环境'`), Boolean, 'profile created and selected through UI');
+  await waitFor(() => evaluate<boolean>(`!document.querySelector('[role="dialog"]') && document.querySelector('select[aria-label="登录环境"]')?.selectedOptions[0]?.textContent === 'UI 合成环境 · Electron'`), Boolean, 'profile created and selected through UI');
   const createdProject = studio.projects.find(item => item.name === 'UI 新建项目');
-  assert(createdProject && studio.profiles.some(item => item.name === 'UI 合成环境' && item.projectId === createdProject.id), 'New profile retains the project binding');
+  const selectedId = await evaluate<string>(`document.querySelector('select[aria-label="登录环境"]').value`);
+  assert(createdProject && studio.profiles.some(item => item.id === selectedId && item.name === 'UI 合成环境' && item.projectId === createdProject.id), 'Selected profile retains the project binding');
   await openWorkbenchTools(studio, click);
   assert(await evaluate<boolean>(`document.querySelectorAll('.checkpoint-card').length === 0 && Array.from(document.querySelectorAll('.evidence-strip button')).every(button=>button.disabled)`), 'New project cannot display or open the previous project\'s workspace evidence');
   await setUiTheme(studio, 'light');
@@ -132,7 +137,7 @@ export async function runUiScenarios(studio: Studio): Promise<void> {
     // completed while the old label or disabled state is still on screen.
     // Retry observation only; issue the action exactly once when it is ready.
     // Radix tabs activate on focus/primary mousedown, not HTMLElement.click().
-    await waitFor(() => evaluate<{ clicked: boolean; reason?: string }>(`(() => { const root = ${scope}; if(!root)return {clicked:false,reason:'scope-not-mounted'}; const button = Array.from(root.querySelectorAll('button')).find(node => node.textContent.trim() === ${JSON.stringify(text)}); if (!button) return {clicked:false,reason:'label-not-mounted'}; if(button.disabled)return {clicked:false,reason:'disabled'}; const rect=button.getBoundingClientRect();if(!rect.width||!rect.height)return {clicked:false,reason:'hidden'};if(button.getAttribute('role')==='tab'){button.focus();button.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0,ctrlKey:false}));button.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0}));}button.click(); return {clicked:true}; })()`), result => result.clicked, `clickable UI button: ${text}`);
+    await waitFor(() => evaluate<{ clicked: boolean; reason?: string }>(`(() => { const root = ${scope}; if(!root)return {clicked:false,reason:'scope-not-mounted'}; const button = Array.from(root.querySelectorAll('button')).find(node=>node.getClientRects().length && (node.textContent.trim()===${JSON.stringify(text)}||node.getAttribute('aria-label')===${JSON.stringify(text)})); if (!button) return {clicked:false,reason:'label-not-mounted'}; if(button.disabled)return {clicked:false,reason:'disabled'}; const rect=button.getBoundingClientRect();if(!rect.width||!rect.height)return {clicked:false,reason:'hidden'};if(button.getAttribute('role')==='tab'){button.focus();button.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0,ctrlKey:false}));button.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0}));}button.click(); return {clicked:true}; })()`), result => result.clicked, `clickable UI button: ${text}`);
   }
   async function waitIdle() {
     await waitFor(() => evaluate<string>(`document.querySelector('.statusbar')?.textContent || ''`), text => !text.includes('正在处理'), 'UI action completion');
@@ -158,12 +163,16 @@ export async function runUiScenarios(studio: Studio): Promise<void> {
   const run = studio.active;
   if (run) {
     assert.equal(run.controller, 'human', 'UI scenario requires a synthetic run with human control');
+    await selectWorkspaceProject(studio,run.projectId);
     await openWorkbenchTools(studio, click);
     await waitFor(() => evaluate<boolean>(`document.querySelector('select[aria-label="项目"]')?.value === ${JSON.stringify(run.projectId)} && document.querySelector('select[aria-label="登录环境"]')?.value === ${JSON.stringify(run.profileId)} && document.querySelector('.evidence-strip')?.textContent.includes('本次录制')`), Boolean, 'active recording in the selected project and environment');
     const expected = await evaluate<{ x: number; y: number; width: number; height: number }>(`(() => { const r=document.querySelector('.native-browser').getBoundingClientRect(); return {x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)}; })()`);
     assert(expected.width > 350 && expected.height > 180, 'Native browser has usable layout bounds');
     await waitFor(() => studio.current().view.getBounds(), actual => (['x', 'y', 'width', 'height'] as const).every(field => Math.abs(actual[field] - expected[field]) <= 2), 'native bounds follow renderer ResizeObserver');
     await runUiLayoutScenarios(studio);
+    await selectWorkspaceProject(studio,run.projectId);
+    await openWorkbenchTools(studio, click);
+    await waitFor(() => evaluate<boolean>(`document.querySelector('select[aria-label="登录环境"]')?.value === ${JSON.stringify(run.profileId)} && document.querySelector('.evidence-strip')?.textContent.includes('本次录制')`),Boolean,'same recording after layout reload');
     await click('暂停页面输入');
     await waitFor(() => run.locked, Boolean, 'UI locks native input');
     assert.equal(studio.window.mask.getVisible(), true);
@@ -233,7 +242,7 @@ export async function runUiScenarios(studio: Studio): Promise<void> {
       await waitFor(() => evaluate<boolean>(`!!document.querySelector('.artifact-actions button')`), Boolean, 'checkpoint sources');
       await click('screenshot', `document.querySelector('.artifact-actions')`);
       await waitFor(() => evaluate<boolean>(`(() => {const image=document.querySelector('.artifact-view img');return !!image&&image.complete&&image.naturalWidth>0;})()`), Boolean, 'custom scheme serves saved PNG');
-      await captureUi('ui-evidence.png', `(() => { const image=document.querySelector('.artifact-view img');return document.querySelector('.overlay-heading h2')?.textContent==='证据与验收存档' && document.querySelector('.archive-tabs button.selected')?.textContent==='Checkpoint' && !!image && image.complete && image.naturalWidth>0; })()`);
+      await captureUi('ui-evidence.png', `(() => { const image=document.querySelector('.artifact-view img');return document.querySelector('.overlay-heading h2')?.textContent==='证据与验收存档' && document.querySelector('.archive-tabs button.selected')?.textContent==='原件收据' && !!image && image.complete && image.naturalWidth>0; })()`);
     }
     await click('返回工作台');
     await waitFor(() => evaluate<boolean>(`!document.querySelector('[role="dialog"]')`), Boolean, 'archive overlay unmounted');
@@ -253,9 +262,11 @@ export async function runUiScenarios(studio: Studio): Promise<void> {
     await waitFor(() => studio.current().view.getVisible(), value => !value, 'replay hides live business view');
     const currentPosition = studio.current().capture!.recordingPosition;
     assert.ok(currentPosition, 'The active synthetic document has a recorded source position');
+    await evaluate<void>(`(()=>{const details=document.querySelector('.replay-diagnostics');if(!details.open)details.querySelector('summary').click()})()`);
     const streamIndex = await waitFor(() => evaluate<number>(`Array.from(document.querySelector('select[aria-label="历史页面流"]')?.options || []).findIndex(option => option.textContent.includes(${JSON.stringify(currentPosition.documentId.slice(0, 12))}))`), index => index >= 0, 'active synthetic document stream listed');
     await evaluate<void>(`(() => { const select=document.querySelector('select[aria-label="历史页面流"]'); select.value=${JSON.stringify(String(streamIndex))}; select.dispatchEvent(new Event('change',{bubbles:true})); })()`);
     await waitFor(() => Promise.resolve((studio as any).replayHost.active?.state), value => value?.status === 'ready' && value.position?.documentId === currentPosition.documentId, 'active synthetic document selected');
+    await evaluate<void>(`document.querySelector('.replay-diagnostics[open] > summary')?.click()`);
     const replay = await waitFor(() => Promise.resolve((studio as any).replayHost.active), value => value?.state?.status === 'ready', 'production ReplayHost ready');
     const readReplay = () => replay.view.webContents.executeJavaScript(`(() => {
       const iframe=document.querySelector('#replay iframe');

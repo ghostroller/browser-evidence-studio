@@ -7,7 +7,7 @@ import type { Studio } from '@/main/services/studio';
 import { EvidenceStore } from '@/evidence/store';
 import { registerValidation } from '@/main/services/validation-lifecycle';
 import { fingerprintInput, fingerprintWorkflow, loadWorkflow } from '@/runner/fingerprint';
-import { captureUiFrame, openWorkbenchTools, setUiTheme } from './ui-layout';
+import { captureUiFrame, selectWorkspaceProject, setUiTheme } from './ui-layout';
 
 /** Synthetic files and the real trusted renderer; this never opens an account profile. */
 export async function runRecoveryUiScenarios(studio: Studio): Promise<void> {
@@ -40,12 +40,12 @@ export async function runRecoveryUiScenarios(studio: Studio): Promise<void> {
     throw new Error(`Recovery UI timed out: ${label}; ${diagnostics.slice(0, 1600)}`);
   }
   async function click(label: string, scope = 'document') {
-    await waitFor(() => evaluate<boolean>(`(() => {const button=Array.from((${scope})?.querySelectorAll('button')||[]).find(node=>node.textContent.trim()===${JSON.stringify(label)});if(!button||button.disabled)return false;if(button.getAttribute('role')==='tab'){button.focus();button.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0,ctrlKey:false}));button.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0}));}button.click();return true;})()`), Boolean, label);
+    await waitFor(() => evaluate<boolean>(`(() => {const button=Array.from((${scope})?.querySelectorAll('button')||[]).find(node=>node.getClientRects().length && (node.textContent.trim()===${JSON.stringify(label)}||node.getAttribute('aria-label')===${JSON.stringify(label)}));if(!button||button.disabled)return false;if(button.getAttribute('role')==='tab'){button.focus();button.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0,ctrlKey:false}));button.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0}));}button.click();return true;})()`), Boolean, label);
   }
   async function openRecovery(id: string) {
-    await openWorkbenchTools(studio, click);
-    await click('存档', `document.querySelector('.panel-tabs')`);
-    await waitFor(() => evaluate<boolean>(`(() => {const button=document.querySelector('.recovery-run[data-run-id="${id}"]');if(!button)return false;if(button.getAttribute('role')==='tab'){button.focus();button.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0,ctrlKey:false}));button.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0}));}button.click();return true;})()`), Boolean, 'orphan archive recovery entry');
+    await selectWorkspaceProject(studio,project.id);
+    await waitFor(() => evaluate<boolean>(`(()=>{const entry=document.querySelector('.orphan-recordings');if(!entry)return false;if(!entry.open)entry.querySelector('summary').click();return true;})()`), Boolean, 'orphan archive recovery entry');
+    await click('检查录制 '+id,`document.querySelector('.orphan-recordings[open]')`);
     await waitFor(() => evaluate<boolean>(`!!document.querySelector('.run-recovery[data-run-id="${id}"] [data-lock-state]')`), Boolean, 'ownership inspection');
   }
   async function screenshot(filename: string) {
@@ -82,7 +82,7 @@ export async function runRecoveryUiScenarios(studio: Studio): Promise<void> {
   await waitFor(() => evaluate<string>(`document.querySelector('.checkpoint-archive-list')?.textContent || ''`), text => text.includes('中断前已保存的合成 checkpoint'), 'retained checkpoint accessible');
   await click('结构化数据 / 验收', `document.querySelector('.archive-tabs')`);
   await click('准备新运行重试', `document.querySelector('.interrupted-validation')`);
-  await waitFor(() => evaluate<boolean>(`!document.querySelector('[role="dialog"]') && document.querySelector('.panel-heading h2')?.textContent==='受控复跑'`), Boolean, 'fresh-run setup');
+  await waitFor(() => evaluate<boolean>(`!document.querySelector('[role="dialog"]') && document.querySelector('.implementation-details .panel-heading h2')?.textContent==='运行脚本与查看历史'`), Boolean, 'fresh-run setup');
   assert.equal(studio.active, undefined, 'Preparing a retry does not resume the interrupted execution');
   console.log('RECOVERY UI PASS: corrupt marker refused, orphan archive visible, dead writer recovered, interrupted validation and checkpoint readable, fresh retry setup');
 }

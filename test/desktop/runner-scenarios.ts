@@ -129,7 +129,7 @@ export async function runRunnerScenarios(studio: Studio, siteUrl: string) {
     }
   }
 
-  const assisted = await studio.validate({ input: { baseUrl: siteUrl, variant: 'normal', requireLogin: true, requireHumanReview: true } });
+  const assisted = await studio.validate({ projectId: project.id, profileId: profile.id, input: { baseUrl: siteUrl, variant: 'normal', requireLogin: true, requireHumanReview: true } });
   await waitingHuman(studio, assisted.id, 'login');
   const loginPageId = studio.current().pageId;
   const loginHandoffId = currentHandoff(studio).handoffId as string;
@@ -188,7 +188,7 @@ export async function runRunnerScenarios(studio: Studio, siteUrl: string) {
   assert.equal(completedHandoffs, 2, 'Each assistance point has one persisted completion');
   console.log('M3/M5 human flow PASS: native input, worker/document changes during handoff, idempotent release, two declared assistance points');
 
-  const cancelled = await studio.validate({ input: { baseUrl: siteUrl, variant: 'normal', requireHumanReview: true } });
+  const cancelled = await studio.validate({ projectId: project.id, profileId: profile.id, input: { baseUrl: siteUrl, variant: 'normal', requireHumanReview: true } });
   await waitingHuman(studio, cancelled.id, 'confirm-scope');
   const retainedPage = studio.current();
   await studio.stopRunner();

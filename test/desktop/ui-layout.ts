@@ -33,6 +33,19 @@ async function until<T>(read: () => T | Promise<T>, accept: (value: T) => boolea
   throw new Error(`UI layout timed out: ${label}; last=${JSON.stringify(last)}`);
 }
 
+/** Synthetic setup can finish after the renderer's first empty snapshot. */
+export async function selectWorkspaceProject(studio: Studio, projectId: string) {
+  const ui = studio.window.window.webContents;
+  const select = 'document.querySelector(\'select[aria-label="项目"]\')';
+  await until(() => ui.executeJavaScript(`(() => {
+    const field=${select};
+    if(!field?.getClientRects().length||field.disabled||!Array.from(field.options).some(option=>option.value===${JSON.stringify(projectId)}))return false;
+    if(field.value!==${JSON.stringify(projectId)}){field.value=${JSON.stringify(projectId)};field.dispatchEvent(new Event('change',{bubbles:true}));}
+    return true;
+  })()`), Boolean, 'visible project option');
+  await until(() => ui.executeJavaScript(`${select}?.value`), value => value === projectId, 'selected project');
+}
+
 /** Reuse each journey's input driver and wait for the visible tools to finish opening. */
 export async function openWorkbenchTools(studio: Studio, click: (label: string) => Promise<unknown>): Promise<void> {
   const ui = studio.window.window.webContents;
@@ -154,23 +167,27 @@ export async function runUiLayoutScenarios(studio: Studio): Promise<void> {
     await until(() => host.isFocused() && ui.isFocused(), Boolean, 'trusted renderer focus');
   };
   const handlePoint = (): Promise<{ x: number; y: number }> => ui.executeJavaScript(`(() => {const r=document.querySelector(${JSON.stringify(separator)}).getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};})()`);
-  const beginDrag = async () => {
+  const beginDrag = async (distance = 0) => {
     await focusUi();
     const point = await handlePoint();
     alignDesktopCursor(host, point);
     await delay(75);
     ui.sendInputEvent({ type: 'mouseMove', ...point });
     ui.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point });
+    // Queue the pressed movement with the press. Fractional Windows DPI can
+    // otherwise deliver a buttonless OS hover when the native view hides,
+    // before the first renderer-targeted move reaches the separator.
+    if (distance) for (let step = 1; step < 5; step++) {
+      ui.sendInputEvent({ type: 'mouseMove', x: point.x + Math.round(distance * step / 5), y: point.y, modifiers: ['leftbuttondown'] });
+    }
     await until(() => managed.view.getVisible(), value => !value, 'layout drag hides the native input surface');
     assert.equal(studio.window.mask.getVisible(), false, 'Presentation hiding includes the input mask');
     return point;
   };
   const drag = async (distance: number) => {
-    const start = await beginDrag();
+    const start = await beginDrag(distance);
     try {
-      for (let step = 1; step <= 5; step++) {
-        ui.sendInputEvent({ type: 'mouseMove', x: start.x + Math.round(distance * step / 5), y: start.y, modifiers: ['leftbuttondown'] });
-      }
+      ui.sendInputEvent({ type: 'mouseMove', x: start.x + distance, y: start.y, modifiers: ['leftbuttondown'] });
     } finally {
       ui.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, x: start.x + distance, y: start.y });
     }
