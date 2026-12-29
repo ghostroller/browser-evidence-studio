@@ -12,6 +12,12 @@
 
 只在传入的 Puppeteer Page 上从 input.baseUrl 的 /orders?variant= 加编码后的 input.variant 进入本地合成站，保持变体。不得访问站外、依赖模块、另开或关闭浏览器、读写文件或使用隐藏接口。只用公开页面和该页触发的请求响应。不得用示范样值补结果，缺口和真空值分开。
 
-返回的 orders 与 details 均为数组，行字段为 id、title、amountCents、status、imageOrderId、imageUrl（站内相对路径），详情另有 trackingId。pagination 包含 pages、complete、expectedTotal。脚本需能换数据独立运行。
+返回的 orders 与 details 均为数组，行字段为 id、title、amountCents、status、imageOrderId、imageUrl（站内相对路径），详情另有 trackingId。脚本需能换数据独立运行。
+
+pagination 是对象，按本次列表实际响应填写以下三个字段。不要写死题面样值。
+
+- pages 是实际读取的不同列表页总数，使用整数。
+- complete 是是否已遍历全部列表页并核齐订单的布尔值。
+- expectedTotal 是列表声明的订单总数，使用整数。
 
 首版冻结执行后，如获准调试，只使用本轮公开开发站的失败现场和自己的代码。核对控件身份、语义、唯一性与可操作性，按观察最小修订，提交完整新文件。开发现场不可作为验收。只返回源码文件或停止原因。

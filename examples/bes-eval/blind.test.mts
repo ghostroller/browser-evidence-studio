@@ -63,6 +63,10 @@ test('collect requires its own instructions, an explicit submission and an activ
     'negative control',
   ]);
   assert.equal(summary.entry, 'collect');
+  const brief = await readFile(join(other, 'packet', 'instructions.md'), 'utf8');
+  assert.match(brief, /pages .*列表页总数.*整数/);
+  assert.match(brief, /complete .*布尔值/);
+  assert.match(brief, /expectedTotal .*订单总数.*整数/);
   assert.deepEqual((await readdir(join(other, 'packet'))).sort(), [
     'instructions.md',
     'tutorial.json',
