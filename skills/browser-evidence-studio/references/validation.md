@@ -12,6 +12,8 @@ checkpointKey 与 requirementId 稳定对应。结构化输出声明 sourceRefs/
 
 需要人工协助的点在 manifest 中声明。requestHuman 在 transport 闸门静默后等待，完成条件由脚本给出。不要注入跨交接继续点击的定时器。强制接管会停止 runner，不承诺恢复原执行栈；从显式恢复入口或新 run 重试。
 
+准备脚本时只使用已批准的资料和必要的浏览器能力。入口就位后，请用户在可信桌面核对代码并签发执行授权。该授权绑定当时的项目修订和脚本指纹，包含原地修改在内的代码变化都须重新授权。使用固定交接时，重新导出并核对同一份固定资料的身份。不得代替用户授予执行权限。
+
 停录后通过 `POST /v1/validations` 在已准备 session 启动登记版本；有活动 run 时仍可使用其 `/runs/:runId/validations`。用户先在可信客户端签发含 `execute` 能力的任务授权；Agent 查询当前 `/state` 与固定资料，再提交 `authorizationId/projectId/sessionId/profileId/pageId/leaseEpoch/materialRevisionId/materialContentHash/input`，当前页模式还需 generation。执行建立自身记录，不要求重新录人工示范。旧 startGrantId 已退出协议；没有任务授权时由用户明确授予，不能自行调用 UI 授权代替同意或绕过 human guard。
 
 重试同一启动保留相同 Idempotency-Key；用原授权 ID 轮询 job，202 不是启动成功。取消仍在排队或准备的启动用该 job 的 `/cancel` 并传原 `authorizationId`，不会停止其他执行。授权撤销后不能再读取缓存结果；历史结果通过新的有效结果读取授权和固定执行身份查询。启动成功后跟踪返回的 **新 runId** 和 `id`（validationId）；继续停止脚本用该 run 的 `/stop`。检查实际执行状态、逐需求结果、前后指纹、入口、退出、checkpoint 和数据来源。代码、构建、配置或锁文件变化后，旧 pass 只代表历史版本；受影响 checkpoint 必须重新验证。常用路由和身份字段见随包提供的 [api.md](api.md)。

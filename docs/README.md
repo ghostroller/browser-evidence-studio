@@ -10,6 +10,8 @@
 
 ## 双端运行架构
 
+[从示范到结果的架构图和功能清单](architecture.md#从示范到结果)标出制作、运行、交付、恢复、归档和验收的入口与边界。
+
 [同一份 Puppeteer 脚本在 Node 与 BES 中运行](dual-runtime-architecture.md) 说明现状、推荐运行时、独立起点和验收边界。
 
 ## 下一轮需求收集

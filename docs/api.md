@@ -236,7 +236,7 @@ managed runner 只有在采集完成、材料完整且 `captureConsistency=consi
 
 ## 任务授权下启动验收
 
-用户在可信客户端为指定项目、session、profile、页面、来源域、登记目录和能力签发任务授权；执行需要 `execute` 能力。当前 HTTP 只有这一条启动路径。旧 `startGrantId` 请求返回迁移提示，`/runs/:runId/validation-start-grant` 不再提供。历史一次启动授权事件仅作审计读取，不能恢复可用授权。
+用户在可信客户端为指定项目、session、profile、页面、来源域、登记目录和能力签发任务授权。执行需要 `execute` 能力。签发时脚本须已就位，授权绑定项目修订与当时脚本指纹。启动时重新核对，原地改写脚本或切换登记版本须重新审阅并授权。使用 `POST /v1/validations` 或活动录制下的 `POST /v1/runs/:runId/validations` 均遵循该约束。旧 `startGrantId` 请求返回迁移提示，`/runs/:runId/validation-start-grant` 不再提供。历史一次启动授权事件仅作审计读取，不能恢复可用授权。
 
 agent 用授权 ID 查询 `/v1/state?authorizationId=...`，读取当前 run、页面、导航代际和 lease；使用固定资料 revision/hash 与当前输入启动：
 
