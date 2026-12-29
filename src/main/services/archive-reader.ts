@@ -229,6 +229,7 @@ export function scanArchive(
       checks.duplicates === job.summary.duplicates,
     '归档记录与运行时摘要不一致',
   );
+  checkReportSamples(db, job);
   return checks;
 }
 
@@ -302,6 +303,41 @@ export function imageBytes(db: DatabaseSync, digest: string, preview = false) {
   return bytes;
 }
 
+/** Compare only the evidence retained in the report. Older reports can lack either sample. */
+function checkReportSamples(db: DatabaseSync, job: ArchiveJob) {
+  const { preview, samples } = job;
+  if (preview !== undefined) {
+    const rows = db.prepare('SELECT id,content,image FROM records ORDER BY ordinal LIMIT 3').all();
+    ensure(
+      Array.isArray(preview) &&
+        preview.length === rows.length &&
+        rows.every((row, i) => {
+          const expected: unknown = preview[i];
+          return (
+            object(expected) &&
+            nullableText(row.content) &&
+            expected.id === row.id &&
+            expected.image === row.image &&
+            expected.content === (row.content?.slice(0, 1024) ?? null)
+          );
+        }),
+      '归档记录与运行时摘要不一致',
+    );
+  }
+  if (samples !== undefined) {
+    const rows = db.prepare('SELECT kind,id,reason FROM issues ORDER BY rowid LIMIT 5').all();
+    ensure(
+      Array.isArray(samples) &&
+        samples.length === rows.length &&
+        rows.every(
+          (row, i) =>
+            [row.kind, row.id, row.reason].filter(Boolean).join(' · ').slice(0, 200) === samples[i],
+        ),
+      '异常清单与运行时摘要不一致',
+    );
+  }
+}
+
 export function withArchive<T>(job: ArchiveJob, visit: (db: DatabaseSync) => T): T {
   const { root, ref, summary } = job;
   // Only dailySummary constructs this path, ignoring the report's file field.
@@ -354,6 +390,7 @@ export function readArchive(job: ArchiveJob): ArchiveResponse {
   ensure(action.kind !== 'export', '无效的查询');
   return withArchive(job, (db) => {
     if (action.kind === 'image') {
+      checkReportSamples(db, job);
       const record = db.prepare('SELECT image FROM records WHERE ordinal=?').get(action.ordinal);
       ensure(record?.image === action.digest, '截图与所选记录不匹配');
       return { ...action, png: imageBytes(db, action.digest, true).toString('base64') };

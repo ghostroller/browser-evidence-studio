@@ -14,6 +14,8 @@ export interface ArchiveJob extends ArchiveRequest {
   root: string;
   destination?: string;
   summary: NonNullable<ReturnType<typeof dailySummary>>;
+  preview?: unknown;
+  samples?: unknown;
 }
 
 const index = (value: number) => Number.isSafeInteger(value) && value >= 0;
@@ -72,7 +74,16 @@ export function archiveJob(
           /^[a-f0-9]{64}$/.test(action.digest))),
     '无效的归档操作',
   );
-  return { root: path.join(root, 'daily-results'), ref, action, summary };
+  const output = report.output;
+  ensure(output && typeof output === 'object', '归档与本次运行的身份不一致', 409);
+  return {
+    root: path.join(root, 'daily-results'),
+    ref,
+    action,
+    summary,
+    preview: 'preview' in output ? output.preview : undefined,
+    samples: 'samples' in output ? output.samples : undefined,
+  };
 }
 
 /** A new read-only connection per request. Scanning JSON never runs on the UI or main thread. */
@@ -85,9 +96,13 @@ function runArchiveJob(job: ArchiveJob): Promise<ArchiveResponse> {
     worker.once('message', (value: ArchiveResponse) => {
       response = value;
     });
-    worker.once('error', reject);
+    let failure: Error | undefined;
+    worker.once('error', (error) => {
+      failure = error;
+    });
     worker.once('exit', (code) => {
-      if (code === 0 && response) resolve(response);
+      if (failure) reject(failure);
+      else if (code === 0 && response) resolve(response);
       else reject(Error('归档处理未完成，请重试。'));
     });
   });
@@ -97,29 +112,54 @@ function runArchiveJob(job: ArchiveJob): Promise<ArchiveResponse> {
 export class ArchiveQueue {
   private exporting = false;
   private active = 0;
+  private closing = false;
+  private workers = new Set<Promise<ArchiveResponse>>();
   private pending = new Map<string, { start: () => void; cancel: () => void }>();
   constructor(private readonly run = runArchiveJob) {}
+  private async start(job: ArchiveJob) {
+    ensure(!this.closing, '归档队列正在关闭');
+    const worker = this.run(job);
+    this.workers.add(worker);
+    try {
+      return await worker;
+    } finally {
+      this.workers.delete(worker);
+    }
+  }
+  async close() {
+    this.closing = true;
+    for (const request of this.pending.values()) request.cancel();
+    this.pending.clear();
+    const results = await Promise.allSettled(this.workers);
+    const errors = results.flatMap((result) =>
+      result.status === 'rejected' ? [result.reason] : [],
+    );
+    if (errors.length) throw new AggregateError(errors, '归档处理未完成', { cause: errors[0] });
+  }
   async export(
     job: ArchiveJob,
     choose: () => Promise<string | undefined>,
   ): Promise<ArchiveResponse> {
+    ensure(!this.closing, '归档队列正在关闭');
     ensure(!this.exporting && job.action.kind === 'export', '请等待上一次导出结束');
     this.exporting = true;
     try {
       const destination = await choose();
-      if (!destination) return { kind: 'export', format: job.action.format, directory: null };
-      return await this.run({ ...job, destination });
+      if (!destination || this.closing)
+        return { kind: 'export', format: job.action.format, directory: null };
+      return await this.start({ ...job, destination });
     } finally {
       this.exporting = false;
     }
   }
   submit(job: ArchiveJob): Promise<ArchiveResponse> {
+    ensure(!this.closing, '归档队列正在关闭');
     ensure(job.action.kind !== 'export', '导出需要选择保存位置');
     return new Promise((resolve, reject) => {
       const kind = job.action.kind;
       const start = () => {
         this.active++;
-        void this.run(job)
+        void this.start(job)
           .then(resolve, reject)
           .finally(() => {
             this.active--;
@@ -134,7 +174,8 @@ export class ArchiveQueue {
       this.pending.get(kind)?.cancel();
       this.pending.set(kind, {
         start,
-        cancel: () => reject(Error('已有更新的归档请求，请重试。')),
+        cancel: () =>
+          reject(Error(this.closing ? '归档队列正在关闭' : '已有更新的归档请求，请重试。')),
       });
     });
   }

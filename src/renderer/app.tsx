@@ -328,6 +328,8 @@ function ElectronWorkbench({ pairing }: { pairing?: BrowserWorkbenchPairingBridg
   };
   const openRecovery = (runId: string) => { setRecoveryRunId(runId); setOverlay('recovery'); };
   const openFixedResults = (executionId: string) => {
+    ++historySelection.current; ++historyRequest.current; ++artifactRequest.current; ++eventRequest.current;
+    selectedHistoryRun.current = '';
     setResultSource(null); reportScroll.current=0; reportFocus.current=null;
     setFixedExecutionId(executionId); setOverlay('results');
   };

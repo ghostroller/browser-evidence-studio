@@ -10,6 +10,7 @@ import {
   act,
 } from './workbench-test-client';
 import { ArchiveTable } from '@/renderer/components/archive-table';
+import { WorkbenchClientProvider } from '@/renderer/lib/workbench-client';
 import type { ArchivePage, ArchiveRequest } from '@/contracts/archive';
 
 afterEach(cleanup);
@@ -171,4 +172,58 @@ test('export uses the selected format and scope with explicit cancel and failure
   await screen.findByText(/写入失败/);
   save();
   await screen.findByText(/已导出至 BES-output/);
+});
+
+test('the export operation and receipt survive opening a row in the same run', async () => {
+  let finish!: (result: unknown) => void;
+  const call = vi.fn(async (_method: string, body: unknown) => {
+    const { action } = body as ArchiveRequest;
+    if (action.kind === 'export')
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    if (action.kind === 'rows' && action.relatedTo === 0)
+      return {
+        ...page('related'),
+        selected: { ...page('chosen').rows[0], content: '{}', truncated: false },
+      };
+    return page('ready');
+  });
+  setTestWorkbenchClient({ call, bounds: vi.fn() });
+  render(<ArchiveTable run={run} />);
+  await screen.findByText('ready');
+  fireEvent.click(screen.getByText('导出本次全部'));
+  fireEvent.click(screen.getByLabelText('查看第 1 条详情'));
+  await screen.findByText('related');
+  await act(async () => finish({ kind: 'export', format: 'xlsx', directory: 'export-one' }));
+  fireEvent.click(screen.getByText('返回表格'));
+  await screen.findByText('ready');
+  expect(screen.getByText('已导出至 export-one').closest('[hidden]')).toBeNull();
+});
+
+test('replacing the client clears the old table and export receipt even for identical run IDs', async () => {
+  const first = setTestWorkbenchClient({
+    call: vi
+      .fn()
+      .mockResolvedValueOnce(page('first-client'))
+      .mockResolvedValueOnce({ kind: 'export', format: 'xlsx', directory: 'old-directory' }),
+    bounds: vi.fn(),
+  });
+  const next = setTestWorkbenchClient({
+    call: vi.fn(() => new Promise<unknown>(() => {})),
+    bounds: vi.fn(),
+  });
+  const panel = (client: typeof first) => (
+    <WorkbenchClientProvider client={client}>
+      <ArchiveTable run={run} />
+    </WorkbenchClientProvider>
+  );
+  const view = render(panel(first));
+  await screen.findByText('first-client');
+  fireEvent.click(screen.getByText('导出本次全部'));
+  await screen.findByText(/old-directory/);
+  view.rerender(panel(next));
+  expect(screen.queryByText('first-client')).toBeNull();
+  expect(screen.queryByText(/old-directory/)).toBeNull();
+  expect(screen.getByText('正在读取本次归档…')).toBeTruthy();
 });

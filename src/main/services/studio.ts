@@ -50,6 +50,7 @@ export class Studio extends StudioCore<ElectronPageIdentity,WebContentsView,Sess
   readonly replayHost:ReplayHost;
   declare readonly window:StudioWindow;
   private readonly archiveQueue=new ArchiveQueue();
+  protected closeArchiveQueue(){return this.archiveQueue.close();}
   dailyArchive(request:ArchiveRequest){
     const job=archiveJob(this.root,this.validations,request);
     if(job.action.kind==='export')return this.archiveQueue.export(job,async()=>{

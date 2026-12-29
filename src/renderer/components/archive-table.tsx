@@ -33,6 +33,12 @@ export function ArchiveTable({
     'id' | 'projectId' | 'runId' | 'profileId' | 'daily' | 'executionId'
   >;
 }) {
+  const client = useWorkbenchClient();
+  const [owner, setOwner] = useState({ client, epoch: 0 });
+  if (owner.client !== client) {
+    setOwner({ client, epoch: owner.epoch + 1 });
+    return null;
+  }
   const { id, projectId, runId, profileId, executionId, daily } = run;
   if (!daily) return null;
   const scope = {
@@ -44,7 +50,7 @@ export function ArchiveTable({
     version: daily.version,
     inputHash: daily.inputHash,
   };
-  return <TableView key={JSON.stringify(scope)} identity={scope} />;
+  return <TableView key={JSON.stringify([owner.epoch, scope])} identity={scope} />;
 }
 
 function Screenshot({ scope, row }: { scope: ArchiveRef; row: ArchiveRow }) {
@@ -221,7 +227,9 @@ function TableView({ identity }: { identity: ArchiveRef }) {
           </Button>
         )}
       </div>
-      {query.relatedTo === undefined && <ArchiveExport scope={scope} />}
+      <div hidden={query.relatedTo !== undefined}>
+        <ArchiveExport scope={scope} />
+      </div>
       {page && !selected && (
         <Checks
           checks={page.checks}

@@ -100,6 +100,33 @@ test('registered projects default to daily execution without initializing an edi
   expect(call.mock.calls.some(([method])=>method==='workingMaterialDraft'||method==='materialRevisions')).toBe(false);
 });
 
+test('a slow ordinary report cannot replace the subsequently selected fixed execution', async () => {
+  stubLayout();
+  const later = deferred<unknown>();
+  const ordinary = {id:'ordinary', runId:runA, projectId:'project-1', profileId:'profile-1', status:'completed', startedAt:'2026-12-29T11:00:00Z'};
+  const fixed = {...ordinary,id:'fixed',executionId:'fixed',runId:runB,startedAt:'2026-12-29T10:00:00Z'};
+  const call=vi.fn(async(method:string)=>{
+    if(method==='state')return {...state,projects:[{...state.projects[0],scriptDirectory:'registered'}],validations:[ordinary,fixed]};
+    if(method==='workflowInputSchema')return {schema:null,entryKind:'standalone',scriptFingerprint:'code'};
+    if(method==='validation')return later.promise;
+    if(method==='execution')return {status:'completed',runId:runB,validationId:'fixed',binding:{projectId:'project-1',executionId:'fixed'}};
+    if(method==='executionItems'||method==='executionReports')return {items:[]};
+    if(method==='presentation')return;
+    return emptyWorkspace(method);
+  });
+  setTestWorkbenchClient({call,bounds:vi.fn()});
+  render(<ThemeProvider initial={{theme:'light',layout:{}}}><App/></ThemeProvider>);
+  await screen.findByText(/普通脚本/);
+  const [a,b]=screen.getAllByText('查看本次结果');
+  fireEvent.click(b.closest('details')!.querySelector('summary')!);
+  fireEvent.click(a);
+  fireEvent.click(b);
+  await screen.findByText('执行结果中心');
+  await act(async()=>{later.resolve(ordinary);});
+  expect(screen.getByText('执行结果中心')).toBeTruthy();
+  expect(call.mock.calls.some(([method])=>method==='history')).toBe(false);
+});
+
 test('urgent stop remains available during an unrelated pending request and targets the active run', async () => {
   stubLayout();
   const pendingSave = deferred<unknown>();

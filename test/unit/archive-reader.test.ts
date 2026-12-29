@@ -213,6 +213,81 @@ test('a damaged archive cannot silently turn a healthy row into a missing value'
   change('UPDATE records SET content=NULL WHERE ordinal=0');
   expect(() => query()).toThrow('缺失');
 });
+
+test('report samples catch changed values or issue details even when counts still match', (t) => {
+  const { query, change, job, root } = fixture(t, undefined, ['original']);
+  const save = () =>
+    exportArchive({ ...job, destination: root, action: { kind: 'export', format: 'json' } });
+  const before = readdirSync(root);
+  change("UPDATE issues SET reason='changed' WHERE kind='采集异常'");
+  expect(query).toThrow('异常清单与运行时摘要不一致');
+  expect(save).toThrow('异常清单与运行时摘要不一致');
+  change("UPDATE issues SET reason='original' WHERE kind='采集异常'");
+  change("UPDATE records SET content=json_set(content,'$.title','changed') WHERE ordinal=0");
+  expect(query).toThrow('归档记录与运行时摘要不一致');
+  expect(save).toThrow('归档记录与运行时摘要不一致');
+  expect(readdirSync(root)).toEqual(before);
+  expect(readArchive({ ...job, preview: undefined, samples: undefined })).toMatchObject({
+    total: 25,
+  });
+});
+
+test('shutdown rejects queued and new reads but waits for all running workers including export', async (t) => {
+  const { job, root } = fixture(t);
+  const finish: Array<() => void> = [];
+  const queue = new ArchiveQueue(
+    (input) =>
+      new Promise((resolve) => {
+        finish.push(() =>
+          resolve(
+            input.action.kind === 'export'
+              ? { kind: 'export', directory: root, format: 'json' }
+              : readArchive(input),
+          ),
+        );
+      }),
+  );
+  const reads = [queue.submit(job), queue.submit(job)];
+  const waiting = queue.submit(job);
+  const exporting = queue.export(
+    { ...job, action: { kind: 'export', format: 'json' } },
+    async () => root,
+  );
+  await Promise.resolve();
+  let closed = false;
+  const closing = queue.close().then(() => {
+    closed = true;
+  });
+  await expect(waiting).rejects.toThrow('关闭');
+  expect(() => queue.submit(job)).toThrow('关闭');
+  expect(finish).toHaveLength(3);
+  finish[0]();
+  finish[1]();
+  await Promise.all(reads);
+  expect(closed).toBe(false);
+  finish[2]();
+  await Promise.all([closing, exporting]);
+  expect(closed).toBe(true);
+  expect(finish).toHaveLength(3);
+});
+
+test('a destination chosen after shutdown cannot start an export', async (t) => {
+  const { job, root } = fixture(t);
+  let selected!: (path: string) => void;
+  const queue = new ArchiveQueue(async () => {
+    throw Error('unexpected export');
+  });
+  const request = queue.export(
+    { ...job, action: { kind: 'export', format: 'json' } },
+    () =>
+      new Promise((resolve) => {
+        selected = resolve;
+      }),
+  );
+  await queue.close();
+  selected(root);
+  await expect(request).resolves.toMatchObject({ directory: null });
+});
 test('only two readers run at once and superseded queued reads are discarded', async (t) => {
   const { job } = fixture(t);
   const ready: Array<() => void> = [];
