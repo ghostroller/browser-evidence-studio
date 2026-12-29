@@ -37,6 +37,36 @@ async function assessmentRaces(
   const validate = ValidatorService.prototype.validate;
   const revision = materials.service.revision.bind(materials.service);
 
+  // Advance wall time during final serialization, before the expiry timer can fire.
+  const priorReports = await list();
+  const expiring = await tasks.issue(
+    { projectId: key.projectId },
+    { capabilities: ['results-read'], origins: [], pages: [], durationMs: 60000, maxOperations: 2 },
+  );
+  const clock = vi.spyOn(Date, 'now');
+  const serialization = vi
+    .spyOn(ValidatorService.prototype, 'validate')
+    .mockImplementationOnce(async function (this: ValidatorService, ...args) {
+      const report = await validate.apply(this, args);
+      return Object.defineProperty(report, 'toJSON', {
+        value: (field: string) => {
+          if (field === 'report') clock.mockReturnValue(Date.parse(expiring.expiresAt));
+          return report;
+        },
+      });
+    });
+  try {
+    const body = { ...key, authorizationId: expiring.authorizationId };
+    await expect(dispatch('assessExecution', body, 'api')).rejects.toMatchObject({
+      code: 'AUTHORIZATION_REVOKED',
+    });
+    expect(tasks.get(expiring.authorizationId).status).toBe('expired');
+  } finally {
+    serialization.mockRestore();
+    clock.mockRestore();
+  }
+  expect(await list()).toHaveLength(priorReports.length);
+
   // A separate task is revoked on either side of the durable write. The
   // original reader can still inspect what was actually committed.
   for (const committed of [false, true]) {

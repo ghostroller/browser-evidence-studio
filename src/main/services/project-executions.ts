@@ -56,7 +56,14 @@ export class ProjectExecutions {
   constructor(private readonly root:string,private readonly materials:ProjectMaterials){}
   private async directory(id:string){const binding=await safeFile(this.root,`executions/${executionId(id)}/binding.json`);return path.dirname(binding);}
   private async json<T>(directory:string,name:string,maxBytes=2*1024*1024):Promise<T>{const file=await safeFile(directory,name);ensure((await stat(file)).size<=maxBytes,'Stored execution metadata exceeds its budget',413);return JSON.parse(await readFile(file,'utf8'));}
-  private async original(directory:string,name:string,value:unknown){const serialized=JSON.stringify(value);ensure(Buffer.byteLength(serialized)<=2*1024*1024,'Execution metadata exceeds 2 MiB',413);const file=await open(path.join(directory,name),'wx',0o600);try{await file.writeFile(serialized);await file.sync();}finally{await file.close();}}
+  private async original(directory:string,name:string,value:unknown,beforeOpen?:()=>void){
+    const serialized=JSON.stringify(value);
+    ensure(Buffer.byteLength(serialized)<=2*1024*1024,'Execution metadata exceeds 2 MiB',413);
+    const filename=path.join(directory,name);
+    beforeOpen?.();
+    const file=await open(filename,'wx',0o600);
+    try{await file.writeFile(serialized);await file.sync();}finally{await file.close();}
+  }
   async begin(input:{executionId:string;projectId:string;materialRevisionId:string;materialContentHash:string;directory:string;dependencyLockPath:string;input:unknown;mode:ExecutionMode;runId:string;pageId:string;environmentRef:string}):Promise<ManagedExecution>{
     const revision=await this.materials.service.revision(input.projectId,input.materialRevisionId,input.materialContentHash);
     const fingerprint=await fingerprintWorkflow(input.directory,input.dependencyLockPath);
@@ -215,11 +222,12 @@ export class ProjectExecutions {
     const report=await new ValidatorService(this.materials.service,data,sources,reviews).validate({attemptId:value.workflowAttemptId,datasetIdentities:identities,executedCodeFingerprint:value.codeFingerprint,executedInputFingerprint:value.inputFingerprint,snapshotVerified:value.snapshotVerified,assertions:value.assertions},{maxBytes:1024*1024,limit:2000},signal);
     signal?.throwIfAborted();
     const stored:StoredReport={reportId:randomUUID(),contentHash:hash(report),report};
-    // Synchronous work may have crossed the grant deadline before its timer
-    // fired. Once the exclusive write begins, finish it or report its failure.
-    authorize?.();
-    signal?.throwIfAborted();
-    await this.original(directory,`report-${stored.reportId}.json`,stored);
+    // Serialization may cross the grant deadline before its timer fires.
+    // Once the exclusive write begins, finish it or report its failure.
+    await this.original(directory,`report-${stored.reportId}.json`,stored,()=>{
+      authorize?.();
+      signal?.throwIfAborted();
+    });
     return reportSummary(stored);
   }
   // A finished host result can become visible while its writer is closing.
