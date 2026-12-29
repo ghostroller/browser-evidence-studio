@@ -1,6 +1,7 @@
 import { ResultOverview, RecordPreview, StepHistory, type RecordCheck } from './result-overview';
 import type { WorkbenchResult } from '@/contracts/workbench';
 import { RunOutcome, ScriptOutput } from './daily-history';
+import { ArchiveTable } from './archive-table';
 import type { BrowserExecutionSummary, BrowserReportSummary } from '@/contracts/browser-results';
 import type { WorkbenchValidationSummary } from '@/contracts/workbench-state';
 import type { DatasetRecord } from '@/contracts/workbench-project';
@@ -391,6 +392,7 @@ function ResultCenterView({ projectId, executionId, run, onOpenSource, client, n
       <RunOutcome status={execution.status} runId={execution.runId} daily={linkedRun?.daily}
         check={linkedRun ? linkedRun.validation?.overall : 'unknown'} source={outcome.source}
         review={notice ? '已追加判定，报告快照未变' : outcome.review} />
+      {linkedRun?.daily && !executing && <ArchiveTable run={linkedRun}/>}
       {linkedRun && !executing && <FixedScriptOutput key={JSON.stringify([projectId,executionId,linkedRun.runId,linkedRun.id])} run={linkedRun} execution={execution} />}
       {!linkedRun && <p className="hint">运行记录未匹配，归档和随跑检查未知。</p>}
       {noBatches && <p className="hint">本次没有提交核验批次。日常归档中的记录不会自动成为来源核验批次。</p>}

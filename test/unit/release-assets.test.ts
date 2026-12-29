@@ -14,6 +14,7 @@ function fixture() {
     ['.vite/build/shared-main.js', "export { value } from './nested.js';"],
     ['.vite/build/nested.js', 'export const value = 1;'],
     ['.vite/build/runner-worker.js', "const data = await import('./worker-data.js');"],
+    ['.vite/build/archive-worker.js', "import 'node:sqlite';"],
     ['.vite/build/worker-data.js', 'export const data = 1;'],
     ['.vite/build/preload.cjs', "const shared = require('./preload-shared.cjs');"],
     ['.vite/build/preload-shared.cjs', 'module.exports = 1;'],
@@ -40,6 +41,7 @@ test.each([
   '.vite/renderer/main_window/assets/main.css', '.vite/renderer/main_window/assets/lazy.js',
   '.vite/renderer/main_window/assets/lazy.css', '.vite/renderer/main_window/assets/theme.css',
   '.vite/build/nested.js', '.vite/build/worker-data.js', '.vite/build/preload-shared.cjs',
+  '.vite/build/archive-worker.js',
 ])('release rejects a missing reachable asset: %s', file => {
   const files = fixture(); files.delete(file);
   expect(() => verify(files)).toThrow('Packaged file is missing');

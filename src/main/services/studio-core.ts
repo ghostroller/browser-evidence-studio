@@ -1131,6 +1131,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
   }
   async review(body:any){ensure(this.validations.some(v=>v.id===body.id),'Unknown validation',404);return appendReview(this.root,body.id,body);}
   async reviews(id:string,options:ReviewQuery={}){ensure(this.validations.some(v=>v.id===id),'Unknown validation',404);return readReviews(this.root,id,options);}
+  protected closeArchiveQueue?():Promise<void>;
   close():Promise<void>{
     if(this.closeTask)return this.closeTask;
     this.closing=true;
@@ -1143,6 +1144,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
         try{await work();return true;}catch(error){failures.push({stage,error});return false;}
       };
       const attemptSync=(stage:string,work:()=>void)=>{try{work();}catch(error){failures.push({stage,error});}};
+      const archives=attempt('archive-queue',()=>this.closeArchiveQueue?.());
       attemptSync('replay',()=>this.replayHost.close());
       attemptSync('task-authorizations',()=>this.tasks.close());
       this.validationLaunch?.abort.abort(new Error('Application closing during validation startup'));
@@ -1175,6 +1177,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
         if(closed)this.active=undefined;
       }
       if(await attempt('session-downloads',()=>this.browserDownloads?.dispose()))this.browserDownloads=undefined;
+      await archives;
       await attempt('fixture',()=>this.fixture?.close());
       await attempt('observer',()=>this.observer?.disconnect());
       await attempt('session-views',()=>this.window.closeViews());

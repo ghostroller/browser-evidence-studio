@@ -7,6 +7,7 @@ import { isDevelopmentCache } from '../../scripts/toolchain-state.mjs';
 export const releaseEntrypoints = [
   '.vite/build/index.js',
   '.vite/build/runner-worker.js',
+  '.vite/build/archive-worker.js',
   '.vite/build/preload.cjs',
   '.vite/build/portable-runner.mjs',
   '.vite/renderer/main_window/index.html',

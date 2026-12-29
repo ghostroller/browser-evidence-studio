@@ -12,6 +12,10 @@ const READ=new Set(['debugEvents','debugScreenshot','state','projects','project'
 function originAllowed(grant:{origins:string[]},url:string){try{return grant.origins.includes(new URL(url).origin);}catch{return false;}}
 export function makeDispatch(studio:Studio){
   return async function dispatch(method:string,body:any={},source:'api'|'ui'='ui',context:{signal?:AbortSignal}={}):Promise<any>{
+    if(method==='dailyArchive'){
+      ensure(source==='ui','Trusted desktop only',403);
+      return studio.dailyArchive(body);
+    }
     if (method === 'tutorialResponse') {
       ensure(source === 'ui' && studio.runs.some(run => run.id === body.runId && run.kind === 'demonstrate' && ['sealed','interrupted'].includes(run.status)), 'Stopped demonstration required', 403);
       return tutorialResponse(studio.reader(body.runId),body.runId,body.id);

@@ -24,7 +24,7 @@ async function fixture(t: TestContext) {
   return root;
 }
 async function electronArtifacts(root: string) {
-  for (const name of ['.vite/build/index.js', '.vite/build/preload.cjs', '.vite/build/runner-worker.js', '.vite/build/portable-runner.mjs', '.vite/renderer/main_window/index.html', '.vite/renderer/main_window/assets/app.js', '.vite/renderer/main_window/assets/app.css']) {
+  for (const name of ['.vite/build/index.js', '.vite/build/preload.cjs', '.vite/build/runner-worker.js', '.vite/build/archive-worker.js', '.vite/build/portable-runner.mjs', '.vite/renderer/main_window/index.html', '.vite/renderer/main_window/assets/app.js', '.vite/renderer/main_window/assets/app.css']) {
     await mkdir(path.dirname(path.join(root, name)), { recursive: true });
     await writeFile(path.join(root, name), 'actual synthetic bytes: ' + name);
   }
@@ -72,7 +72,10 @@ test('full artifact manifest detects missing preload, renderer drift, and backen
   await electronArtifacts(root);
   const before = sourceSnapshot(root);
   const identity = writeBuildManifest(root, { target: 'electron', sourcesBefore: before });
-  assert.equal(identity.manifest.artifacts.length, 7);
+  assert.equal(identity.manifest.artifacts.length, 8);
+  await rm(path.join(root, '.vite/build/archive-worker.js'));
+  assert.throws(() => verifyBuildManifest(root, { target: 'electron' }), /missing/);
+  await electronArtifacts(root);
   await writeFile(path.join(root, 'src/renderer/app.tsx'), 'frontend v2');
   assert.throws(() => verifyBuildManifest(root, { target: 'electron' }), /stale/);
   const live = verifyBuildManifest(root, { target: 'electron', allowRendererChanges: true });

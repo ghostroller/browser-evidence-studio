@@ -269,6 +269,7 @@ function artifactSnapshot(workspace, target) {
           '.vite/build/index.js',
           '.vite/build/preload.cjs',
           '.vite/build/runner-worker.js',
+          '.vite/build/archive-worker.js',
           '.vite/build/portable-runner.mjs',
           '.vite/renderer/main_window/index.html',
         ]
