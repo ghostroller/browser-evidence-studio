@@ -5,6 +5,7 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from './workbench-test-client';
 import { afterEach, expect, test, vi } from 'vitest';
 import { App } from '@/renderer/app';
+import { decodeEditorSnapshot } from '@/renderer/lib/editor-snapshot';
 import { ThemeProvider } from '@/renderer/components/theme-provider';
 import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -71,6 +72,98 @@ test('unknown recording ownership is inspectable without attributing another pro
   await waitFor(()=>expect(call).toHaveBeenCalledWith('inspectRunRecovery',{runId:runA}));
   expect(screen.queryByText('安全恢复存档')).toBeNull();
   expect(call.mock.calls.some(([method])=>method==='recoverRun')).toBe(false);
+});
+
+async function recoverOtherProject(options: { mismatch?: boolean; unsaved?: boolean; save?: Promise<void> } = {}) {
+  stubLayout();
+  const owner = { id: 'project-2', name: 'Recovered project' };
+  const restored = { id: runB, projectId: owner.id, status: 'interrupted', kind: 'demonstrate' };
+  let recovered = false;
+  const call = vi.fn(async (method: string) => {
+    if (method === 'state') return {
+      ...state, projects: [...state.projects, owner],
+      runs: [recovered ? restored : { id: runB, status: 'unreadable' }],
+    };
+    if (method === 'presentation') return;
+    if (method === 'inspectRunRecovery') return {
+      runId: runB, status: 'unreadable', inspection: { state: 'dead', lockFingerprint: 'lock' }, canRecover: true,
+    };
+    if (method === 'recoverRun') { recovered = true; return { runId: runB, status: 'interrupted' }; }
+    if (method === 'history') return {
+      ...history(runB, 'B'), summary: { run: options.mismatch ? { ...restored, projectId: 'project-1' } : restored },
+    };
+    if (method === 'editMaterialDraft') {
+      if (!options.save) throw new Error('synthetic save refused');
+      await options.save;
+      return { status: 'saved', draft: { draftId: 'empty-working-copy', draftRevision: 1 }, createdIds: [] };
+    }
+    return emptyWorkspace(method);
+  });
+  setTestWorkbenchClient({ call, bounds: vi.fn() });
+  render(<ThemeProvider initial={{ theme: 'light', layout: {} }}><App /></ThemeProvider>);
+  if (options.unsaved) { await openTaskEditor(); await editObjective('保留原项目的输入'); }
+  fireEvent.click(await screen.findByText('有 1 条录制无法识别所属项目'));
+  const project = screen.getByLabelText<HTMLSelectElement>('项目');
+  expect(project.value).toBe('project-1');
+  fireEvent.click(screen.getByRole('button', { name: '检查录制 ' + runB }));
+  const dialog = within(await screen.findByRole('dialog'));
+  fireEvent.click(await dialog.findByRole('button', { name: '安全恢复存档' }));
+  const open = await dialog.findByRole<HTMLButtonElement>('button', { name: '查看已保存材料' });
+  await waitFor(() => expect(open.disabled).toBe(false));
+  expect(call).toHaveBeenCalledWith('recoverRun', { runId: runB, expectedFingerprint: 'lock' });
+  expect(project.value).toBe('project-1');
+  fireEvent.click(open);
+  return { project, owner, call, dialog };
+}
+
+test('opening a recovered recording switches to its actual project and reads that recording', async () => {
+  const { project, owner, call, dialog } = await recoverOtherProject();
+  await dialog.findByText('B 保存点');
+  expect(project.value).toBe(owner.id);
+  expect(call).toHaveBeenCalledWith('history', { runId: runB });
+  expect(dialog.queryByText(/原件与当前录制或项目不匹配/)).toBeNull();
+});
+
+test('recovery cannot leave an unsaved project when saving fails', async () => {
+  const { project, call, dialog } = await recoverOtherProject({ unsaved: true });
+  await dialog.findByText(/未保存/);
+  expect(project.value).toBe('project-1');
+  expect(call.mock.calls.some(([method]) => method === 'history')).toBe(false);
+  fireEvent.click(dialog.getByRole('button', { name: '返回工作台' }));
+  await screen.findByDisplayValue('保留原项目的输入');
+  expect(screen.getByText(/synthetic save refused/)).toBeTruthy();
+});
+
+test('viewing restored evidence waits for the original project to finish saving', async () => {
+  const save = deferred<void>();
+  const { project, owner, call, dialog } = await recoverOtherProject({ unsaved: true, save: save.promise });
+  await waitFor(() => expect(call.mock.calls.some(([method]) => method === 'editMaterialDraft')).toBe(true));
+  expect(project.value).toBe('project-1');
+  expect(dialog.getByRole<HTMLButtonElement>('button', { name: '查看已保存材料' }).disabled).toBe(true);
+  expect(call.mock.calls.some(([method]) => method === 'history')).toBe(false);
+  await act(async () => save.resolve());
+  await dialog.findByText('B 保存点');
+  expect(project.value).toBe(owner.id);
+  expect(call.mock.calls.filter(([method]) => method === 'editMaterialDraft')).toHaveLength(1);
+});
+
+test('closing the recovery dialog cancels a project switch waiting for a save', async () => {
+  const save = deferred<void>();
+  const { project, call, dialog } = await recoverOtherProject({ unsaved: true, save: save.promise });
+  await waitFor(() => expect(call.mock.calls.some(([method]) => method === 'editMaterialDraft')).toBe(true));
+  fireEvent.click(dialog.getByRole('button', { name: '返回工作台' }));
+  await act(async () => save.resolve());
+  await screen.findByText(/当前工作副本 · 已保存/);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(project.value).toBe('project-1');
+  expect(call.mock.calls.some(([method]) => method === 'history')).toBe(false);
+});
+
+test('cross-project recovery still rejects receipts that belong to the previous project', async () => {
+  const { project, owner, dialog } = await recoverOtherProject({ mismatch: true });
+  await dialog.findByText(/原件与当前录制或项目不匹配/);
+  expect(project.value).toBe(owner.id);
+  expect(dialog.queryByText('B 保存点')).toBeNull();
 });
 
 async function showRecordingArchive() {
@@ -198,6 +291,142 @@ test('an unavailable working copy does not block archive reads or returning to a
   fireEvent.click(screen.getByRole('button',{name:'制作新任务'}));
   await waitFor(()=>expect(screen.queryByText('存档中心')).toBeNull());
   expect(screen.getByRole('button',{name:'导出示范教程'})).toBeTruthy();
+});
+
+async function openTaskEditor() {
+  const tools = await screen.findByRole<HTMLButtonElement>('button', { name: '更多工具' });
+  await waitFor(() => expect(tools.disabled).toBe(false));
+  fireEvent.click(tools);
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: '保存修改' }).disabled).toBe(false));
+  return tools;
+}
+
+async function editObjective(value: string) {
+  fireEvent.click(screen.getByText('任务目标与共享需求'));
+  fireEvent.click(screen.getByRole('button', { name: '编辑任务目标' }));
+  const input = await screen.findByLabelText('任务目标');
+  await waitFor(() => expect(screen.queryByText('正在处理资料，请稍候…')).toBeNull());
+  fireEvent.change(input, { target: { value } });
+}
+
+test('leaving a modified editor waits for save and reread, releases navigation and reopens cleanly', async () => {
+  stubLayout();
+  const save = deferred<void>(), reread = deferred<void>(), reading = deferred<void>();
+  const context = { projectId: 'project-1', draftId: 'empty-working-copy' };
+  const snapshot = () => decodeEditorSnapshot(localStorage.getItem('bes.editor.project-1.empty-working-copy'), context);
+  const objective = '已确认的合成目标';
+  let draft = { ...context, draftRevision: 0, taskBrief: { objective: '', scope: '' } };
+  const call = vi.fn(async (method: string) => {
+    if (method === 'state') return state;
+    if (method === 'presentation') return;
+    if (method === 'workingMaterialDraft' || method === 'materialDraft') return draft;
+    if (method === 'editMaterialDraft') {
+      await save.promise;
+      draft = { ...draft, draftRevision: 1, taskBrief: { objective, scope: '' } };
+      return { status: 'saved', draft, createdIds: [] };
+    }
+    if (method === 'materialCollection' && draft.draftRevision) {
+      reading.resolve();
+      await reread.promise;
+    }
+    return emptyWorkspace(method);
+  });
+  setTestWorkbenchClient({ call, bounds: vi.fn() });
+  render(<ThemeProvider initial={{ theme: 'light', layout: {} }}><App /></ThemeProvider>);
+  const tools = await openTaskEditor();
+  const create = screen.getByRole<HTMLButtonElement>('button', { name: '制作新任务' });
+  const run = screen.getByRole<HTMLButtonElement>('button', { name: '运行已有任务' });
+  const locks = () => [create.disabled, run.disabled, tools.disabled];
+  await editObjective(objective);
+  expect(snapshot()).toMatchObject({ snapshot: { draftRevision: 0, dirty: ['brief'] } });
+  fireEvent.click(run);
+  await waitFor(() => expect(call).toHaveBeenCalledWith('editMaterialDraft', {
+    ...context, expectedDraftRevision: 0, edits: [{ operation: 'task-brief', taskBrief: { objective, scope: '' } }],
+  }));
+  expect(locks()).toEqual([true, true, true]);
+  await act(async () => { save.resolve(); await reading.promise; });
+  expect(locks()).toEqual([true, true, true]);
+  const duringRead = snapshot();
+  await act(async () => reread.resolve());
+  await screen.findByRole('heading', { name: '运行脚本与查看历史' });
+  expect.soft(locks()).toEqual([false, false, false]);
+  const clean = { snapshot: { draftRevision: 1, dirty: [], briefObjective: objective } };
+  expect.soft(duringRead).toMatchObject(clean);
+  expect(snapshot()).toMatchObject(clean);
+  expect(screen.queryByText('正在处理资料，请稍候…')).toBeNull();
+  fireEvent.click(create);
+  await openTaskEditor();
+  expect((await screen.findByLabelText<HTMLTextAreaElement>('任务目标')).value).toBe(objective);
+  fireEvent.click(tools);
+  await waitFor(() => expect(tools.getAttribute('aria-expanded')).toBe('false'));
+  expect(call.mock.calls.filter(([method]) => method === 'editMaterialDraft')).toHaveLength(1);
+});
+
+test.each(['empty', 'fixed', 'copy'])('a failed initial draft read permits explicit copy creation (%s)', async mode => {
+  stubLayout();
+  const fixed = { revisionId: 'healthy', contentHash: 'stored-hash', status: 'available', displayNumber: 2 };
+  const broken = { draftId: 'broken', status: 'unavailable', reason: 'INVALID_RECORD' };
+  const other = { draftId: 'other', draftRevision: 4, status: 'available' };
+  const created = { draftId: 'new-copy', draftRevision: 0, status: 'available' };
+  let current = broken.draftId, added = false;
+  const call = vi.fn(async (method: string, body?: { draftId?: string }) => {
+    if (method === 'state') return state;
+    if (method === 'presentation') return;
+    if (method === 'workingMaterialDraft') throw new Error('synthetic draft unavailable');
+    if (method === 'materialDrafts') return { items: added ? [created, broken, other] : [broken, other], outputTruncated: false };
+    if (method === 'materialCatalog') return {
+      catalogRevision: 1, workingDraftId: current, revisions: {}, recordings: {},
+      drafts: { broken: { name: '损坏的工作副本' }, other: { name: '可用副本' }, 'new-copy': { name: '新副本' } },
+    };
+    if (method === 'materialRevisions') return { items: [fixed], outputTruncated: false };
+    if (method === 'materialRevision') return { ...fixed, taskBrief: { objective: '可读的合成版本' } };
+    if (method === 'materialDraftDiff') return { items: [], outputTruncated: false };
+    if (method === 'materialDraft') return body?.draftId === other.draftId ? other : created;
+    if (method === 'copyMaterialDraft' || method === 'createMaterialDraft') { added = true; return created; }
+    if (method === 'setWorkingMaterialDraft') { current = created.draftId; return created; }
+    return emptyWorkspace(method);
+  });
+  setTestWorkbenchClient({ call, bounds: vi.fn() });
+  render(<ThemeProvider initial={{ theme: 'light', layout: {} }}><App /></ThemeProvider>);
+  const tools = await screen.findByRole<HTMLButtonElement>('button', { name: '更多工具' });
+  await waitFor(() => expect(tools.disabled).toBe(false));
+  fireEvent.click(tools);
+  await screen.findByText(/synthetic draft unavailable/);
+  fireEvent.mouseDown(screen.getByRole('tab', { name: '存档' }), { button: 0 });
+  await screen.findByRole('button', { name: '查看固定版本' });
+  if (mode === 'fixed') {
+    fireEvent.click(screen.getByRole('button', { name: '查看固定版本' }));
+    await screen.findByText('可读的合成版本');
+    expect(call).toHaveBeenCalledWith('materialRevision', { projectId: 'project-1', revisionId: fixed.revisionId, contentHash: fixed.contentHash });
+    expect(call.mock.calls.some(([method]) => method === 'createMaterialDraft')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: '基于此版继续编辑' }));
+  } else {
+    fireEvent.click(screen.getByRole('button', { name: '工作副本' }));
+    await screen.findByText(/副本读取失败/);
+    if (mode === 'copy') {
+      fireEvent.click(screen.getByRole('button', { name: '返回副本列表' }));
+      const row = screen.getByText('可用副本').closest('section')!;
+      fireEvent.click(within(row).getByRole('button', { name: '管理此副本' }));
+      fireEvent.click(screen.getByRole('button', { name: '查看副本差异' }));
+      await screen.findByText('没有内容差异');
+      fireEvent.click(screen.getByRole('button', { name: '复制工作副本' }));
+      await screen.findByText(/已复制工作副本/);
+      expect(call).toHaveBeenCalledWith('copyMaterialDraft', {
+        projectId: 'project-1', draftId: other.draftId, expectedDraftRevision: 4, operationId: expect.any(String),
+      });
+      expect(current).toBe(broken.draftId);
+      expect(call.mock.calls.some(([method]) => method === 'editMaterialDraft')).toBe(false);
+      return;
+    }
+    fireEvent.click(screen.getByRole('button', { name: '新建工作副本' }));
+  }
+  await screen.findByText('已创建工作副本并设为当前。');
+  expect(call).toHaveBeenCalledWith('createMaterialDraft', {
+    projectId: 'project-1', operationId: expect.any(String), ...(mode === 'fixed' ? { baseRevisionId: fixed.revisionId } : {}),
+  });
+  expect(call).toHaveBeenCalledWith('setWorkingMaterialDraft', { projectId: 'project-1', draftId: created.draftId });
+  expect(call.mock.calls.some(([method]) => method === 'editMaterialDraft')).toBe(false);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '保存修改' }).disabled).toBe(false);
 });
 
 test('opening run tools lists versions once and only opens the working copy on demand',async()=>{

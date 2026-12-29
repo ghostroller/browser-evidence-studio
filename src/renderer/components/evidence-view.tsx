@@ -95,6 +95,13 @@ export function RunRecoveryView({ runId, active, onRecovered, onOpen }: {
       setError(String(failure));
     } finally { setPending(''); }
   };
+  const openSaved = async () => {
+    const current = ++request.current;
+    setPending('open'); setError('');
+    try { await onOpen(); }
+    catch (failure) { if (current === request.current) setError(String(failure)); }
+    finally { if (current === request.current) setPending(''); }
+  };
   const states: Record<string, string> = {
     unlocked: '未见写入标记', live: '另一个写入进程仍在运行', dead: '原写入进程已退出',
     'pid-reused': '进程编号已被其他进程使用', unknown: '尚不能确认原写入进程', corrupt: '写入标记损坏',
@@ -110,7 +117,7 @@ export function RunRecoveryView({ runId, active, onRecovered, onOpen }: {
       {data.error && <details><summary>上次读取失败原因</summary><p>{data.error}</p></details>}
       {data.indexDiagnostics && <p className="hint">回放索引：{data.indexDiagnostics.replay.state}（{data.indexDiagnostics.replay.reason}）；资源 URL 索引：{data.indexDiagnostics.resources.state}（{data.indexDiagnostics.resources.reason}）。索引可重建，原件状态需另行核对。</p>}
     </>}
-    {pending && <p role="status">{pending === 'recover' ? '正在确认所有权并重建存档…' : pending === 'indexes' ? '正在核对原件并重建索引…' : '正在检查写入所有权…'}</p>}
+    {pending && <p role="status">{pending === 'open' ? '正在打开已保存材料…' : pending === 'recover' ? '正在确认所有权并重建存档…' : pending === 'indexes' ? '正在核对原件并重建索引…' : '正在检查写入所有权…'}</p>}
     {error && <p className="error-inline" role="alert">{error}</p>}
     {recovered === 'archive' && <p className="notice">存档已恢复为可读状态。请检查已保存材料和中断原因，再新建运行重试。</p>}
     {recovered === 'indexes' && <p className="notice">索引已重建。原件未改写；请重新查看回放与资源。</p>}
@@ -122,9 +129,7 @@ export function RunRecoveryView({ runId, active, onRecovered, onOpen }: {
         {state === 'unlocked' ? '重建可读索引' : '安全恢复存档'}
       </Button>}
       {data?.canRecoverIndexes && <Button size="sm" disabled={!!pending || active} onClick={() => void recoverIndexes()}>检查并重建回放/资源索引</Button>}
-      {(recovered || data && data.status !== 'unreadable') && <Button size="sm" disabled={!!pending} onClick={() => {
-        void onOpen().catch(failure => setError(String(failure)));
-      }}>查看已保存材料</Button>}
+      {(recovered || data && data.status !== 'unreadable') && <Button size="sm" disabled={!!pending} onClick={() => void openSaved()}>查看已保存材料</Button>}
     </div>
   </div>;
 }
