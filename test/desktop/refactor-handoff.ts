@@ -24,6 +24,10 @@ async function until<T>(read: () => Promise<T>, accept: (value: T) => boolean, l
 /** One trusted preparation followed by a fresh client using only the exported
  * manifest, current-user connection file and public loopback API. */
 export async function runRefactorHandoffScenario(studio: Studio, siteUrl: string): Promise<Record<string, unknown>> {
+  if (process.env.BES_TEST_MCP_POPUPS === '1') {
+    const { runMcpPopups } = await import('./mcp-popups');
+    return runMcpPopups(studio, siteUrl);
+  }
   if (process.env.BES_HANDOFF_LIVE === '1') return runLiveHandoffScenario(studio, siteUrl);
   const report: Record<string, any> = { passed: false, pid: process.pid };
   const dispatch = makeDispatch(studio);

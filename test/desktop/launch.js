@@ -10,6 +10,7 @@ fs.mkdirSync(root, { recursive: true });
 const baseEnv = { ...process.env, BES_TEST: '1', BES_DATA: root };
 if(process.argv.includes('--numeric'))baseEnv.BES_TEST_NUMERIC='1';
 delete baseEnv.ELECTRON_RUN_AS_NODE;
+delete baseEnv.BES_TEST_MCP_POPUPS;
 const soakArgument = process.argv.findLast(argument => argument.startsWith('--soak='));
 if (soakArgument) {
   const minutes = Number(soakArgument.slice('--soak='.length));
@@ -135,6 +136,14 @@ async function main() {
     fs.writeFileSync(path.join(root, `${phase}-summary.json`), JSON.stringify(summary, null, 2));
     console.log(JSON.stringify({ passed: result.passed, output: root, error: result.error || result.result?.error }, null, 2));
     process.exitCode = result.passed ? 0 : 1;
+    return;
+  }
+  if (process.argv.includes('--mcp-popups')) {
+    const result = await launchPhase('refactor-handoff', 240000, { extraEnv: { BES_TEST_MCP_POPUPS: '1' } });
+    const cases = result.result?.handoff?.cases;
+    const passed = result.passed && cases?.length === 3;
+    console.log(JSON.stringify({ output: root, passed, cases, error: result.error || result.result?.error }, null, 2));
+    process.exitCode = passed ? 0 : 1;
     return;
   }
   if (process.argv.includes('--refactor-handoff')) {
