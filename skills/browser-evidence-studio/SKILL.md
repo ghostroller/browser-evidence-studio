@@ -32,7 +32,11 @@ description: 从 Browser Evidence Studio（BES）人工示范或离线 bes-tutor
 
 教程、调试和执行都不含交付权限。在制作或运行页单独授权交付后，调用 `bes_delivery_inspect` 核对项目、环境、示范、修订、有效期及余量。将核对过的 projectId、profileId、runId（未绑定时为 null）、binding 和完整 UTF-8 源码 source、唯一 idempotencyKey 交给 `bes_deliver_script`。同一次请求只可用原内容和原键重试，换源码需重新授权。按[作业与结果](references/mcp.md)核对成功回执和脚本摘要。登记不会自动执行，运行前审阅代码、环境和参数。
 
-## 可选的脚本登录绑定
+## 流程配套的登录脚本与可选账号绑定
+
+需要登录的新流程在独立交付目录中并列提供 login.mjs 和 collect.mjs。前者独立导出 checkLogin(page)，只读判断，不执行采集。每个流程自己定义可信页面和稳定账号信号。真实登录、扫码、验证或账号不符立即停止。加载时孤立的登录问候语只能在同一页限时只读复核，提示消失且身份和业务界面稳定才能继续。持续不确定时停止。
+
+BES 专项登记仍只接收自包含的 collect.mjs。由同一份登录源码生成受管文件，导出 checkLogin 并供流程内部复用，交付前对照两个入口的返回值及停止行为。不得向单文件授权目录追加文件。账号绑定决定宿主是否额外核对身份。
 
 写定交付代码前检查 `bes_delivery_inspect.requiresLoginCheck`。它随本次授权的项目修订固定，无需通用任务授权。仅当值为 `false` 时可只导出 collect。缺失、类型不符或授权变更时停止，重新核对实例、修订和交付契约。不能从环境存在、示范内容或 runId 推断登录绑定。
 
