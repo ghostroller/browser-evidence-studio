@@ -132,11 +132,34 @@ export async function runMcpPopups(studio: Studio, siteUrl: string) {
           runId,
           mode,
           children: extra.length,
+          detailOpener: mode === 'allowed' ? extra[0].pageId : undefined,
+          records: validation.daily.records,
           images: validation.daily.images,
         };
       }, [() => studio.revokeTask({ projectId, authorizationId })]);
       assert.equal(studio.state().session?.controller, 'human');
       assert.equal((await studio.seal()).status, 'sealed');
+      if (result.detailOpener) {
+        // Only closing a selected, registered page emits this foreground transition.
+        const foreground = await studio.reader(result.runId).events({
+          types: ['page-foreground'],
+          fields: ['data'],
+          limit: 16,
+          maxBytes: 16384,
+        });
+        const closed = new Set<string>();
+        for (const item of foreground.items) {
+          assert(item && typeof item === 'object' && 'data' in item);
+          const { data } = item;
+          assert(data && typeof data === 'object' && 'reason' in data);
+          if (data.reason !== 'page-closed') continue;
+          assert('selectedPageId' in data && data.selectedPageId === result.detailOpener);
+          assert('previousPageId' in data && typeof data.previousPageId === 'string');
+          assert(!studio.state().session?.pages.some((p) => p.pageId === data.previousPageId));
+          closed.add(data.previousPageId);
+        }
+        assert.equal(closed.size, 2, 'Both detail closures must restore their live opener');
+      }
       cases.push(result);
     }
     return { passed: true, cases };

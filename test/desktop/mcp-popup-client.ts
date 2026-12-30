@@ -99,10 +99,15 @@ const execution = await withBesMcp(connection, grant, async (client) => {
             .array(z.object({ id: z.string(), status: z.string() }))
             .parse(after.validations);
           if (records.some((r) => r.id === executionId && r.status === 'completed')) {
+            const identities = z.array(z.object({ pageId: z.string(), targetId: z.string() }));
             const live = z
-              .object({ pages: z.array(z.object({ targetId: z.string() })) })
+              .object({ controller: z.literal('agent'), pages: identities })
               .parse(after.session);
             assert.equal(live.pages.length, allowed ? 4 : mode === 'immediate' ? 3 : 2);
+            assert(live.pages.some((p) => p.pageId === pageId && p.targetId === targetId));
+            // State filters out destroyed WebContents even if the grant still charges for them.
+            const currentTask = await tool('task', { projectId });
+            assert.deepEqual(identities.parse(currentTask.pages), live.pages);
             return started;
           }
         }
@@ -127,26 +132,36 @@ try {
   assert.equal(run.environment, profileId);
   z.object({
     status: z.literal('completed'),
-    records: z.literal(1),
-    images: z.literal(allowed ? 1 : 0),
+    records: z.literal(allowed ? 3 : 1),
+    images: z.literal(allowed ? 3 : 0),
     missing: z.literal(0),
   }).parse(JSON.parse(String(run.summary)));
   const rows = db
     .prepare(
-      'SELECT r.id,r.content,r.image,i.png FROM records r LEFT JOIN images i ON i.sha256=r.image',
+      'SELECT r.id,r.content,r.image,i.png FROM records r LEFT JOIN images i ON i.sha256=r.image ORDER BY r.ordinal',
     )
     .all();
-  assert.equal(rows.length, 1);
-  const [row] = rows;
-  assert.equal(row.id, 'popup');
-  assert.deepEqual(JSON.parse(String(row.content)), {
-    opened: allowed || mode === 'immediate',
-    count: allowed ? '1' : null,
-  });
-  if (allowed) {
-    assert(row.png instanceof Uint8Array && pngChunksValid(Buffer.from(row.png)));
-    assert.equal(hash(row.png), row.image);
-  } else assert.equal(row.image, null);
+  assert.deepEqual(
+    rows.map((row) => ({ id: row.id, data: JSON.parse(String(row.content)) })),
+    [
+      {
+        id: 'popup',
+        data: { opened: allowed || mode === 'immediate', count: allowed ? '1' : null },
+      },
+      ...(allowed
+        ? [
+            { id: 'SYN-001', data: { amount: '1290' } },
+            { id: 'SYN-002', data: { amount: '2500' } },
+          ]
+        : []),
+    ],
+  );
+  for (const row of rows) {
+    if (allowed) {
+      assert(row.png instanceof Uint8Array && pngChunksValid(Buffer.from(row.png)));
+      assert.equal(hash(row.png), row.image);
+    } else assert.equal(row.image, null);
+  }
 } finally {
   db.close();
 }
