@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { CaptureCoordinator } from '@/capture/coordinator';
 import { makeDispatch } from '@/main/services/dispatch';
 import type { Studio } from '@/main/services/studio';
 import { withResourceCleanup } from '../../scripts/resource-cleanup';
@@ -81,6 +83,7 @@ export async function runMcpPopups(studio: Studio, siteUrl: string) {
         },
         'local-test',
       );
+      const startCapture = CaptureCoordinator.prototype.start;
       const result = await withResourceCleanup(async () => {
         const scope = {
           instanceId: studio.instanceId,
@@ -95,6 +98,28 @@ export async function runMcpPopups(studio: Studio, siteUrl: string) {
           startUrl: siteUrl + '/lab?run=' + mode,
           childUrl: child.url + '/popup',
         };
+        let delayedPageId: string | undefined;
+        if (mode === 'allowed') {
+          CaptureCoordinator.prototype.start = async function () {
+            await startCapture.call(this);
+            const { openerPageId, pageId } = this.identity;
+            const active = studio.active;
+            if (
+              delayedPageId ||
+              !openerPageId ||
+              active?.store !== this.store ||
+              active.pages.get(openerPageId)?.page.url() !== scope.startUrl
+            )
+              return;
+            // The observer is independent of the Worker. Simulate a slow capture
+            // startup after the button is visible and before addExecutionPopup.
+            await this.page.waitForSelector('#open-popup', { visible: true, timeout: 8000 });
+            assert.equal(this.page.url(), child.url + '/orders');
+            assert(!studio.tasks.get(authorizationId).pages.some((p) => p.pageId === pageId));
+            delayedPageId = pageId;
+            await delay(1000);
+          };
+        }
         const { stdout } = await promisify(execFile)('node', ['test/desktop/mcp-popup-client.ts'], {
           windowsHide: true,
           timeout: 75000,
@@ -116,6 +141,7 @@ export async function runMcpPopups(studio: Studio, siteUrl: string) {
         const allowed = mode === 'allowed' || mode === 'immediate';
         assert.equal(extra.length, mode === 'allowed' ? 2 : allowed ? 1 : 0, mode);
         if (mode === 'allowed') {
+          assert.equal(extra[0].pageId, delayedPageId, 'Expected a slow direct popup registration');
           assert.equal(extra[1].openerPageId, extra[0].pageId);
           assert.equal(extra[1].url, scope.childUrl);
           assert.notEqual(extra[1].targetId, extra[0].targetId);
@@ -124,6 +150,16 @@ export async function runMcpPopups(studio: Studio, siteUrl: string) {
           assert.equal(extra[0].openerPageId, root.pageId);
           assert.equal(extra[0].url, scope.childUrl);
           assert.notEqual(extra[0].targetId, root.targetId);
+        }
+        if (mode === 'immediate') {
+          const prior = session.pages.filter((p) => p.url === scope.childUrl);
+          assert.equal(prior.length, 2);
+          for (const old of prior) {
+            assert.notEqual(old.targetId, extra[0].targetId);
+            assert(
+              active.pages.some((p) => p.pageId === old.pageId && p.targetId === old.targetId),
+            );
+          }
         }
         const validation = state.validations.find((r) => r.id === executionId && r.runId === runId);
         assert.equal(validation?.daily?.status, 'completed');
@@ -136,7 +172,12 @@ export async function runMcpPopups(studio: Studio, siteUrl: string) {
           records: validation.daily.records,
           images: validation.daily.images,
         };
-      }, [() => studio.revokeTask({ projectId, authorizationId })]);
+      }, [
+        () => {
+          CaptureCoordinator.prototype.start = startCapture;
+        },
+        () => studio.revokeTask({ projectId, authorizationId }),
+      ]);
       assert.equal(studio.state().session?.controller, 'human');
       assert.equal((await studio.seal()).status, 'sealed');
       if (result.detailOpener) {
@@ -158,7 +199,11 @@ export async function runMcpPopups(studio: Studio, siteUrl: string) {
           assert(!studio.state().session?.pages.some((p) => p.pageId === data.previousPageId));
           closed.add(data.previousPageId);
         }
-        assert.equal(closed.size, 2, 'Both detail closures must restore their live opener');
+        assert.equal(
+          closed.size,
+          3,
+          'The early popup and both details must restore their live opener',
+        );
       }
       cases.push(result);
     }

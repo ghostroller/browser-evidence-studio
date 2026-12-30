@@ -18,10 +18,9 @@ async function waitForButton(child) {
   );
 }
 
-async function openDetail(child, path) {
+async function openDetail(child, open) {
   const nested = new Promise((resolve) => child.once('popup', resolve));
-  if (!(await child.evaluate((url) => !!window.open(url, '_blank'), path)))
-    throw Error('Nested popup was denied');
+  await open();
   let timer;
   const detail = await Promise.race([
     nested,
@@ -37,13 +36,22 @@ async function openDetail(child, path) {
   return detail;
 }
 
+function openPath(child, path) {
+  return openDetail(child, async () => {
+    if (!(await child.evaluate((url) => !!window.open(url, '_blank'), path)))
+      throw Error('Nested popup was denied');
+  });
+}
+
 export async function collect(page, { childUrl }) {
   if (new URL(childUrl).hostname !== '127.0.0.1' || new URL(page.url()).hostname !== '127.0.0.1')
     throw Error('Loopback fixtures only');
   const before = await page.browser().pages();
   if (before.length !== 1 || before[0] !== page) throw Error('Unrelated managed page exposed');
+  const mode = new URL(page.url()).searchParams.get('run');
+  const entry = mode === 'allowed' ? new URL('/orders', childUrl).href : childUrl;
   const popup = new Promise((resolve) => page.once('popup', resolve));
-  const opened = await page.evaluate((url) => !!window.open(url, '_blank'), childUrl);
+  const opened = await page.evaluate((url) => !!window.open(url, '_blank'), entry);
   const data = { opened, count: null };
   let pngBase64;
   const details = [];
@@ -59,9 +67,21 @@ export async function collect(page, { childUrl }) {
       child.browserContext() !== page.browserContext()
     )
       throw Error('Invalid child identity');
-    // Settle directly after the event. The host still has to register the tab.
-    if (new URL(page.url()).searchParams.get('run') === 'immediate')
+    // The previous execution left two identically addressed tabs in this session.
+    if (mode === 'immediate') {
+      const live = await page.browser().pages();
+      if (live.length !== 2 || !live.includes(page) || !live.includes(child))
+        throw Error('Previous execution popup exposed');
       return { kind: 'bes.records.v1', expectedIds: ['popup'], records: [{ id: 'popup', data }] };
+    }
+    // Click once as soon as the real fixture button is ready. Capture registration
+    // is deliberately slow in this case. Do not retry a rejected window.open.
+    await child.waitForSelector('#open-popup', { visible: true, timeout: 8000 });
+    const early = await openDetail(child, () => child.click('#open-popup'));
+    await waitForButton(early);
+    if (early.url() !== childUrl) throw Error('Wrong early detail URL');
+    await early.close();
+    await child.goto(childUrl, { waitUntil: 'domcontentloaded' });
     await waitForButton(child);
     if (child.url() !== childUrl) throw Error('Wrong child URL');
     await child.click('#popup-button');
@@ -69,7 +89,7 @@ export async function collect(page, { childUrl }) {
     pngBase64 = await child.screenshot({ encoding: 'base64', type: 'png' });
     // Close the selected detail, then open its sibling from the same live tab.
     for (const id of ['SYN-001', 'SYN-002']) {
-      const detail = await openDetail(child, '/orders/' + id);
+      const detail = await openPath(child, '/orders/' + id);
       await detail.waitForFunction(
         () => !document.hidden && innerWidth && innerHeight && document.querySelector('#amount'),
         { timeout: 8000 },
@@ -90,7 +110,7 @@ export async function collect(page, { childUrl }) {
         throw Error('Closing a detail changed the live execution scope');
     }
     // Keep the original same-URL nested popup open for the host identity checks.
-    const grandchild = await openDetail(child, '/popup');
+    const grandchild = await openPath(child, '/popup');
     await grandchild.waitForSelector('#popup-button', { visible: true });
     if (await grandchild.evaluate(() => !!window.open('https://denied.invalid/', '_blank')))
       throw Error('Unauthorized origin allowed');
