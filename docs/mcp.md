@@ -59,6 +59,10 @@
 
 ### 运行、取消和结果
 
+Electron 中，需要接收网页新标签时，同一任务须同时授予 `execute` 和 `page-create`，并列出入口与子页的精确 HTTP(S) 来源。正式 Worker 只能接入本次执行根页在 Agent 控制期间新开的直接子页。主进程按创建时的受管目标登记，Worker 复核 opener 和浏览器上下文。不会按 URL 接管已有页、其他标签、人工接管时创建的页或二级弹窗。直接打开空白弹窗再自行导航不受支持。每份授权累计最多 32 页，包含锚点和执行页。需要跨页时按授权预算规划执行。
+
+弹窗改变前台后，停止仍指定原执行页。授权撤销和停止会中断执行。人工归还前需确保执行页及已接入子页仍在获准来源内。Node 宿主和本机专项试跑开关保持各自的边界。
+
 | 工具 | 输入及语义 |
 | --- | --- |
 | `bes_execute` | 完整目标、`idempotencyKey, materialRevisionId, materialContentHash, input, executionMode`。有活动录制还需精确 `runId`。模式为 `current-page-test` 或 `from-start-validation`，后者可传 `startUrl`。需另授 execute，核对登记脚本、固定版本和选中页。 |

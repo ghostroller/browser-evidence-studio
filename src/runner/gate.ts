@@ -48,7 +48,7 @@ export class GateDrainError extends Error {
  * This cannot retract asynchronous page work started by an earlier command.
  */
 export class GateTransport implements ProtocolTransport {
-  onmessage?: (message: string) => void;
+  onmessage?: (message: string, admittedPopup?: string) => void;
   onclose?: (details?: TransportCloseInfo) => void;
   private closedWith?: GateCloseDiagnostic;
   get closeDiagnostic(): GateCloseDiagnostic | undefined { return this.closedWith; }
@@ -69,7 +69,7 @@ export class GateTransport implements ProtocolTransport {
 
   constructor(
     private readonly transport: ProtocolTransport,
-    private readonly options: { onCommand?: (command:Readonly<ProtocolCommand>)=>void; onConflict?: (conflict: GateConflict) => void; onClosed?: (details: GateCloseDiagnostic) => void } = {},
+    private readonly options: { admitPopup?: (info:unknown)=>string|undefined; onCommand?: (command:Readonly<ProtocolCommand>)=>void; onConflict?: (conflict: GateConflict) => void; onClosed?: (details: GateCloseDiagnostic) => void } = {},
   ) {
     transport.onmessage = (message) => this.receive(message);
     transport.onclose = details => this.didClose('transport', details);
@@ -158,7 +158,9 @@ export class GateTransport implements ProtocolTransport {
     } else if (reply.method === 'Target.detachedFromTarget' && typeof reply.params?.sessionId === 'string') {
       this.sessions.delete(reply.params.sessionId);
     }
-    this.onmessage?.(message);
+    const popup = this.state==='open' && reply.method==='Target.attachedToTarget'
+      ? this.options.admitPopup?.(reply.params?.targetInfo) : undefined;
+    this.onmessage?.(message,popup);
     this.finishDrain();
   }
 

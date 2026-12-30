@@ -83,7 +83,7 @@ export class Studio extends StudioCore<ElectronPageIdentity,WebContentsView,Sess
     await downloads.start();this.browserDownloads=downloads;
   }
 
-  protected async addPage(r:SessionRuntime,openerPageId?:string,existingView?:WebContentsView,activate=true){
+  protected async addPage(r:SessionRuntime,openerPageId?:string,existingView?:WebContentsView,activate=true,validPopup?:()=>boolean){
     const owner=this.browser!;
     const previousPageId=r.selectedPageId;
     const view=existingView||new WebContentsView({webPreferences:{session:r.session,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,backgroundThrottling:false}});
@@ -109,18 +109,42 @@ export class Studio extends StudioCore<ElectronPageIdentity,WebContentsView,Sess
     ]).popup({window:this.window.window});});
     const popupAllowed=()=>{
       const live=owner.runtime,id=this.browserAuthorizationId;
+      if(live.stopping||live.ending||this.closing)return false;
       if(live.controller!=='agent'||!id)return true;
       const grant=this.tasks.get(id);
       return grant.status==='active'&&grant.sessionId===owner.id&&grant.capabilities.includes('page-create')&&
         registered&&live.pages.get(pageId)===registered&&grant.pages.some(p=>p.pageId===pageId&&p.targetId===registered?.targetId)&&this.navigationAllowed(wc.getURL());
     };
-    wc.setWindowOpenHandler(details=>this.browser!==owner||owner.runtime.ending||this.closing||!this.navigationAllowed(details.url)||!popupAllowed()?{action:'deny'}:({action:'allow',overrideBrowserWindowOptions:{webPreferences:{session:r.session,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,backgroundThrottling:false}},createWindow:(options)=>{
+    wc.setWindowOpenHandler(details=>{
+      const scope=owner.runtime.controller==='agent'&&this.executingAuthorizationId?this.executionPopups:undefined;
+      if(this.browser!==owner||!this.navigationAllowed(details.url)||!popupAllowed()||
+        (owner.runtime.controller==='agent'&&this.executingAuthorizationId&&(!registered||!scope?.canOpen(registered.targetId,details.url))))return {action:'deny'};
+      return {action:'allow',overrideBrowserWindowOptions:{webPreferences:{session:r.session,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,backgroundThrottling:false}},createWindow:(options)=>{
       // Electron has already created the guest WebContents. Adopting it preserves
       // window.open/opener identity; creating another one throws in openGuestWindow.
       const child=new WebContentsView(options),epoch=owner.runtime.leaseEpoch,authorization=this.browserAuthorizationId;
       const parentPageId=[...owner.runtime.pages.values()].find(page=>page.webContentsId===wc.id)?.pageId;
-      void this.serialized(async()=>{const live=owner.runtime;if(this.browser!==owner||live.ending||this.closing||epoch!==live.leaseEpoch||authorization!==this.browserAuthorizationId||!popupAllowed()){if(child.webContents&&!child.webContents.isDestroyed())child.webContents.close();return;}const p=await this.addPage(live,parentPageId,child);if(this.active===live)await live.store!.appendEvent({type:'gap',source:'electron',pageId:p.pageId,data:{reason:'popup-before-capture-ready',openerPageId:parentPageId}});this.window.lock(live.locked||live.controller!=='human');}).catch(async error=>{this.window.remove(child);const live=owner.runtime;if(this.active===live&&!live.ending)await live.store!.appendEvent({type:'gap',source:'electron',data:{reason:String(error)}}).catch(writeError=>console.error('Could not persist popup failure',writeError));else console.error('Could not register live session popup',error);});return child.webContents;
-    }}));
+      const contents=child.webContents;
+      // The worker can receive Target.attachedToTarget before serialized registration.
+      // Only the WebContents created here can earn an admission for this execution.
+      contents.setWindowOpenHandler(()=>({action:'deny'}));
+      const current=()=>this.browser===owner&&epoch===owner.runtime.leaseEpoch&&authorization===this.browserAuthorizationId&&
+        (!scope||scope===this.executionPopups)&&!contents.isDestroyed()&&contents.session===owner.runtime.session&&!!popupAllowed();
+      const childId=contents.getOrCreateDevToolsTargetId();
+      const allowed=!scope||!!registered&&scope.register(registered.targetId,details.url,childId,current,()=>contents.isDestroyed()?undefined:contents.getURL());
+      contents.once('destroyed',()=>scope?.forget(childId));
+      void this.serialized(async()=>{
+        const live=owner.runtime;
+        if(!allowed||!current()){if(!contents.isDestroyed())contents.close();return;}
+        const p=await this.addPage(live,parentPageId,child,true,current);
+        scope?.committed(childId);
+        if(this.active===live)await live.store!.appendEvent({type:'gap',source:'electron',pageId:p.pageId,data:{reason:'popup-before-capture-ready',openerPageId:parentPageId}});
+        this.window.lock(live.locked||live.controller!=='human');
+      }).catch(async error=>{
+        scope?.forget(childId);this.window.remove(child);if(!contents.isDestroyed())contents.close();
+        const live=owner.runtime;if(this.active===live&&!live.ending)await live.store!.appendEvent({type:'gap',source:'electron',data:{reason:String(error)}}).catch(writeError=>console.error('Could not persist popup failure',writeError));else console.error('Could not register live session popup',error);
+      });return contents;
+    }};});
     wc.on('render-process-gone',(_e,details)=>{registered?.capture?.documentDestroyed();if(registered)registered.loadError={kind:'renderer',url:registered.lastUrl||'',message:'网页进程退出：'+details.reason};const live=owner.runtime;if(live.ending)return;live.capture='degraded';this.onChanged();if(this.active===live)void live.store!.appendEvent({type:'gap',source:'electron',data:{reason:'render-process-gone',details}}).catch(error=>console.error('Could not persist renderer failure',error));});
     // An un-navigated WebContents has an empty URL and Puppeteer intentionally keeps
     // its target uninitialized. Prime only new views with about:blank before binding.
@@ -140,6 +164,7 @@ export class Studio extends StudioCore<ElectronPageIdentity,WebContentsView,Sess
     page.on('dialog',dialog=>{p.dialog={id:randomUUID(),value:dialog};this.onChanged();});
     if(this.active===r){await capture!.start();ensure(r.pages.get(pageId)===p&&!wc.isDestroyed(),'Business page closed while capture was starting',409);await r.store!.appendEvent({type:'page-registered',source:'electron',pageId:p.pageId,data:{pageId:p.pageId,targetId:p.targetId,webContentsId:p.webContentsId,navigationGeneration:p.navigationGeneration,openerPageId,appInstanceId:this.instanceId,browserSessionId:this.browserSessionId}});registrationRecorded=true;if(activate){await this.recordForeground(r as ActiveRun,previousPageId||null,'page-created',foregroundAt);foregroundRecorded=true;}}
     ensure(this.browser===owner&&owner.runtime===r&&!r.ending&&!this.closing,'Browser session changed during page initialization',409);
+    ensure(!validPopup||validPopup(),'Popup ownership changed during registration',409);
     if(activate)this.window.show(view);
     // Authorization is the final potentially throwing registration step.
     if(openerPageId&&r.controller==='agent'&&this.browserAuthorizationId)this.tasks.addPage(this.browserAuthorizationId,{pageId:p.pageId,targetId:p.targetId});

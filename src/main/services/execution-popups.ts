@@ -1,0 +1,164 @@
+import type { ProtocolCommand } from '../../runner/gate';
+import type { TaskAuthorization } from './task-authorization';
+
+type Root = { pageId: string; targetId: string };
+type Admission = {
+  current: () => boolean;
+  location: () => string | undefined;
+  attached: boolean;
+  registered: boolean;
+  initialized: boolean;
+};
+
+export function permittedDestination(url: unknown, origins: readonly string[]) {
+  if (typeof url !== 'string') return false;
+  const parsed = URL.parse(url);
+  return (
+    !!parsed &&
+    (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+    !parsed.username &&
+    !parsed.password &&
+    origins.includes(parsed.origin)
+  );
+}
+
+/** Exists for one Electron execution only. A matching opener, URL or tab title alone
+ * cannot establish that a target was created by this execution. */
+export class ExecutionPopups {
+  private readonly children = new Map<string, Admission>();
+
+  constructor(
+    private readonly root: Root,
+    private readonly live: (returning?: boolean) => TaskAuthorization | undefined,
+  ) {}
+
+  private grant() {
+    const grant = this.live();
+    return grant?.status === 'active' &&
+      grant.capabilities.includes('execute') &&
+      grant.capabilities.includes('page-create') &&
+      grant.pages.some((p) => p.pageId === this.root.pageId && p.targetId === this.root.targetId)
+      ? grant
+      : undefined;
+  }
+
+  canOpen(opener: string, url: string) {
+    const grant = this.grant();
+    if (!grant || opener !== this.root.targetId || !permittedDestination(url, grant.origins))
+      return false;
+    // Include tabs currently between Electron creation and task registration.
+    const pending = [...this.children.values()].filter((c) => !c.registered).length;
+    return grant.pages.length + pending < 32;
+  }
+
+  register(
+    opener: string,
+    url: string,
+    id: string,
+    current: () => boolean,
+    location: () => string | undefined,
+  ) {
+    if (
+      !id ||
+      id === this.root.targetId ||
+      this.children.has(id) ||
+      !this.canOpen(opener, url) ||
+      !current()
+    )
+      return false;
+    this.children.set(id, {
+      current,
+      location,
+      attached: false,
+      registered: false,
+      initialized: false,
+    });
+    return true;
+  }
+
+  committed(id: string) {
+    const child = this.children.get(id);
+    if (child) child.registered = true;
+  }
+
+  forget(id: string) {
+    this.children.delete(id);
+  }
+
+  /** Chromium can attach before the first navigation. Only Electron's receipt
+   * for the exact target permits an empty initial URL during that transition. */
+  admit(info: unknown) {
+    if (
+      !info ||
+      typeof info !== 'object' ||
+      !('type' in info) ||
+      info.type !== 'page' ||
+      !('targetId' in info) ||
+      typeof info.targetId !== 'string' ||
+      !('openerId' in info) ||
+      info.openerId !== this.root.targetId ||
+      !('url' in info)
+    )
+      return;
+    const child = this.children.get(info.targetId);
+    if (!child || child.attached) return;
+    const grant = this.grant();
+    if (
+      !grant ||
+      !child.current() ||
+      (info.url !== '' &&
+        info.url !== 'about:blank' &&
+        !permittedDestination(info.url, grant.origins))
+    ) {
+      this.forget(info.targetId);
+      return;
+    }
+    child.attached = true;
+    return info.targetId;
+  }
+
+  checkScope(returning = false) {
+    const grant = this.live(returning);
+    if (
+      grant?.status !== 'active' ||
+      !grant.capabilities.includes('execute') ||
+      !grant.pages.some((p) => p.pageId === this.root.pageId && p.targetId === this.root.targetId)
+    )
+      throw Error('Execution target or controller is no longer authorized');
+    for (const child of this.children.values()) {
+      if (!child.attached) continue;
+      const url = child.location();
+      if (!returning && !child.initialized && (url === '' || url === 'about:blank')) continue;
+      if (!grant.capabilities.includes('page-create') || !permittedDestination(url, grant.origins))
+        throw Error('Execution popup left its authorized origin');
+      child.initialized = true;
+    }
+    return grant;
+  }
+
+  guard(command: Readonly<ProtocolCommand>) {
+    const grant = this.checkScope();
+    const { method, params } = command;
+    // Electron's session navigation policy also covers links and redirects.
+    if (
+      method === 'Page.navigate' ||
+      method === 'Target.createTarget' ||
+      method === 'Target.attachToTarget' ||
+      method === 'Target.closeTarget' ||
+      method === 'Target.activateTarget'
+    ) {
+      if (
+        method === 'Target.createTarget' ||
+        (method === 'Page.navigate' && !permittedDestination(params?.url, grant.origins)) ||
+        (method.startsWith('Target.') &&
+          params?.targetId !== this.root.targetId &&
+          !(
+            typeof params?.targetId === 'string' &&
+            this.children.get(params.targetId)?.attached &&
+            this.grant()
+          ))
+      )
+        throw Error('Browser command is outside the active execution scope');
+    }
+  }
+}

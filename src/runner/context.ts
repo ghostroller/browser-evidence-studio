@@ -23,7 +23,7 @@ export type WorkerMessage =
   | { type: 'failed'; error: string; name?: string; stack?: string; originalError?: OriginalError; cleanupError?: OriginalError; nodeVersion: string };
 
 export type HostMessage =
-  | { type: 'cdp.message'; message: string }
+  | { type: 'cdp.message'; message: string; admittedPopup?:string }
   | { type: 'cdp.closed' }
   | { type: 'finish' }
   | { type: 'reply'; id: number; value?: unknown; error?: string; originalError?: OriginalError }

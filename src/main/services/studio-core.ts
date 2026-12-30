@@ -31,6 +31,7 @@ import { appendReview, readReviews, type ReviewQuery } from './reviews';
 import { BrowserSessionLifecycle } from './browser-session';
 import { WorkspaceManagement, type Project, type Profile } from './workspace-management';
 import { ProjectMaterials, materialSummary } from './project-materials';
+import { ExecutionPopups, permittedDestination } from './execution-popups';
 import { TaskAuthorizations, type TaskCapability } from './task-authorization';
 import type { ReplayHost } from './replay-host';
 import { prepareReplayEvents } from '@/replay/rrweb-player';
@@ -105,6 +106,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
   // Keep the authorized version outside the public task DTO, for the lifetime of this instance.
   private readonly executionVersions = new Map<string, {revision:number; fingerprint:string}>();
   protected executingAuthorizationId?:string;
+  protected executionPopups?:ExecutionPopups;
   protected browserAuthorizationId?:string;
   protected closing=false;
   protected humanDone?:{resolve:()=>void;reject:(e:Error)=>void};
@@ -205,8 +207,9 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     return this.tasks.run(body.authorizationId,capability,{projectId:r.projectId,sessionId:this.browserSessionId!,profileId:r.profileId,...(capability==='execute'?{directory:project.scriptDirectory}:{}),pageId:page.pageId,targetId:page.targetId,url},operation,signal);
   }
   protected navigationAllowed(url:string):boolean {
-    if(!this.browserAuthorizationId)return true;
     const live=this.browser?.runtime;
+    if(live?.stopping || live?.ending || this.closing)return false;
+    if(!this.browserAuthorizationId)return true;
     if(live?.controller==='human'&&!this.validationLaunch)return true;
     const grant=this.tasks.get(this.browserAuthorizationId);
     if(grant.status!=='active'||grant.sessionId!==this.browserSessionId)return false;
@@ -1021,9 +1024,20 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     let fixed:ManagedExecution|undefined;
     if(body.materialRevisionId)fixed=await this.executions.begin({executionId:id,projectId:r.projectId,materialRevisionId:body.materialRevisionId,materialContentHash:body.materialContentHash,directory,dependencyLockPath:this.dependencyLockPath,input:body.input??{},mode:body.executionMode,runId:r.id,pageId:p.pageId,environmentRef:`${this.instanceId}/${this.browserSessionId}/${r.profileId}`});
     let finishStartup!:()=>void;const startup={abort:launch.abort,gate:undefined as GateTransport|undefined,done:new Promise<void>(resolve=>{finishStartup=resolve;}),finish:()=>finishStartup()};this.workflowStarting=startup;
-    try{const gate=new GateTransport(await SocketTransport.connect(this.endpoint,startup.abort.signal),{onCommand:command=>this.gateCommand(p,command),onConflict:conflict=>{void r.store!.appendEvent({type:'control-conflict',source:'runner',data:{validationId:id,pageId:p.pageId,...conflict}}).catch(error=>console.error('Could not persist runner control conflict',error));},onClosed:details=>{void r.store!.appendEvent({type:'operation-transport-closed',source:'runner',data:{validationId:id,pageId:p.pageId,...details}}).catch(error=>console.error('Could not persist runner transport closure',error));}});startup.gate=gate;startup.abort.signal.throwIfAborted();ensure(this.active===r&&r.controller==='agent'&&!r.locked,'Workflow startup lost control',409);this.workflow=await startWorkflow({loginBinding,archive:{root:path.join(this.root,'daily-results'),task:project.id,attempt:id,environment:profileId},directPopups:launch.localTrial?.directPopups,workerEnvironment:this.workerEnvironment(),directory,input:body.submittedInput,expectedFingerprint:body.scriptFingerprint,targetId:p.targetId,transport:gate,dependencyLockPath:this.dependencyLockPath,startupSignal:startup.abort.signal,
+    const auth=typeof body.authorizationId==='string'?body.authorizationId:undefined;
+    const popups=auth&&this.runtimeProvider==='electron'?new ExecutionPopups(p,(returning)=>{
+      if(this.executionPopups!==popups||this.active!==r||this.browser?.runtime!==r||r.id!==context.runId||
+        this.executingAuthorizationId!==auth||this.browserAuthorizationId!==auth||
+        (returning?r.controller!=='human'||r.execution!=='waiting-human':r.controller!=='agent'||r.execution!=='running')||r.stopping||r.ending||this.closing||launch.abort.signal.aborted||r.pages.get(p.pageId)!==p)return;
+      const grant=this.tasks.get(auth);
+      if(grant.sessionId===this.browserSessionId&&grant.projectId===r.projectId&&grant.profileId===r.profileId&&
+        permittedDestination(this.pageContents(p)?.getURL(),grant.origins))return grant;
+    }):undefined;
+    try{const gate=new GateTransport(await SocketTransport.connect(this.endpoint,startup.abort.signal),{
+      admitPopup:info=>popups?.admit(info),
+      onCommand:command=>{popups?.guard(command);this.gateCommand(p,command);},onConflict:conflict=>{void r.store!.appendEvent({type:'control-conflict',source:'runner',data:{validationId:id,pageId:p.pageId,...conflict}}).catch(error=>console.error('Could not persist runner control conflict',error));},onClosed:details=>{void r.store!.appendEvent({type:'operation-transport-closed',source:'runner',data:{validationId:id,pageId:p.pageId,...details}}).catch(error=>console.error('Could not persist runner transport closure',error));}});startup.gate=gate;startup.abort.signal.throwIfAborted();ensure(this.active===r&&r.controller==='agent'&&!r.locked,'Workflow startup lost control',409);this.workflow=await startWorkflow({loginBinding,archive:{root:path.join(this.root,'daily-results'),task:project.id,attempt:id,environment:profileId},directPopups:launch.localTrial?.directPopups,workerEnvironment:this.workerEnvironment(),directory,input:body.submittedInput,expectedFingerprint:body.scriptFingerprint,targetId:p.targetId,transport:gate,dependencyLockPath:this.dependencyLockPath,startupSignal:startup.abort.signal,
       ...(fixed?{execution:{binding:fixed.binding,datasets:fixed.datasets,saveStep:(event:Parameters<ManagedExecution['saveStep']>[0])=>fixed!.saveStep(event)},snapshotDirectory:fixed.snapshotDirectory}:{}),selection:body.selection,
-      beforeWorker:async prepared=>{verifyTarget(prepared.fingerprintBefore.sha256);if(launch.localTrial)ensure(fileDigest(prepared.fingerprintBefore.files)===launch.localTrial.hash,'Local trial snapshot changed',409);await fixed?.prepared(prepared);if(launch.grant){ensure(prepared.manifest.workflowId===launch.grant.workflowId&&prepared.fingerprintBefore.sha256===launch.grant.workflowSha256&&prepared.inputSha256===launch.grant.inputSha256,'Workflow or input changed after authorization',409);await r.store!.appendEvent({type:'validation-start-grant-applied',source:'runner',data:{grantId:launch.grant.grantId,authorizationRunId:launch.grant.runId,validationRunId:r.id,validationId:id}});}Object.assign(record,await registerValidation(r.store,record,prepared));this.onChanged();await this.observeValidation('registered-before-worker',context,startup.abort.signal);verifyTarget();},
+      beforeWorker:async prepared=>{verifyTarget(prepared.fingerprintBefore.sha256);if(launch.localTrial)ensure(fileDigest(prepared.fingerprintBefore.files)===launch.localTrial.hash,'Local trial snapshot changed',409);await fixed?.prepared(prepared);if(launch.grant){ensure(prepared.manifest.workflowId===launch.grant.workflowId&&prepared.fingerprintBefore.sha256===launch.grant.workflowSha256&&prepared.inputSha256===launch.grant.inputSha256,'Workflow or input changed after authorization',409);await r.store!.appendEvent({type:'validation-start-grant-applied',source:'runner',data:{grantId:launch.grant.grantId,authorizationRunId:launch.grant.runId,validationRunId:r.id,validationId:id}});}Object.assign(record,await registerValidation(r.store,record,prepared));this.onChanged();await this.observeValidation('registered-before-worker',context,startup.abort.signal);verifyTarget();this.executionPopups=popups;},
       onStarted:async(nodeVersion,signal)=>{await r.store!.appendEvent({type:'validation-running',source:'runner',data:{id,runId:r.id,startEventId:record.recovery?.startEventId,nodeVersion}});await this.observeValidation('running',context,signal);},hooks:{
        checkpoint:async(key,details,signal,hostScope)=>{
          const generation=p.navigationGeneration;
@@ -1054,6 +1068,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
       this.validationRecovery.diagnostics.push({runId:r.id,validationId:id,code:'validation-commit-failed',message});
       await r.store!.appendEvent({type:'gap',source:'runner',data:{reason:message,validationId:id}}).catch(()=>{});await this.saveValidations(catalogSnapshot(terminalRecord));
     }).finally(async()=>{
+      if(this.executionPopups===popups)this.executionPopups=undefined;
       await fixed?.close();
       const continuing=!!body.authorizationId&&this.tasks.get(body.authorizationId).status==='active'&&this.browserAuthorizationId===body.authorizationId;
       if(this.active===r&&!r.stopping&&!this.closing){r.controller=continuing?'agent':'human';r.locked=false;r.leaseEpoch++;this.window.lock(continuing);}
@@ -1064,7 +1079,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
       if(fixed)this.tasks.publish(r.projectId,'execution-finished',{executionId:id,runId:r.id});this.onChanged();
     });
     this.workflowSettlement=settlement;if(this.closing||startup.abort.signal.aborted){await handle.cancel('Application closing or takeover during worker startup');await settlement;}return {id,executionId:fixed?id:undefined,runId:r.id,status:record.status};
-    }catch(error){startup.gate?.close();await fixed?.close();this.executingAuthorizationId=undefined;r.execution=startup.abort.signal.aborted?'cancelled':'failed';if(!r.stopping&&!this.closing){r.controller='human';r.locked=false;r.leaseEpoch++;this.window.lock(false);}record.status=r.execution;record.error=String(error);await r.store!.appendEvent({type:'validation-launch-failed',source:'studio',data:{id,runId:r.id,projectId:r.projectId,profileId:r.profileId,directory,status:record.status,error:record.error,startEventId:record.recovery?.startEventId}}).catch(failure=>{this.validationRecovery.diagnostics.push({runId:r.id,validationId:id,code:'validation-launch-unrecorded',message:String(failure)});});await this.saveValidations();throw error;}
+    }catch(error){if(this.executionPopups===popups)this.executionPopups=undefined;startup.gate?.close();await fixed?.close();this.executingAuthorizationId=undefined;r.execution=startup.abort.signal.aborted?'cancelled':'failed';if(!r.stopping&&!this.closing){r.controller='human';r.locked=false;r.leaseEpoch++;this.window.lock(false);}record.status=r.execution;record.error=String(error);await r.store!.appendEvent({type:'validation-launch-failed',source:'studio',data:{id,runId:r.id,projectId:r.projectId,profileId:r.profileId,directory,status:record.status,error:record.error,startEventId:record.recovery?.startEventId}}).catch(failure=>{this.validationRecovery.diagnostics.push({runId:r.id,validationId:id,code:'validation-launch-unrecorded',message:String(failure)});});await this.saveValidations();throw error;}
     finally{if(this.workflowStarting===startup)this.workflowStarting=undefined;startup.finish();}
   }
   protected async beginHuman(request:HumanRequest,owner:'runner'|'agent',pageId:string,signal?:AbortSignal){
@@ -1110,6 +1125,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
         // lookup and evaluation. Retry only that transition, never a mismatch.
         for(let attempt=0;attempt<3;attempt++){
           ensure(current(),'Handoff changed while checking',409);
+          this.executionPopups?.checkScope(true);
           try{
             result=await p.page.$eval(check.selector,(el,args:any)=>({text:el.textContent||'',value:args.attribute?el.getAttribute(args.attribute):null}),check);
             break;
@@ -1124,8 +1140,10 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
         }
         ensure(current(),'Handoff changed while checking',409);
         ensure(result&&(!check.text||result.text.includes(check.text))&&(!check.attribute||result.value===check.equals),'Completion check failed; human control is retained',409);
+        this.executionPopups?.checkScope(true);
         await r.store!.appendEvent({type:'handoff-completed',source:'studio',data:{id:handoff.handoffId,pageId:p.pageId,check}});
         ensure(current(),'Handoff was cancelled while saving its completion check',409);
+        this.executionPopups?.checkScope(true);
         if(handoff.owner==='agent'&&r.operation)r.operation.gate.resume();
         r.controller='agent';r.leaseEpoch++;r.execution=handoff.owner==='runner'?'running':handoff.resumeExecution;handoff.status='completed';this.humanDone=undefined;r.locked=false;done.resolve();this.onChanged();return {passed:true,handoffId:id};
       }catch(error){if(current()){r.locked=false;this.window.lock(false);}throw error;}

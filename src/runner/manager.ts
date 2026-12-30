@@ -182,7 +182,7 @@ export async function startWorkflow(options: StartWorkflowOptions): Promise<Work
   let settle!: (result: WorkflowRunResult) => void;
   const done = new Promise<WorkflowRunResult>(resolve => { settle = resolve; });
   const send = (message: HostMessage) => { if (!stopping) worker.postMessage(message); };
-  options.transport.onmessage = message => send({ type: 'cdp.message', message });
+  options.transport.onmessage = (message,admittedPopup) => send({ type: 'cdp.message', message, admittedPopup });
   options.transport.onclose = () => {
     send({ type: 'cdp.closed' });
     if (stopping || status === 'completed') return;

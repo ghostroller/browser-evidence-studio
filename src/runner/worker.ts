@@ -23,8 +23,12 @@ const transport: ProtocolTransport = {
   send: message => send({ type: 'cdp.send', message }),
   close: () => send({ type: 'cdp.close' }),
 };
+const admittedPopups = new Set<string>();
 port.on('message', (message: HostMessage) => {
-  if (message.type === 'cdp.message') transport.onmessage?.(message.message);
+  if (message.type === 'cdp.message') {
+    if (message.admittedPopup) admittedPopups.add(message.admittedPopup);
+    transport.onmessage?.(message.message);
+  }
   else if (message.type === 'cdp.closed') transport.onclose?.();
   else if (message.type === 'finish') acknowledgeFinish();
   else if (message.type === 'cancel') {
@@ -52,7 +56,7 @@ async function main(): Promise<void> {
       send({ type: 'reporter', id, method, args });
     });
   }, cancellation.signal, options.execution);
-  const { browser, page } = await connectManagedPage(transport, options.targetId, options.directPopups);
+  const { browser, page } = await connectManagedPage(transport, options.targetId, options.directPopups, admittedPopups);
   const steps = reporter && options.execution ? createStepRunner({ executionId: options.execution.binding.executionId, signal: cancellation.signal,
     save: event => reporter.stepEvent(event), interrupt: (identity, reason) => reporter.interruptStep(identity, originalError(reason)), selection: options.selection }) : undefined;
   const snapshotLoader = options.snapshot ? installSnapshotLoader(options.snapshot) : undefined;

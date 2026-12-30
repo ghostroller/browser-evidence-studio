@@ -1,6 +1,11 @@
 // Incremental formatting adoption: complete files, never edited line fragments.
 const jdHomepageFiles = ['scripts/check-jd-homepage.ts', 'test/unit/jd-homepage.test.ts'];
 const mcpFiles = [
+  'src/main/services/execution-popups.ts',
+  'src/runner/puppeteer.ts',
+  'test/unit/execution-popups.test.ts',
+  'test/desktop/mcp-popups.ts',
+  'test/desktop/mcp-popup-client.ts',
   'scripts/check-mcp.ts',
   'examples/bes-eval/mcp-tutorial.mts',
   'test/unit/mcp-check.test.ts',
@@ -65,6 +70,7 @@ export const formattedFiles = [
   'test/renderer/task-start.test.tsx',
   'test/unit/result-archive.test.ts',
   'test/renderer/daily-history.test.tsx',
+  'test/fixtures/mcp-popup/collect.mjs',
   'examples/bes-eval/collect.mjs',
   'examples/bes-eval/run-private.mjs',
   'examples/bes-eval/archive.mjs',
