@@ -1057,6 +1057,7 @@ export abstract class StudioCore<I extends PageIdentity,V,S> {
     const catalogSnapshot=(candidate:ValidationRecord)=>this.validations.map(item=>item===record?candidate:item);
     const settlement=handle.done.then(async result=>{
       record.status='finalizing';r.execution='finalizing';r.locked=true;this.window.lock(true);
+      await popups?.finishRegistrations();
       await fixed?.finish(result);
       terminalRecord=await commitValidation(r.store,record,result,(stage,context)=>this.observeValidation(stage,context));terminalExecution=result.status;
       // Persist a terminal projection without publishing completion while its

@@ -133,7 +133,7 @@ export class Studio extends StudioCore<ElectronPageIdentity,WebContentsView,Sess
       const childId=contents.getOrCreateDevToolsTargetId();
       const allowed=!scope||!!registered&&scope.register(registered.targetId,details.url,childId,current,()=>contents.isDestroyed()?undefined:contents.getURL());
       contents.once('destroyed',()=>scope?.forget(childId));
-      void this.serialized(async()=>{
+      const registration=this.serialized(async()=>{
         const live=owner.runtime;
         if(!allowed||!current()){if(!contents.isDestroyed())contents.close();return;}
         const p=await this.addPage(live,parentPageId,child,true,current);
@@ -143,7 +143,9 @@ export class Studio extends StudioCore<ElectronPageIdentity,WebContentsView,Sess
       }).catch(async error=>{
         scope?.forget(childId);this.window.remove(child);if(!contents.isDestroyed())contents.close();
         const live=owner.runtime;if(this.active===live&&!live.ending)await live.store!.appendEvent({type:'gap',source:'electron',data:{reason:String(error)}}).catch(writeError=>console.error('Could not persist popup failure',writeError));else console.error('Could not register live session popup',error);
-      });return contents;
+      });
+      scope?.track(registration);
+      return contents;
     }};});
     wc.on('render-process-gone',(_e,details)=>{registered?.capture?.documentDestroyed();if(registered)registered.loadError={kind:'renderer',url:registered.lastUrl||'',message:'网页进程退出：'+details.reason};const live=owner.runtime;if(live.ending)return;live.capture='degraded';this.onChanged();if(this.active===live)void live.store!.appendEvent({type:'gap',source:'electron',data:{reason:'render-process-gone',details}}).catch(error=>console.error('Could not persist renderer failure',error));});
     // An un-navigated WebContents has an empty URL and Puppeteer intentionally keeps

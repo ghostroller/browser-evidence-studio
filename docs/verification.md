@@ -1,5 +1,13 @@
 # 验证记录
 
+## 受管直接子页
+
+2026-12-30，`2f9240d` 增加回环合成验收，`3cec1de` 接入正式 Electron 执行授权。该版 `pnpm test --maxWorkers=5` 通过 1311 项，跳过 7 项。原样复跑已登记的修订 2，首页两次确认可见账号及退出。Worker 触发脚本保护后返回，用户界面保留首页，其直接子页的登记晚于 Worker 返回并回滚。不能通过首页推断子页状态，也不能确认脚本命中的是稳定的验证提示。只读核对了封存录制、执行报告、代码和输入摘要、固定版本、SQLite 完整性及归档计数。0 条记录、0 张业务截图、3 个漏项，分页和详情未验收。原示范、工作副本和登记脚本摘要复核无变化。
+
+随后增加登记完成等待，保持原租约和撤销条件。补修后定向回归 7 个文件 44 项及 `pnpm run check` 通过。受保护构建清单摘要以 Electron `558d7de9132b`、Node `2fb332a16293` 开头。固定 Electron 构建使用独立数据根、回环双端口夹具及本机测试授权，经官方 stdio MCP 执行。无建页权限和来源未获准均拒绝。获准时仅接入直接子页，核对子页点击、二级弹窗拒绝、PNG 字节和摘要。新增的即时返回用例核对终态授权清单仍保留新页。四例均撤销授权、归还人工和封存。补修后未重跑全量或真实网站。
+
+复验命令为 `pnpm run build`、`pnpm exec node scripts/toolchain.mjs desktop --mcp-popups` 和 `pnpm run build:node`。验收报告位于该工作树的 `output/desktop-*/refactor-handoff-result.json`，不提交运行数据。
+
 ## 京东首页只读检查
 
 2026-12-30，受保护桌面运行 `88fc94e`，独立诊断脚本 `b9803a2`。宿主先核对项目、环境、会话及目标页身份。对已获准的 Puppeteer 首页对象，在 Node 24 的 ES 模块中调用 [checkJdHomepage](../scripts/check-jd-homepage.ts)。

@@ -141,7 +141,7 @@ async function main() {
   if (process.argv.includes('--mcp-popups')) {
     const result = await launchPhase('refactor-handoff', 240000, { extraEnv: { BES_TEST_MCP_POPUPS: '1' } });
     const cases = result.result?.handoff?.cases;
-    const passed = result.passed && cases?.length === 3;
+    const passed = result.passed && cases?.length === 4;
     console.log(JSON.stringify({ output: root, passed, cases, error: result.error || result.result?.error }, null, 2));
     process.exitCode = passed ? 0 : 1;
     return;

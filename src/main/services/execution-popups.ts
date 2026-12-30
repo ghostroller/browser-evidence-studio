@@ -26,6 +26,7 @@ export function permittedDestination(url: unknown, origins: readonly string[]) {
  * cannot establish that a target was created by this execution. */
 export class ExecutionPopups {
   private readonly children = new Map<string, Admission>();
+  private readonly registrations = new Set<Promise<void>>();
 
   constructor(
     private readonly root: Root,
@@ -74,6 +75,20 @@ export class ExecutionPopups {
       initialized: false,
     });
     return true;
+  }
+
+  track(registration: Promise<void>) {
+    this.registrations.add(registration);
+    const remove = () => {
+      this.registrations.delete(registration);
+    };
+    void registration.then(remove, remove);
+  }
+
+  /** The worker may return as soon as Puppeteer emits popup, before capture
+   * has finished. Once finalizing, no more windows can enter this scope. */
+  async finishRegistrations() {
+    await Promise.allSettled([...this.registrations]);
   }
 
   committed(id: string) {

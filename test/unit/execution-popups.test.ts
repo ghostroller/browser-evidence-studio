@@ -67,6 +67,33 @@ test('check the child location again for ordinary commands and before human retu
   change(true);
   scope.guard({ method: 'Runtime.evaluate' });
 });
+test('finishing waits for already admitted popup registration without extending revoked control', async () => {
+  const { scope, grant, register } = setup();
+  expect(register()).toBe(true);
+  const pending = () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  };
+  const first = pending();
+  const second = pending();
+  scope.track(first.promise);
+  scope.track(second.promise);
+  let settled = false;
+  const done = scope.finishRegistrations().then(() => {
+    settled = true;
+  });
+  first.resolve();
+  await first.promise;
+  expect(settled).toBe(false);
+  grant.status = 'revoked';
+  expect(scope.admit(info)).toBeUndefined();
+  second.resolve();
+  await done;
+  expect(settled).toBe(true);
+});
 test('only a fresh direct popup registered by this run can be admitted once', () => {
   const { scope, register } = setup();
   expect(scope.admit(info)).toBeUndefined();

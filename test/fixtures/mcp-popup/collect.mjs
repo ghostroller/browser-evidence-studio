@@ -25,6 +25,9 @@ export async function collect(page, { childUrl }) {
       child.browserContext() !== page.browserContext()
     )
       throw Error('Invalid child identity');
+    // Settle directly after the event. The host still has to register the tab.
+    if (new URL(page.url()).searchParams.get('run') === 'immediate')
+      return { kind: 'bes.records.v1', expectedIds: ['popup'], records: [{ id: 'popup', data }] };
     await child.waitForFunction(
       () => {
         const button = document.getElementById('popup-button');

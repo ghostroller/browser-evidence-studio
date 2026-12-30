@@ -55,7 +55,7 @@ export async function runMcpPopups(studio: Studio, siteUrl: string) {
       'ui',
     );
     const cases = [];
-    for (const mode of ['no-create', 'denied-origin', 'allowed']) {
+    for (const mode of ['no-create', 'denied-origin', 'allowed', 'immediate']) {
       const session = studio.state().session;
       assert(session && session.controller === 'human');
       const anchor = session.pages.find((p) => p.pageId === session.selectedPageId);
@@ -113,7 +113,7 @@ export async function runMcpPopups(studio: Studio, siteUrl: string) {
         const extra = active.pages.filter(
           (p) => !session.pages.some((old) => p.pageId === old.pageId) && p.pageId !== root.pageId,
         );
-        const allowed = mode === 'allowed';
+        const allowed = mode === 'allowed' || mode === 'immediate';
         assert.equal(extra.length, allowed ? 1 : 0, mode);
         if (allowed) {
           assert.equal(extra[0].openerPageId, root.pageId);

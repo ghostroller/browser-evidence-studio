@@ -23,7 +23,7 @@ const scope = z
     childUrl: z.url(),
     revisionId: z.string(),
     contentHash: z.string(),
-    mode: z.enum(['no-create', 'denied-origin', 'allowed']),
+    mode: z.enum(['no-create', 'denied-origin', 'allowed', 'immediate']),
   })
   .parse(JSON.parse(process.env.BES_POPUP_SCOPE ?? '{}'));
 const { projectId, profileId, sessionId, pageId, targetId, mode } = scope;
@@ -98,7 +98,13 @@ const execution = await withBesMcp(connection, grant, async (client) => {
           const records = z
             .array(z.object({ id: z.string(), status: z.string() }))
             .parse(after.validations);
-          if (records.some((r) => r.id === executionId && r.status === 'completed')) return started;
+          if (records.some((r) => r.id === executionId && r.status === 'completed')) {
+            const live = z
+              .object({ pages: z.array(z.object({ targetId: z.string() })) })
+              .parse(after.session);
+            assert.equal(live.pages.length, allowed || mode === 'immediate' ? 3 : 2);
+            return started;
+          }
         }
         await delay(150);
       }
@@ -134,7 +140,7 @@ try {
   const [row] = rows;
   assert.equal(row.id, 'popup');
   assert.deepEqual(JSON.parse(String(row.content)), {
-    opened: allowed,
+    opened: allowed || mode === 'immediate',
     count: allowed ? '1' : null,
   });
   if (allowed) {
