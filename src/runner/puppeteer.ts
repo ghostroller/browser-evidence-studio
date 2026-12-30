@@ -33,6 +33,7 @@ export async function connectManagedPage(
 ): Promise<{ browser: Browser; page: Page }> {
   if (!targetId) throw new Error('An explicit registered CDP targetId is required');
   let parent: Target | undefined;
+  const managed = new WeakSet<Target>();
   const browser = await puppeteer.connect({
     transport,
     defaultViewport: null,
@@ -40,13 +41,20 @@ export async function connectManagedPage(
     // Chromium 152 exposes page targets below structural tab targets. Rejecting
     // the tab prevents Puppeteer from ever discovering its child page.
     // The owner trial opts in separately. Task workers need a one-use host admission.
-    targetFilter: (target) =>
-      String(target.type()) === 'tab' ||
-      target.type() === 'browser' ||
-      hasTargetIdentity(target, targetId) ||
-      (directPopups
-        ? directChild(target, parent)
-        : !!admitted && consumePopup(target, parent, admitted)),
+    targetFilter: (target) => {
+      if (
+        String(target.type()) === 'tab' ||
+        target.type() === 'browser' ||
+        hasTargetIdentity(target, targetId)
+      )
+        return true;
+      if (directPopups) return directChild(target, parent);
+      const opener = target.opener();
+      if (!admitted || !opener || !managed.has(opener) || !consumePopup(target, opener, admitted))
+        return false;
+      managed.add(target);
+      return true;
+    },
   });
   try {
     const target = await browser.waitForTarget(
@@ -65,6 +73,7 @@ export async function connectManagedPage(
       await session.detach();
     }
     if (directPopups || admitted) parent = target;
+    managed.add(target);
     return { browser, page };
   } catch (error) {
     await browser.disconnect();

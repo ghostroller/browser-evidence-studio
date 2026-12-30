@@ -114,7 +114,12 @@ export async function runMcpPopups(studio: Studio, siteUrl: string) {
           (p) => !session.pages.some((old) => p.pageId === old.pageId) && p.pageId !== root.pageId,
         );
         const allowed = mode === 'allowed' || mode === 'immediate';
-        assert.equal(extra.length, allowed ? 1 : 0, mode);
+        assert.equal(extra.length, mode === 'allowed' ? 2 : allowed ? 1 : 0, mode);
+        if (mode === 'allowed') {
+          assert.equal(extra[1].openerPageId, extra[0].pageId);
+          assert.equal(extra[1].url, scope.childUrl);
+          assert.notEqual(extra[1].targetId, extra[0].targetId);
+        }
         if (allowed) {
           assert.equal(extra[0].openerPageId, root.pageId);
           assert.equal(extra[0].url, scope.childUrl);

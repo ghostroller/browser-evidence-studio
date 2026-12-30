@@ -102,7 +102,7 @@ const execution = await withBesMcp(connection, grant, async (client) => {
             const live = z
               .object({ pages: z.array(z.object({ targetId: z.string() })) })
               .parse(after.session);
-            assert.equal(live.pages.length, allowed || mode === 'immediate' ? 3 : 2);
+            assert.equal(live.pages.length, allowed ? 4 : mode === 'immediate' ? 3 : 2);
             return started;
           }
         }

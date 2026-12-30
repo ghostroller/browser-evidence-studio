@@ -43,11 +43,22 @@ export async function collect(page, { childUrl }) {
     await child.click('#popup-button');
     data.count = await child.$eval('#popup-count', (el) => el.textContent);
     pngBase64 = await child.screenshot({ encoding: 'base64', type: 'png' });
-    if (await child.evaluate(() => !!window.open('/lab', '_blank')))
-      throw Error('Nested popup was allowed');
+    const nested = new Promise((resolve) => child.once('popup', resolve));
+    if (!(await child.evaluate(() => !!window.open('/popup', '_blank'))))
+      throw Error('Nested popup was denied');
+    const grandchild = await Promise.race([
+      nested,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error('Missing nested popup')), 12000);
+      }),
+    ]).finally(() => clearTimeout(timer));
+    if (grandchild.target().opener() !== child.target()) throw Error('Wrong nested opener');
+    await grandchild.waitForSelector('#popup-button', { visible: true });
+    if (await grandchild.evaluate(() => !!window.open('https://denied.invalid/', '_blank')))
+      throw Error('Unauthorized origin allowed');
   }
   const pages = await page.browser().pages();
-  if (pages.length !== (opened ? 2 : 1)) throw Error('Unexpected page scope');
+  if (pages.length !== (opened ? 3 : 1)) throw Error('Unexpected page scope');
   return {
     kind: 'bes.records.v1',
     expectedIds: ['popup'],

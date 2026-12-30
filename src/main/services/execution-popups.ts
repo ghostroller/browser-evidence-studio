@@ -3,6 +3,7 @@ import type { TaskAuthorization } from './task-authorization';
 
 type Root = { pageId: string; targetId: string };
 type Admission = {
+  opener: string;
   current: () => boolean;
   location: () => string | undefined;
   attached: boolean;
@@ -45,8 +46,18 @@ export class ExecutionPopups {
 
   canOpen(opener: string, url: string) {
     const grant = this.grant();
-    if (!grant || opener !== this.root.targetId || !permittedDestination(url, grant.origins))
-      return false;
+    if (!grant || !permittedDestination(url, grant.origins)) return false;
+    if (opener !== this.root.targetId) {
+      const parent = this.children.get(opener);
+      if (
+        !parent?.registered ||
+        !parent.attached ||
+        !parent.current() ||
+        !grant.pages.some((page) => page.targetId === opener) ||
+        !permittedDestination(parent.location(), grant.origins)
+      )
+        return false;
+    }
     // Include tabs currently between Electron creation and task registration.
     const pending = [...this.children.values()].filter((c) => !c.registered).length;
     return grant.pages.length + pending < 32;
@@ -68,6 +79,7 @@ export class ExecutionPopups {
     )
       return false;
     this.children.set(id, {
+      opener,
       current,
       location,
       attached: false,
@@ -111,12 +123,11 @@ export class ExecutionPopups {
       !('targetId' in info) ||
       typeof info.targetId !== 'string' ||
       !('openerId' in info) ||
-      info.openerId !== this.root.targetId ||
       !('url' in info)
     )
       return;
     const child = this.children.get(info.targetId);
-    if (!child || child.attached) return;
+    if (!child || child.attached || child.opener !== info.openerId) return;
     const grant = this.grant();
     if (
       !grant ||

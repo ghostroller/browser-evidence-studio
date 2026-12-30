@@ -94,6 +94,28 @@ test('finishing waits for already admitted popup registration without extending 
   await done;
   expect(settled).toBe(true);
 });
+test('nested admission requires the registered parent and exact opener', () => {
+  const { grant, scope, register } = setup();
+  expect(register()).toBe(true);
+  expect(scope.admit(info)).toBe('created');
+  expect(scope.canOpen('created', url)).toBe(false);
+  grant.pages.push({ pageId: 'child', targetId: 'created' });
+  scope.committed('created');
+  expect(scope.canOpen('created', 'https://other.test')).toBe(false);
+  expect(
+    scope.register(
+      'created',
+      url,
+      'nested',
+      () => true,
+      () => url,
+    ),
+  ).toBe(true);
+  expect(scope.admit({ ...info, targetId: 'nested' })).toBeUndefined();
+  expect(scope.admit({ ...info, targetId: 'nested', openerId: 'created' })).toBe('nested');
+  scope.forget('created');
+  expect(scope.canOpen('created', url)).toBe(false);
+});
 test('only a fresh direct popup registered by this run can be admitted once', () => {
   const { scope, register } = setup();
   expect(scope.admit(info)).toBeUndefined();
