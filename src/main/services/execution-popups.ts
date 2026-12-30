@@ -9,6 +9,7 @@ type Admission = {
   attached: boolean;
   registered?: { pageId: string; live: () => boolean };
   initialized: boolean;
+  authorization?: { ready: Promise<void>; finish: () => void };
 };
 
 export function permittedDestination(url: unknown, origins: readonly string[]) {
@@ -80,7 +81,12 @@ export class ExecutionPopups {
       !current()
     )
       return false;
+    let finish!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
     this.children.set(id, {
+      authorization: { ready, finish },
       opener,
       current,
       location,
@@ -114,7 +120,38 @@ export class ExecutionPopups {
     return true;
   }
 
+  // CDP may attach while capture is still starting. Do not expose a usable page
+  // until the exact target has also joined the execution grant.
+  popupBarrier(id: string) {
+    const child = this.children.get(id);
+    if (!child) return;
+    return {
+      get ready() {
+        return child.authorization?.ready;
+      },
+      valid: () => {
+        const parent = child.registered;
+        return (
+          this.children.get(id) === child &&
+          !child.authorization &&
+          child.attached &&
+          !!parent &&
+          parent.live() &&
+          !!this.grant()?.pages.some((p) => p.targetId === id && p.pageId === parent.pageId)
+        );
+      },
+    };
+  }
+
+  authorized(id: string) {
+    const child = this.children.get(id);
+    if (!child?.authorization || !child.registered) throw Error('Missing popup registration');
+    child.authorization.finish();
+    child.authorization = undefined;
+  }
+
   forget(id: string) {
+    this.children.get(id)?.authorization?.finish();
     this.children.delete(id);
   }
 

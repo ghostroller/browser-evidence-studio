@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { Target } from 'puppeteer-core';
 import { ExecutionPopups } from '@/main/services/execution-popups';
 import { TaskAuthorizations, type TaskAuthorization } from '@/main/services/task-authorization';
@@ -345,4 +345,124 @@ test('Puppeteer requires host admission, matching parent and raw context even fo
   expect(testChild({ ...child, _getTargetInfo: () => ({ browserContextId: 'other' }) })).toBe(
     false,
   );
+});
+
+function delayedRegistration() {
+  const { scope, grant, register } = setup();
+  const sent: string[] = [],
+    rejected: number[] = [];
+  const raw: ProtocolTransport = {
+    send: (message) => sent.push(JSON.parse(message).method),
+    close() {},
+  };
+  const gate = new GateTransport(raw, {
+    admitPopup: (target) => scope.admit(target),
+    popupBarrier: (id) => scope.popupBarrier(id),
+    onCommand: (cmd) => scope.guard(cmd),
+  });
+  gate.onmessage = (message) => {
+    const reply = JSON.parse(message);
+    if (reply.error) rejected.push(reply.id);
+  };
+  expect(register()).toBe(true);
+  const attach = (sessionId = 'opening') =>
+    raw.onmessage?.(
+      JSON.stringify({
+        method: 'Target.attachedToTarget',
+        params: { sessionId, targetInfo: info },
+      }),
+    );
+  attach();
+  const send = (
+    id: number,
+    method: string,
+    sessionId: string | undefined = 'opening',
+    params = {},
+  ) => gate.send(JSON.stringify({ id, method, sessionId, params }));
+  const finish = (live = () => true) => {
+    expect(scope.committed('created', 'child', live)).toBe(true);
+    grant.pages.push({ pageId: 'child', targetId: 'created' });
+    scope.authorized('created');
+  };
+  return { gate, scope, grant, raw, attach, send, sent, rejected, finish };
+}
+
+test('popup setup can resume Chromium immediately but page commands wait for the exact authorized page', async () => {
+  const { gate, grant, scope, attach, send, sent, rejected } = delayedRegistration();
+  send(1, 'Page.enable');
+  send(2, 'Runtime.runIfWaitingForDebugger');
+  send(3, 'Input.dispatchMouseEvent');
+  attach('secondary');
+  send(4, 'Runtime.evaluate', 'secondary');
+  gate.send(
+    JSON.stringify({ id: 5, method: 'Target.activateTarget', params: { targetId: 'created' } }),
+  );
+  send(6, 'Runtime.enable', 'unrelated');
+  expect(sent).toEqual(['Runtime.runIfWaitingForDebugger', 'Runtime.enable']);
+  expect(scope.committed('created', 'child', () => true)).toBe(true);
+  await Promise.resolve();
+  expect(sent).toHaveLength(2);
+  grant.pages.push({ pageId: 'child', targetId: 'created' });
+  scope.authorized('created');
+  await Promise.resolve();
+  expect(sent.slice(2)).toEqual([
+    'Page.enable',
+    'Input.dispatchMouseEvent',
+    'Runtime.evaluate',
+    'Target.activateTarget',
+  ]);
+  expect(rejected).toEqual([]);
+  gate.close();
+});
+test.each(['detached', 'revoked', 'dead', 'forgotten', 'handoff', 'closed', 'wrong-id'])(
+  'popup registration must not forward stale commands after %s',
+  async (reason) => {
+    const { gate, grant, scope, raw, send, finish, sent, rejected } = delayedRegistration();
+    send(11, 'Runtime.callFunctionOn');
+    expect(() => send(11, 'Page.enable')).toThrow();
+    if (reason === 'handoff') {
+      await gate.quiesce();
+      gate.resume();
+    }
+    if (reason === 'closed') gate.close();
+    if (reason === 'detached')
+      raw.onmessage?.(
+        JSON.stringify({ method: 'Target.detachedFromTarget', params: { sessionId: 'opening' } }),
+      );
+    if (reason === 'forgotten') scope.forget('created');
+    else finish(() => reason !== 'dead');
+    if (reason === 'revoked') grant.status = 'revoked';
+    if (reason === 'wrong-id') grant.pages[1].pageId = 'other';
+    await Promise.resolve();
+    expect(sent).toEqual([]);
+    if (reason !== 'closed') expect(rejected).toEqual([11]);
+    gate.close();
+  },
+);
+
+test('forget invalidates the exact CDP session before it receives detach', () => {
+  const { gate, scope, send, finish, sent } = delayedRegistration();
+  finish();
+  send(20, 'Page.enable');
+  scope.forget('created');
+  expect(() => send(21, 'Runtime.evaluate')).toThrow(/no longer registered/);
+  expect(sent).toEqual(['Page.enable']);
+  gate.close();
+});
+
+test('a popup timed out during startup never receives the late command', async () => {
+  vi.useFakeTimers();
+  const { gate, send, finish, sent, rejected } = delayedRegistration();
+  try {
+    send(22, 'Input.dispatchMouseEvent');
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(rejected).toEqual([22]);
+    finish();
+    await Promise.resolve();
+    expect(sent).toEqual([]);
+    expect(rejected).toEqual([22]);
+  } finally {
+    gate.close();
+    vi.useRealTimers();
+  }
 });

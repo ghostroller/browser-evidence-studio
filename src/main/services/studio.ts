@@ -89,9 +89,9 @@ export class Studio extends StudioCore<ElectronPageIdentity,WebContentsView,Sess
     const previousPageId=r.selectedPageId;
     const view=existingView||new WebContentsView({webPreferences:{session:r.session,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,backgroundThrottling:false}});
     const wc=view.webContents,pageId=randomUUID(),webContentsId=wc.id;let registered:ManagedPage|undefined,committed=false,registrationRecorded=false,foregroundRecorded=false,removeObserver:(()=>void)|undefined;
+    let releasePopup: (()=>void)|undefined;
     try{
     this.window.add(view,activate);this.window.lock(true);
-    let releasePopup: (()=>void)|undefined;
     wc.once('destroyed',()=>{releasePopup?.();if(committed)this.pageDestroyed(owner.runtime,view,{provider:'electron',pageId,webContentsId,targetId:registered?.targetId??'unregistered',navigationGeneration:registered?.navigationGeneration??0,openerPageId},registered);});
     wc.on('before-input-event',(e,input)=>{const live=owner.runtime;const action=browserShortcut(input);if(live.locked||live.controller!=='human'){e.preventDefault();return;}if(action){e.preventDefault();this.handleBrowserShortcut(action,registered);}});
     const denied=(url:string)=>{if(registered)registered.loadError={kind:'denied',url,message:'导航被当前授权范围或网址协议限制拒绝'};this.onChanged();};
@@ -137,7 +137,7 @@ export class Studio extends StudioCore<ElectronPageIdentity,WebContentsView,Sess
       contents.once('destroyed',()=>scope?.forget(childId));
       const registration=this.serialized(async()=>{
         const live=owner.runtime;
-        if(!allowed||!current()){if(!contents.isDestroyed())contents.close();return;}
+        if(!allowed||!current()){if(allowed)scope?.forget(childId);if(!contents.isDestroyed())contents.close();return;}
         const p=await this.addPage(live,parentPageId,child,true,{current,targetId:childId,scope});
         if(this.active===live)await live.store!.appendEvent({type:'gap',source:'electron',pageId:p.pageId,data:{reason:'popup-before-capture-ready',openerPageId:parentPageId}});
         this.window.lock(live.locked||live.controller!=='human');
@@ -178,12 +178,13 @@ export class Studio extends StudioCore<ElectronPageIdentity,WebContentsView,Sess
           !wc.isDestroyed()&&wc.session===r.session&&p.targetId===targetId),
         'Execution popup no longer owns this managed page',409);
       releasePopup=this.tasks.addExecutionPopup(auth,{pageId,targetId});
+      popup.scope.authorized(targetId);
     }else if(openerPageId&&r.controller==='agent'&&this.browserAuthorizationId){
       this.tasks.addPage(this.browserAuthorizationId,{pageId,targetId});
     }
     committed=true;this.onChanged();return p;
     }catch(error){
-      removeObserver?.();if(registered){r.pages.delete(pageId);await registered.capture?.stop().catch(cleanup=>console.error('Failed page capture cleanup',cleanup));}
+      releasePopup?.();removeObserver?.();if(registered){r.pages.delete(pageId);await registered.capture?.stop().catch(cleanup=>console.error('Failed page capture cleanup',cleanup));}
       if(r.selectedPageId===pageId)r.selectedPageId=r.pages.has(previousPageId)?previousPageId:'';
       this.window.remove(view);if(this.browser===owner)this.window.show(owner.runtime.pages.get(owner.runtime.selectedPageId)?.view);
       if(this.active===r&&(registrationRecorded||foregroundRecorded)){
