@@ -27,6 +27,7 @@ import { appendReview, readReviews, type ReviewQuery } from './reviews';
 import { BrowserSessionLifecycle } from './browser-session';
 import { WorkspaceManagement, type Project, type Profile } from './workspace-management';
 import { ProjectMaterials, materialSummary } from './project-materials';
+import type { ExecutionPopups } from './execution-popups';
 import { TaskAuthorizations, type TaskCapability } from './task-authorization';
 import { ReplayHost } from './replay-host';
 import { prepareReplayEvents } from '@/replay/rrweb-player';
@@ -83,14 +84,15 @@ export class Studio extends StudioCore<ElectronPageIdentity,WebContentsView,Sess
     await downloads.start();this.browserDownloads=downloads;
   }
 
-  protected async addPage(r:SessionRuntime,openerPageId?:string,existingView?:WebContentsView,activate=true,validPopup?:()=>boolean){
+  protected async addPage(r:SessionRuntime,openerPageId?:string,existingView?:WebContentsView,activate=true,popup?:{current:()=>boolean;targetId:string;scope?:ExecutionPopups}){
     const owner=this.browser!;
     const previousPageId=r.selectedPageId;
     const view=existingView||new WebContentsView({webPreferences:{session:r.session,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,backgroundThrottling:false}});
     const wc=view.webContents,pageId=randomUUID(),webContentsId=wc.id;let registered:ManagedPage|undefined,committed=false,registrationRecorded=false,foregroundRecorded=false,removeObserver:(()=>void)|undefined;
     try{
     this.window.add(view,activate);this.window.lock(true);
-    wc.once('destroyed',()=>{if(committed)this.pageDestroyed(owner.runtime,view,{provider:'electron',pageId,webContentsId,targetId:registered?.targetId??'unregistered',navigationGeneration:registered?.navigationGeneration??0,openerPageId},registered);});
+    let releasePopup: (()=>void)|undefined;
+    wc.once('destroyed',()=>{releasePopup?.();if(committed)this.pageDestroyed(owner.runtime,view,{provider:'electron',pageId,webContentsId,targetId:registered?.targetId??'unregistered',navigationGeneration:registered?.navigationGeneration??0,openerPageId},registered);});
     wc.on('before-input-event',(e,input)=>{const live=owner.runtime;const action=browserShortcut(input);if(live.locked||live.controller!=='human'){e.preventDefault();return;}if(action){e.preventDefault();this.handleBrowserShortcut(action,registered);}});
     const denied=(url:string)=>{if(registered)registered.loadError={kind:'denied',url,message:'导航被当前授权范围或网址协议限制拒绝'};this.onChanged();};
     wc.on('will-navigate',(e,url)=>{if(!/^https?:|^about:blank$/.test(url)||!this.navigationAllowed(url)){e.preventDefault();denied(url);}});
@@ -136,8 +138,7 @@ export class Studio extends StudioCore<ElectronPageIdentity,WebContentsView,Sess
       const registration=this.serialized(async()=>{
         const live=owner.runtime;
         if(!allowed||!current()){if(!contents.isDestroyed())contents.close();return;}
-        const p=await this.addPage(live,parentPageId,child,true,current);
-        scope?.committed(childId);
+        const p=await this.addPage(live,parentPageId,child,true,{current,targetId:childId,scope});
         if(this.active===live)await live.store!.appendEvent({type:'gap',source:'electron',pageId:p.pageId,data:{reason:'popup-before-capture-ready',openerPageId:parentPageId}});
         this.window.lock(live.locked||live.controller!=='human');
       }).catch(async error=>{
@@ -166,10 +167,20 @@ export class Studio extends StudioCore<ElectronPageIdentity,WebContentsView,Sess
     page.on('dialog',dialog=>{p.dialog={id:randomUUID(),value:dialog};this.onChanged();});
     if(this.active===r){await capture!.start();ensure(r.pages.get(pageId)===p&&!wc.isDestroyed(),'Business page closed while capture was starting',409);await r.store!.appendEvent({type:'page-registered',source:'electron',pageId:p.pageId,data:{pageId:p.pageId,targetId:p.targetId,webContentsId:p.webContentsId,navigationGeneration:p.navigationGeneration,openerPageId,appInstanceId:this.instanceId,browserSessionId:this.browserSessionId}});registrationRecorded=true;if(activate){await this.recordForeground(r as ActiveRun,previousPageId||null,'page-created',foregroundAt);foregroundRecorded=true;}}
     ensure(this.browser===owner&&owner.runtime===r&&!r.ending&&!this.closing,'Browser session changed during page initialization',409);
-    ensure(!validPopup||validPopup(),'Popup ownership changed during registration',409);
+    ensure(!popup||(popup.targetId===p.targetId&&popup.current()),'Popup ownership changed during registration',409);
     if(activate)this.window.show(view);
     // Authorization is the final potentially throwing registration step.
-    if(openerPageId&&r.controller==='agent'&&this.browserAuthorizationId)this.tasks.addPage(this.browserAuthorizationId,{pageId:p.pageId,targetId:p.targetId});
+    if(popup?.scope){
+      const auth=this.browserAuthorizationId;
+      ensure(openerPageId&&auth&&this.executingAuthorizationId===auth&&r.controller==='agent'&&
+        popup.scope===this.executionPopups&&popup.scope.committed(targetId,pageId,()=>
+          this.browser===owner&&owner.runtime===r&&r.pages.get(pageId)===p&&
+          !wc.isDestroyed()&&wc.session===r.session&&p.targetId===targetId),
+        'Execution popup no longer owns this managed page',409);
+      releasePopup=this.tasks.addExecutionPopup(auth,{pageId,targetId});
+    }else if(openerPageId&&r.controller==='agent'&&this.browserAuthorizationId){
+      this.tasks.addPage(this.browserAuthorizationId,{pageId,targetId});
+    }
     committed=true;this.onChanged();return p;
     }catch(error){
       removeObserver?.();if(registered){r.pages.delete(pageId);await registered.capture?.stop().catch(cleanup=>console.error('Failed page capture cleanup',cleanup));}

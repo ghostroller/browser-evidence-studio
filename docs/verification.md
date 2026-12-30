@@ -1,5 +1,11 @@
 # 验证记录
 
+## 连续详情与授权名额
+
+2026-12-30，独立树的 `pnpm exec vitest run test/unit/execution-popups.test.ts test/unit/task-authorization.test.ts test/unit/managed-browser-controls.test.ts` 通过 36 项。单测覆盖待接入时租约已变、父页身份不匹配、撤权、并发占满 32 个名额、重复关闭、不同授权隔离及 51 次轮换同一可用名额。原生关闭事件才释放授权项，记录历史不删除。
+
+`pnpm run check`、`pnpm run build` 和 `pnpm run build:node` 通过。在 `pnpm exec node scripts/toolchain.mjs desktop --mcp-popups` 的本机合成验收中，正式 Worker 从同一列表页依次新开两个详情页、读取字段、截图并关闭。两次均恢复列表页，再打开同地址子页。核对了原锚点、授权清单、存活页、SQLite 三条记录、三张 PNG、任务撤销、人工控制与封存。无建页权限、越域拒绝及先返回后完成登记的场景均通过。报告为 `output/desktop-1798628660526/refactor-handoff-result.json`。超过 32 次的轮换由单测覆盖，合成桌面使用两条详情。
+
 ## 受管直接子页
 
 2026-12-30，`2f9240d` 增加回环合成验收，`3cec1de` 接入正式 Electron 执行授权。该版 `pnpm test --maxWorkers=5` 通过 1311 项，跳过 7 项。原样复跑已登记的修订 2，首页两次确认可见账号及退出。Worker 触发脚本保护后返回，用户界面保留首页，其直接子页的登记晚于 Worker 返回并回滚。不能通过首页推断子页状态，也不能确认脚本命中的是稳定的验证提示。只读核对了封存录制、执行报告、代码和输入摘要、固定版本、SQLite 完整性及归档计数。0 条记录、0 张业务截图、3 个漏项，分页和详情未验收。原示范、工作副本和登记脚本摘要复核无变化。

@@ -106,6 +106,20 @@ export class TaskAuthorizations {
     const grant = this.grants.get(id); if (!grant || this.get(id).status !== 'active' || !grant.capabilities.includes('page-create') || grant.pages.length >= 32) reject('AUTHORIZATION_PAGE', 'Task may not create another page');
     if (!grant.pages.some(item => item.pageId === page.pageId)) grant.pages.push(structuredClone(page));
   }
+  /** Only the native destruction handler for this execution popup receives the
+   * release callback. It cannot free anchors, execution roots or a later grant. */
+  addExecutionPopup(id: string, page: TaskAuthorization['pages'][number]): () => void {
+    const grant = this.grants.get(id);
+    if (!grant || !grant.capabilities.includes('execute') ||
+        grant.pages.some(item => item.pageId === page.pageId || item.targetId === page.targetId))
+      reject('AUTHORIZATION_PAGE', 'Execution popup requires a fresh managed page');
+    this.addPage(id, page);
+    const entry = grant.pages[grant.pages.length - 1];
+    return () => {
+      const index = grant.pages.indexOf(entry);
+      if (index !== -1) grant.pages.splice(index, 1);
+    };
+  }
   /** A from-start execution creates a fresh host-managed page within the same
    * session; it cannot supply an arbitrary target or URL from its own script. */
   addExecutionPage(id: string, page: TaskAuthorization['pages'][number]): void {

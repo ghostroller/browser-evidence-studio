@@ -7,7 +7,7 @@ type Admission = {
   current: () => boolean;
   location: () => string | undefined;
   attached: boolean;
-  registered: boolean;
+  registered?: { pageId: string; live: () => boolean };
   initialized: boolean;
 };
 
@@ -52,8 +52,10 @@ export class ExecutionPopups {
       if (
         !parent?.registered ||
         !parent.attached ||
-        !parent.current() ||
-        !grant.pages.some((page) => page.targetId === opener) ||
+        !parent.registered.live() ||
+        !grant.pages.some(
+          (page) => page.pageId === parent.registered?.pageId && page.targetId === opener,
+        ) ||
         !permittedDestination(parent.location(), grant.origins)
       )
         return false;
@@ -83,7 +85,6 @@ export class ExecutionPopups {
       current,
       location,
       attached: false,
-      registered: false,
       initialized: false,
     });
     return true;
@@ -103,9 +104,14 @@ export class ExecutionPopups {
     await Promise.allSettled([...this.registrations]);
   }
 
-  committed(id: string) {
+  // The creation lease protects registration and initial CDP admission. Once both
+  // have completed, closing a selected sibling advances the lease without changing
+  // the remaining page's identity. Recheck that page and the live grant on every open.
+  committed(id: string, pageId: string, live: () => boolean) {
     const child = this.children.get(id);
-    if (child) child.registered = true;
+    if (!child || child.registered || !child.current()) return false;
+    child.registered = { pageId, live };
+    return true;
   }
 
   forget(id: string) {
